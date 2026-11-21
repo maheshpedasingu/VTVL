@@ -4,11 +4,13 @@
 // Each tick of length dt = tick_us microseconds:
 //   1. if tick % fsw_period == 0: sensor -> flight software -> command validation
 //      (the command is then held constant until the next flight-software cycle)
-//   2. engine output from the held command; pad constraint decided
+//   2. engine sequencer: command -> engine mode and throttle TARGET (start delay,
+//      shutdown tail-off); pad constraint decided
 //   3. if tick % telemetry_period == 0: record the state at the START of the tick
-//   4. advance the physics by dt with RK4, locating events inside the step:
-//        flameout       - exact time (mass falls linearly within a step)
-//        ground contact - bisection to event_time_tolerance_s; ends the run
+//   4. advance the physics by dt with RK4, locating events inside the step by
+//      bisection to event_time_tolerance_s:
+//        flameout       - usable propellant reaches zero; engine off, run continues
+//        ground contact - ends the run
 // Time is the integer tick count; t = tick * tick_us / 1e6, never accumulated.
 #pragma once
 
@@ -18,6 +20,7 @@
 
 #include "interfaces/packets.hpp"
 #include "sim/scenario.hpp"
+#include "world/engine.hpp"
 #include "world/point_mass.hpp"
 
 namespace vtvl::sim {
@@ -29,8 +32,9 @@ struct TelemetryRow {
     world::PointMassState state;
     double usable_propellant_kg{0.0};
     double throttle_cmd{0.0};
-    double thrust_n{0.0};
-    double mass_flow_kg_s{0.0};
+    double throttle_target{0.0};
+    world::EngineMode engine_mode{world::EngineMode::Off};
+    world::ForceReport forces;  // atmosphere, thrust, mass flow, drag at this state
     bool on_pad{false};
     bool final_row{false};
 };

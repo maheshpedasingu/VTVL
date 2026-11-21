@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -45,6 +46,16 @@ VehicleParams load_vehicle(const TomlDocument& v) {
     out.engine.mass_flow_max_kg_s = v.number("engine.mass_flow_max_kg_s");
     out.engine.throttle_min = v.number("engine.throttle_min");
     out.engine.throttle_max = v.number("engine.throttle_max");
+    out.engine.nozzle_exit_area_m2 = v.number("engine.nozzle_exit_area_m2");
+    out.engine.throttle_time_constant_s = v.number("engine.throttle_time_constant_s");
+    out.engine.throttle_slew_rate_per_s = v.number("engine.throttle_slew_rate_per_s");
+    out.engine.ignition_delay_s = v.number("engine.ignition_delay_s");
+    out.engine.shutdown_complete_throttle = v.number("engine.shutdown_complete_throttle");
+    // Reference area: the circular cross-section, computed, never typed twice.
+    const double radius = v.number("geometry.outer_radius_m");
+    out.drag.reference_area_m2 = std::numbers::pi * radius * radius;
+    out.drag.mach = v.number_array("aero.cd_mach");
+    out.drag.cd = v.number_array("aero.cd");
     // The vehicle file also records standard gravity for the Python tools; it
     // must equal the defined constant used by the C++ code.
     check(v.number("environment.standard_gravity_m_s2") == core::kStandardGravity, v,
@@ -58,6 +69,18 @@ VehicleParams load_vehicle(const TomlDocument& v) {
     check(out.engine.throttle_min > 0.0 && out.engine.throttle_min <= out.engine.throttle_max &&
               out.engine.throttle_max <= 1.0,
           v, "engine.throttle_min/max", "must satisfy 0 < min <= max <= 1");
+    check(out.engine.nozzle_exit_area_m2 >= 0.0, v, "engine.nozzle_exit_area_m2", "must be >= 0");
+    check(out.engine.throttle_time_constant_s > 0.0, v, "engine.throttle_time_constant_s", "must be positive");
+    check(out.engine.throttle_slew_rate_per_s > 0.0, v, "engine.throttle_slew_rate_per_s", "must be positive");
+    check(out.engine.ignition_delay_s >= 0.0, v, "engine.ignition_delay_s", "must be >= 0");
+    check(out.engine.shutdown_complete_throttle > 0.0 && out.engine.shutdown_complete_throttle < 0.01, v,
+          "engine.shutdown_complete_throttle", "must be in (0, 0.01)");
+    check(radius > 0.0, v, "geometry.outer_radius_m", "must be positive");
+    check(out.drag.mach.size() == out.drag.cd.size(), v, "aero.cd", "must have one value per entry of aero.cd_mach");
+    for (std::size_t i = 0; i < out.drag.mach.size(); ++i) {
+        check(out.drag.cd[i] >= 0.0, v, "aero.cd", "values must be >= 0");
+        check(i == 0 || out.drag.mach[i] > out.drag.mach[i - 1], v, "aero.cd_mach", "must be strictly increasing");
+    }
     // The vehicle file holds data for later phases (legs, RCS, geometry), so
     // unread keys are expected there. Only the scenario file is strict.
     return out;
@@ -119,6 +142,29 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
     s.gravity.earth_radius_m = doc.number("environment.earth_radius_m");
     check(s.gravity.earth_radius_m > 6.0e6 && s.gravity.earth_radius_m < 6.5e6, doc, "environment.earth_radius_m",
           "must be an Earth radius in metres (6.0e6 to 6.5e6)");
+    const std::string atm = doc.string("environment.atmosphere_model");
+    if (atm == "none") {
+        s.atmosphere.model = world::AtmosphereModel::None;
+    } else if (atm == "ussa1976") {
+        s.atmosphere.model = world::AtmosphereModel::Ussa1976;
+    } else {
+        check(false, doc, "environment.atmosphere_model", "must be \"none\" or \"ussa1976\"");
+    }
+    s.atmosphere.earth_radius_m = s.gravity.earth_radius_m;  // one r0 for gravity and atmosphere
+
+    // [engine_model]
+    const std::string dyn = doc.string("engine_model.dynamics");
+    if (dyn == "instant") {
+        s.engine_dynamics = world::EngineDynamics::Instant;
+    } else if (dyn == "first_order") {
+        s.engine_dynamics = world::EngineDynamics::FirstOrder;
+        // Ignition happens on a tick boundary: the delay must be a whole number of ticks.
+        const double delay_ticks = s.vehicle.engine.ignition_delay_s * 1.0e6 / static_cast<double>(s.tick_us);
+        check(std::abs(delay_ticks - std::round(delay_ticks)) < 1e-9, doc, "simulation.tick_us",
+              "must divide the vehicle's engine.ignition_delay_s exactly");
+    } else {
+        check(false, doc, "engine_model.dynamics", "must be \"instant\" or \"first_order\"");
+    }
 
     // [initial_state]
     s.initial.r_L = vec3(doc, "initial_state.position_m");

@@ -15,7 +15,11 @@ truth_access = true
 
 [environment]
 gravity_model = "constant"
+atmosphere_model = "none"              # vacuum: V-01 has an exact solution only without drag
 earth_radius_m = 6356766.0     # unused by the constant model, but always required
+
+[engine_model]
+dynamics = "instant"            # engine never fires in this scenario
 
 [initial_state]
 position_m = [0.0, 0.0, 1000.0]

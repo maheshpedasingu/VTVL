@@ -7,6 +7,8 @@
 #include <string>
 
 #include "fsw/open_loop_hop.hpp"
+#include "world/aero.hpp"
+#include "world/atmosphere.hpp"
 #include "world/engine.hpp"
 #include "world/gravity.hpp"
 #include "world/point_mass.hpp"
@@ -19,6 +21,7 @@ struct VehicleParams {
     double propellant_capacity_kg{0.0};  // total propellant the tanks hold
     double propellant_residual_kg{0.0};  // unusable: the engine flames out when only this is left
     world::EngineParams engine;
+    world::DragParams drag;  // C_D(Mach) table and reference area
 };
 
 struct Scenario {
@@ -39,6 +42,10 @@ struct Scenario {
 
     // [environment]
     world::GravityParams gravity;
+    world::AtmosphereParams atmosphere;
+
+    // [engine_model]
+    world::EngineDynamics engine_dynamics{world::EngineDynamics::FirstOrder};
 
     // [initial_state]
     world::PointMassState initial;  // initial.m_kg = dry mass + initial propellant

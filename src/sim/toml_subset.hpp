@@ -60,6 +60,7 @@ public:
     [[nodiscard]] std::string string(const std::string& key) const;
     [[nodiscard]] bool boolean(const std::string& key) const;
     [[nodiscard]] std::vector<double> number_array(const std::string& key, std::size_t expected_size) const;
+    [[nodiscard]] std::vector<double> number_array(const std::string& key) const;  // any length >= 1
 
     // Keys present in the file but never read: a likely typo in the file.
     [[nodiscard]] std::vector<std::string> unused_keys() const;

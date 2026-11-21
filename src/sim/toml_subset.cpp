@@ -268,6 +268,14 @@ std::vector<double> TomlDocument::number_array(const std::string& key, std::size
     return v.array;
 }
 
+std::vector<double> TomlDocument::number_array(const std::string& key) const {
+    const TomlValue& v = require(key, TomlValue::Kind::NumberArray, "an array of numbers");
+    if (v.array.empty()) {
+        throw ConfigError(source_ + ":" + std::to_string(v.line) + ": key '" + key + "' must not be empty");
+    }
+    return v.array;
+}
+
 std::vector<std::string> TomlDocument::unused_keys() const {
     std::vector<std::string> out;
     for (const auto& [k, v] : entries_) {

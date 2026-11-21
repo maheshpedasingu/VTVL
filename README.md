@@ -4,20 +4,20 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.2-dev, Phase 2)
+## Status (v0.3-dev, Phase 3)
 
 | Area | Status |
 | --- | --- |
-| Core math: vectors, matrices, quaternions, frames, RK4 | Implemented, unit-tested (GCC, Clang, MSVC) |
-| 3-DOF simulator: gravity, vacuum thrust, variable mass, pad, events | Implemented, unit-tested, validated against an independent Python reference (agreement ~2e-9 m) |
+| Core math: vectors, matrices, quaternions, frames, RK4 | Verified (CI: GCC, Clang, sanitizers, MSVC) |
+| 3-DOF simulator: gravity, variable mass, pad, events | Verified; validated against an independent Python reference |
+| Atmosphere (USSA-1976), pressure thrust, throttle lag and ignition delay, drag | Implemented, unit-tested (V-07, V-08, V-10); validated against the Python reference to 5e-6 m. Drag table is a **placeholder** |
 | Integer clock, determinism, scenario files, telemetry, headless runner | Implemented, tested (V-13 byte-identical runs) |
 | Flight-computer boundary (packets only; isolation check V-14) | Implemented, tested |
 | Sensors | **Ideal test-mode sensor only** (`truth_access = true` in every run) |
-| Atmosphere, drag, pressure thrust, throttle lag | Not started (Phase 3) |
 | Attitude (6-DOF), realistic sensors, estimator, guidance, landing | Not started (Phases 4–7) |
-| CI (GitHub Actions) | Workflow written; not yet run (repository not on GitHub) |
+| CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
-Phase 2 flights end at ground contact. **Nothing lands yet.** The impact speed is reported,
+Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
 not survived. See `docs/DECISIONS.md` for every decision and `docs/MATHEMATICAL_MODEL.md` for
 every equation and result.
 

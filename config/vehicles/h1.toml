@@ -46,6 +46,19 @@ nozzle_exit_x_m = -0.8
 throttle_min = 0.40
 throttle_max = 1.00
 gimbal_limit_deg = 6.0
+throttle_time_constant_s = 0.15     # first-order lag (Vehicle Definition; to be justified)
+throttle_slew_rate_per_s = 0.5      # max change of throttle per second (50 %/s)
+ignition_delay_s = 0.5              # start command -> ignition
+shutdown_complete_throttle = 1e-6   # tail-off below this counts as engine off
+
+[aero]
+# PLACEHOLDER axial drag coefficient vs Mach, referenced to the circular cross-section
+# (pi * outer_radius^2). NOT SOURCED: research gap in the Research Catalogue. The shape
+# (flat subsonic, transonic rise, supersonic decay) is generic for blunt cylinders;
+# the numbers are assumptions chosen only to be plausible. Replace before any claim
+# that depends on drag.
+cd_mach = [0.0, 0.6, 0.9, 1.1, 1.5, 3.0, 5.0]
+cd = [0.75, 0.80, 1.00, 1.20, 1.05, 0.85, 0.80]
 
 [rcs]
 thruster_force_n = 50.0

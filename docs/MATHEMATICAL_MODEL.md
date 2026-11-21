@@ -98,7 +98,7 @@ d/dt q_LB = 1/2 * q_LB (x) [0, omega_B]
 | Numerical method | Classical RK4 (`src/core/rk4.hpp`), renormalised after every step, with the drift logged |
 | Source | Solà (2017), section 4; Markley & Crassidis (2014) (edition to confirm) |
 | Verification | V-05 (below) and `Quaternion.KinematicsMatchesFiniteDifference` |
-| Status | **Unit-tested** (V-05 passing with GCC 13.3 and Clang 18 via the offline test shim, 2026-11-21). It becomes *Verified* once V-05 passes under real GoogleTest in CI (V&V Plan, "Evidence and status rules"). |
+| Status | **Verified** (V-05 passes under GoogleTest v1.17.0 in CI on GCC, Clang, sanitizers and MSVC, commit dfe806f, 2026-11-21). |
 
 ### Verification case V-05: results
 
@@ -273,5 +273,112 @@ on the owner's machine: the same tests under GoogleTest with MSVC.
 | Validation vs independent Python reference (tomllib + DOP853) | position < 1e-6 m, velocity < 1e-7 m/s, mass < 1e-7 kg, contact time < 1e-6 s | Pass. Actual differences: 2.1e-9 m, 4.8e-11 m/s, 1.2e-9 kg, 7.7e-11 s (hop) |
 | Validation sensitivity | A 0.03 % error (g = 9.81 in the engine) must be detected | Detected |
 
-Benchmark (workspace Xeon 2.1 GHz, not the Aspire 3): 2.25e7 ticks/s for the hop, which is
-about 23,000x real time. The Aspire 3 figure is still to be measured (PER-01).
+Benchmark (workspace Xeon 2.1 GHz): 2.25e7 ticks/s for the hop, about 23,000x real time.
+Aspire 3 (i5-1334U): 2.01e7 ticks/s, measured by the owner (PER-01). Status of V-01, V-02,
+V-03, V-12, V-13, V-14 and the validation: **Verified** (all pass under GoogleTest in CI,
+commit dfe806f).
+
+## 8. Phase 3: atmosphere, engine dynamics, drag
+
+Status of every model in this section: **Implemented, Unit-tested** (GCC 13.3, Clang 18,
+ASan/UBSan, offline shim; 2026-11-21). They become *Verified* when CI passes on the Phase 3
+commit.
+
+### Model M-5: U.S. Standard Atmosphere 1976 (0 to 86 km)
+
+Source: U.S. Standard Atmosphere, 1976 (NOAA/NASA/USAF). Identical to the 1962 standard at and
+below 51 km.
+
+```
+H = r0 z / (r0 + z)                         geopotential altitude, r0 = 6 356 766 m
+T = T_b + L_b (H - H_b)                     linear temperature within each layer
+p = p_b (T_b / T)^(g0 M0 / (R* L_b))        L_b != 0
+p = p_b exp(-g0 M0 (H - H_b) / (R* T_b))    L_b = 0 (isothermal)
+rho = p M0 / (R* T),   a = sqrt(gamma R* T / M0)
+R* = 8.31432 J/(mol K), M0 = 0.0289644 kg/mol, gamma = 1.40, g0 = 9.80665 m/s^2
+```
+
+Layer bases H_b [km]: 0, 11, 20, 32, 47, 51, 71, with lapse rates -6.5, 0, +1.0, +2.8, 0,
+-2.8, -2.0 K/km. The C++ stores the published base pressures; the Python reference chains them
+from 101 325 Pa with the equations above. **Limitations:** above 86 km the model returns
+vacuum (p = rho = 0); no humidity, weather, day/night or latitude effects; no wind (ENV-03,
+Phase 8).
+
+### Model M-4 (Phase 3 form): engine
+
+```
+mdot  = eta * mdot_max
+T     = max(0, mdot * Isp_vac * g0 - p_a * A_e)
+d eta/dt = clamp((eta_target - eta) / tau, -slew, +slew)    first_order engine
+```
+
+`eta` is the actual throttle (a state, integrated with RK4), `eta_target` the sequencer's
+target. VTVL-H1: tau = 0.15 s, slew = 0.5 /s, ignition delay 0.5 s, A_e = 0.06 m^2.
+Sea-level full thrust 56.5 kN (vacuum 62.6 kN).
+
+Engine sequencer (decided once per tick, after the flight software):
+
+| Mode | Target | Leaves when |
+| --- | --- | --- |
+| Off | 0 | command > 0 -> Starting (event `start_sequence`) |
+| Starting | 0 | delay elapsed -> Running (`ignition`); command 0 -> Off (`start_aborted`) |
+| Running | command | command 0 -> ShuttingDown (`shutdown`) |
+| ShuttingDown | 0 | eta <= 1e-6 at a tick -> Off, eta set to 0 (`engine_off`) |
+| Failed | 0 | reserved for Phase 8 failure injection |
+
+**The thrust clamp.** At low throttle near sea level, `p_a A_e` exceeds momentum thrust (at
+5 % throttle: 3.1 kN against 6.1 kN). A real nozzle would separate; the model instead clamps
+thrust to zero while propellant still flows. Flow separation is not modelled.
+`engine_model.dynamics = "instant"` keeps the Phase 2 ideal engine for verification cases.
+
+### Model M-6: aerodynamic drag (3-DOF)
+
+```
+F_D = -1/2 rho |v| v C_D(M) S,    M = |v| / a,    S = pi r^2 (outer radius)
+```
+
+`C_D(M)` is linear interpolation in the `[aero]` table of `h1.toml`, held constant beyond its
+ends. **The table is a PLACEHOLDER** with a plausible shape (transonic rise to 1.2 at
+Mach 1.1), not derived from any geometry or data; drag results are illustrative until it is
+replaced (Phase 4 aerodynamics work). No wind, no lift, no base-drag change with the plume.
+
+### Pad and events with engine dynamics
+
+Liftoff is decided at the start of each tick: the pad releases the vehicle when
+`T + D_z - m g > 0`. With the first-order engine, thrust ramps up after ignition, so liftoff
+comes about 1.45 s after ignition for the hop (at 2.951 s), not at ignition.
+
+### Phase 3 verification and validation results (2026-11-21)
+
+| Case | Criterion | Result |
+| --- | --- | --- |
+| V-07 atmosphere: published bases | T exact; p within 5e-6 relative of the published 6-digit values at 0, 11, 20, 32, 47, 51 km | Pass |
+| V-07 layer consistency | each layer's equations reach the next base pressure within 2e-6 | Pass |
+| V-07 sea level | rho = 1.2250 kg/m^3, a = 340.294 m/s (tabulated) | Pass |
+| V-07 monotonic, vacuum above 86 km | p strictly falls every 50 m | Pass |
+| Pressure thrust | sea-level full thrust = 22 c - 101325 x 0.06; clamp at 5 % | Pass |
+| V-08 drag fall vs tanh solution | v < 1e-8 m/s, z < 1e-6 m over 300 s; reaches v_t within 1e-4 | Pass |
+| V-10 throttle response | slew ramp then exponential, < 1e-8; ignition 0.5 s; engine_off within one tick of analytic 8.5336 s | Pass |
+| V-03 with engine dynamics, vacuum | delta-v = c ln(m0/m1) within 1e-9 for any throttle history | Pass |
+| Validation vs Python reference (now with atmosphere, drag, engine dynamics) | position < 2e-5 m, velocity < 1e-6 m/s, mass < 1e-7 kg, throttle < 1e-7, events < 1e-9 s | Pass. Actual: 5.2e-6 m, 2.8e-7 m/s, 1.5e-9 kg, 3.8e-10 |
+| Error shrinks with tick | halving the tick must at least halve the error | Pass: 5.2e-6, 3.4e-7, 1.4e-7 m at 1, 0.5, 0.25 ms |
+
+**Why the validation tolerance was loosened (from 1e-6 m to 2e-5 m).** The Phase 3 dynamics
+have kinks: the throttle switches from the slew limit to the exponential, and thrust hits the
+zero clamp during tail-off. RK4 is fourth order only for smooth right-hand sides; in the one
+step containing a kink its error is O(h^2). The study above shows the residual comes from
+there (it shrinks with the step, and the largest jump is at the thrust clamp, t = 20.84 s).
+The two implementations still agree to 5 micrometres over a 950 m flight. Locating kinks as
+events would restore fourth order; not needed at this accuracy (recorded as P3-06).
+
+**Mutation checks** (each injected bug must fail a test): pressure term removed; drag doubled;
+slew limit removed; geometric altitude used instead of geopotential; base pressure typo
+22632.06 -> 22630.06. All five detected (the last only by V-07, since the hop stays below 1 km).
+
+**Hop result (hypothetical VTVL-H1, open loop):** start command 1.0 s, ignition 1.5 s,
+liftoff 2.951 s, cut-off 19.0 s, engine off 22.534 s, apogee 949.4 m, ground contact at
+41.999 s and 127.7 m/s. Nothing lands yet.
+
+**Benchmark:** the hop now runs at 3.4e6 ticks/s in the workspace (was 2.25e7), about 3,400x
+real time. The cost is the atmosphere's `pow`/`exp` in every RK4 stage. Still far above the
+real-time requirement; caching or tabulation is possible later if 6-DOF needs it.

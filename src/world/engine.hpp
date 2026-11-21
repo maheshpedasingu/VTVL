@@ -1,15 +1,27 @@
-// engine.hpp - Phase 2 engine model (model M-4, vacuum form).
+// engine.hpp - engine model (model M-4; PRP-01 to PRP-04, PRP-08).
 //
-// Quasi-steady and ideal (PRP-08):
-//     mdot = throttle * mdot_max          [kg/s]
-//     T    = mdot * c_vac,  c_vac = Isp_vac * g0   [N]
-// Thrust and propellant use come from the SAME mass flow, so they cannot
-// disagree (directive section 5). Phase 2 limitations, all removed in Phase 3:
-//   * no ambient-pressure term (-p_a * A_e): sea-level thrust is overestimated
-//     by about 6 kN (~10 %) for VTVL-H1;
-//   * throttle responds instantly (no lag, no slew limit);
-//   * no start-up or shut-down transient.
+// Fidelity: QUASI-STEADY with first-order throttle dynamics and a start/stop
+// sequence. No combustion or turbopump dynamics.
+//
+//   Actual throttle eta (a state, integrated with the vehicle):
+//     instant:      eta = commanded target at the start of each tick (verification)
+//     first_order:  d eta/dt = clamp((eta_target - eta) / tau, -slew, +slew)
+//   Mass flow and thrust come from the SAME eta (they cannot disagree):
+//     mdot = eta * mdot_max
+//     T    = max(0, mdot * c_vac - p_a * A_e),   c_vac = Isp_vac * g0
+//   The max(0, .) matters only during start-up and tail-off at low throttle near
+//   sea level, where a real over-expanded nozzle would separate. Negative thrust
+//   is unphysical and is clamped; flow separation itself is NOT modelled.
+//
+//   Start/stop sequence (first_order only), decided at tick boundaries:
+//     Off --cmd>0--> Starting --after ignition_delay--> Running (target = cmd)
+//     Running --cmd=0--> ShuttingDown (target 0) --eta <= shutdown_complete--> Off
+//     Starting --cmd=0--> Off (start aborted before ignition)
+//     any --propellant exhausted--> Off, eta = 0 (flameout)
 #pragma once
+
+#include <algorithm>
+#include <cstdint>
 
 #include "core/constants.hpp"
 
@@ -20,19 +32,37 @@ struct EngineParams {
     double mass_flow_max_kg_s{0.0};
     double throttle_min{0.0};
     double throttle_max{1.0};
+    double nozzle_exit_area_m2{0.0};
+    double throttle_time_constant_s{0.0};    // tau
+    double throttle_slew_rate_per_s{0.0};    // max |d eta/dt|
+    double ignition_delay_s{0.0};            // start command -> ignition
+    double shutdown_complete_throttle{0.0};  // eta below which tail-off counts as finished
 };
+
+enum class EngineDynamics { Instant, FirstOrder };
+
+enum class EngineMode : int { Off = 0, Starting = 1, Running = 2, ShuttingDown = 3, Failed = 4 };
 
 struct EngineOutput {
     double mass_flow_kg_s{0.0};
     double thrust_n{0.0};
 };
 
-[[nodiscard]] inline EngineOutput engine_output(const EngineParams& p, double throttle, bool propellant_available) {
-    if (!propellant_available || throttle <= 0.0) {
+// Thrust and mass flow from the ACTUAL throttle and ambient pressure.
+[[nodiscard]] inline EngineOutput engine_output(const EngineParams& p, double eta, double ambient_pressure_pa,
+                                                bool propellant_available) {
+    if (!propellant_available || eta <= 0.0) {
         return {};
     }
-    const double mdot = throttle * p.mass_flow_max_kg_s;
-    return {mdot, mdot * p.isp_vacuum_s * core::kStandardGravity};
+    const double mdot = eta * p.mass_flow_max_kg_s;
+    const double thrust = mdot * p.isp_vacuum_s * core::kStandardGravity - ambient_pressure_pa * p.nozzle_exit_area_m2;
+    return {mdot, std::max(0.0, thrust)};
+}
+
+// d eta / dt for the first-order model with slew limit.
+[[nodiscard]] inline double throttle_rate(const EngineParams& p, double target, double eta) {
+    const double raw = (target - eta) / p.throttle_time_constant_s;
+    return std::clamp(raw, -p.throttle_slew_rate_per_s, p.throttle_slew_rate_per_s);
 }
 
 }  // namespace vtvl::world

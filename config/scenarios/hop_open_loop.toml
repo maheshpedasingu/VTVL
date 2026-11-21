@@ -1,7 +1,8 @@
-# Phase 2 open-loop hop: timed burn straight up, engine cutoff, ballistic coast.
+# Open-loop hop (Phase 3 physics): timed burn straight up through USSA-1976 air
+# with engine lag and drag, engine cutoff, ballistic coast.
 # There is no landing guidance or contact model yet: the run ends at ground
 # contact, and the impact speed is reported, not survived. That is expected
-# in Phase 2 (landing arrives in Phases 6-7).
+# until Phases 6-7 (landing).
 schema_version = 1
 name = "hop_open_loop"
 vehicle_file = "../vehicles/h1.toml"   # relative to this file
@@ -17,7 +18,11 @@ truth_access = true             # REQUIRED in Phase 2: ideal test-mode sensor (F
 
 [environment]
 gravity_model = "inverse_square"   # "none" | "constant" | "inverse_square"
+atmosphere_model = "ussa1976"     # "none" | "ussa1976"
 earth_radius_m = 6356766.0         # USSA-1976 effective radius r0 (baseline reference R-03)
+
+[engine_model]
+dynamics = "first_order"        # "instant" (ideal, for verification) | "first_order" (lag, delay)
 
 [initial_state]
 position_m = [0.0, 0.0, 0.0]

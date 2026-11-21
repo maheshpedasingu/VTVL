@@ -9,14 +9,14 @@
 #include "fsw/open_loop_hop.hpp"
 #include "sensors/ideal_sensor.hpp"
 #include "sim/toml_subset.hpp"
-#include "world/engine.hpp"
 
 namespace vtvl::sim {
 namespace {
 
-world::PointMassState rk4(const world::PointMassState& y, const world::StepInputs& in,
-                          const world::GravityParams& g, double h) {
-    const auto f = [&](double /*t*/, const world::PointMassState& s) { return world::point_mass_derivative(s, in, g); };
+using world::EngineMode;
+
+world::PointMassState rk4(const world::PointMassState& y, const world::DynamicsContext& ctx, double h) {
+    const auto f = [&ctx](double /*t*/, const world::PointMassState& s) { return world::point_mass_derivative(s, ctx); };
     return core::rk4_step(f, 0.0, y, h);
 }
 
@@ -24,33 +24,46 @@ world::PointMassState rk4(const world::PointMassState& y, const world::StepInput
 
 RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
     if (!sc.truth_access) {
-        // Phase 2 has only the ideal (truth-copying) sensor. Running it without
+        // Only the ideal (truth-copying) sensor exists so far. Running it without
         // the explicit flag would hide that fact (FSW-02).
         throw ConfigError(sc.scenario_path.string() +
-                          ": simulation.truth_access must be true in Phase 2 (only the ideal test-mode sensor exists)");
+                          ": simulation.truth_access must be true (only the ideal test-mode sensor exists so far)");
     }
 
     const Clock clock(sc.tick_us);
     const double h = clock.dt();
     const std::int64_t max_ticks =
         static_cast<std::int64_t>(std::ceil(sc.max_time_s * 1.0e6 / static_cast<double>(sc.tick_us)));
+    const std::int64_t ignition_delay_ticks =
+        std::llround(sc.vehicle.engine.ignition_delay_s * 1.0e6 / static_cast<double>(sc.tick_us));
     // Mass at which only unusable propellant remains: the engine stops here.
     const double m_empty = sc.vehicle.dry_mass_kg + sc.vehicle.propellant_residual_kg;
 
     world::PointMassState y = sc.initial;
+    y.eta = 0.0;
     bool on_pad = sc.initial_on_pad;
     bool depleted = (y.m_kg - m_empty) <= 0.0;
+    EngineMode mode = EngineMode::Off;
+    std::int64_t start_tick = 0;
+    double target = 0.0;
+
     fsw::OpenLoopHop flight_software(sc.program);
     const fsw::CommandLimits limits{sc.vehicle.engine.throttle_min, sc.vehicle.engine.throttle_max};
     interfaces::ActuatorCommand cmd;  // engine off until the flight software says otherwise
     cmd.throttle = 0.0;
 
+    world::DynamicsContext ctx;
+    ctx.gravity = &sc.gravity;
+    ctx.atmosphere = &sc.atmosphere;
+    ctx.drag = &sc.vehicle.drag;
+    ctx.engine = &sc.vehicle.engine;
+    ctx.engine_dynamics = sc.engine_dynamics;
+
     RunResult res;
     res.apogee_m = y.r_L.z;
-
+    const auto event = [&res](const std::string& name, double t) { res.events.push_back({name, t}); };
     const auto usable = [&](const world::PointMassState& s) { return std::max(0.0, s.m_kg - m_empty); };
-    const auto make_row = [&](std::int64_t tick, double t, const world::PointMassState& s,
-                              const world::EngineOutput& eo, bool final_row) {
+    const auto make_row = [&](std::int64_t tick, double t, const world::PointMassState& s, bool final_row) {
         TelemetryRow r;
         r.t_s = t;
         r.tick = tick;
@@ -58,8 +71,9 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
         r.state = s;
         r.usable_propellant_kg = usable(s);
         r.throttle_cmd = cmd.throttle;
-        r.thrust_n = eo.thrust_n;
-        r.mass_flow_kg_s = eo.mass_flow_kg_s;
+        r.throttle_target = target;
+        r.engine_mode = mode;
+        r.forces = world::evaluate_forces(s, ctx);
         r.on_pad = on_pad;
         r.final_row = final_row;
         return r;
@@ -74,7 +88,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
             res.ticks = tick;
             res.final_state = y;
             if (sink != nullptr) {
-                sink->row(make_row(tick, t, y, {}, true));
+                sink->row(make_row(tick, t, y, true));
             }
             return res;
         }
@@ -85,88 +99,149 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
             const fsw::ValidatedCommand v = fsw::validate_command(flight_software.step(packet), limits);
             if (v.rejected) {
                 ++res.rejected_commands;
-                res.events.push_back({"command_rejected: " + v.reason, t});
+                event("command_rejected: " + v.reason, t);
             }
-            if (cmd.throttle <= 0.0 && v.command.throttle > 0.0 && !depleted) {
-                res.events.push_back({"ignition_command", t});
+            if (cmd.throttle <= 0.0 && v.command.throttle > 0.0) {
+                event("ignition_command", t);
             } else if (cmd.throttle > 0.0 && v.command.throttle <= 0.0) {
-                res.events.push_back({"cutoff_command", t});
+                event("cutoff_command", t);
             }
             cmd = v.command;
         }
 
-        // 2. Engine and pad constraint for this tick.
-        world::EngineOutput eo = world::engine_output(sc.vehicle.engine, cmd.throttle, !depleted);
-        world::StepInputs in{eo.thrust_n * cmd.thrust_dir_L, eo.mass_flow_kg_s, false};
+        // 2. Engine sequencer: command -> mode and throttle target.
+        if (depleted) {
+            mode = EngineMode::Off;
+            target = 0.0;
+            y.eta = 0.0;
+        } else if (sc.engine_dynamics == world::EngineDynamics::Instant) {
+            if (cmd.throttle > 0.0) {
+                if (mode != EngineMode::Running) {
+                    event("ignition", t);
+                }
+                mode = EngineMode::Running;
+            } else if (mode == EngineMode::Running) {
+                event("engine_off", t);
+                mode = EngineMode::Off;
+            }
+            target = cmd.throttle;
+            y.eta = target;  // ideal engine: no lag, no delay
+        } else {
+            switch (mode) {
+                case EngineMode::Off:
+                    target = 0.0;
+                    if (cmd.throttle > 0.0) {
+                        mode = EngineMode::Starting;
+                        start_tick = tick;
+                        event("start_sequence", t);
+                    }
+                    break;
+                case EngineMode::Starting:
+                    target = 0.0;
+                    if (cmd.throttle <= 0.0) {
+                        mode = EngineMode::Off;
+                        event("start_aborted", t);
+                    }
+                    break;
+                case EngineMode::Running:
+                    target = cmd.throttle;
+                    if (cmd.throttle <= 0.0) {
+                        mode = EngineMode::ShuttingDown;
+                        target = 0.0;
+                        event("shutdown", t);
+                    }
+                    break;
+                case EngineMode::ShuttingDown:
+                    target = 0.0;
+                    if (y.eta <= sc.vehicle.engine.shutdown_complete_throttle) {
+                        mode = EngineMode::Off;
+                        y.eta = 0.0;
+                        event("engine_off", t);
+                    }
+                    break;
+                case EngineMode::Failed:
+                    target = 0.0;
+                    break;
+            }
+            // Ignition after the delay (also the same tick when the delay is zero).
+            if (mode == EngineMode::Starting && tick - start_tick >= ignition_delay_ticks) {
+                mode = EngineMode::Running;
+                target = cmd.throttle;
+                event("ignition", t);
+            }
+        }
+
+        ctx.thrust_dir_L = cmd.thrust_dir_L;
+        ctx.throttle_target = target;
+        ctx.propellant_available = !depleted;
+        ctx.on_pad = false;
         if (on_pad) {
-            in.on_pad = true;
-            if (!world::remains_on_pad(y, in, sc.gravity)) {
+            ctx.on_pad = true;
+            if (!world::remains_on_pad(y, ctx)) {
                 on_pad = false;
-                in.on_pad = false;
-                res.events.push_back({"liftoff", t});
+                ctx.on_pad = false;
+                event("liftoff", t);
             }
         }
 
         // 3. Telemetry at the start of the tick.
         if (sink != nullptr && tick % sc.telemetry_period_ticks == 0) {
-            sink->row(make_row(tick, t, y, eo, false));
+            sink->row(make_row(tick, t, y, false));
         }
 
-        // 4. Physics, split into sub-steps only where an event occurs.
+        // 4. Physics. Events inside the step are located by bisection.
         double remaining = h;
         double t_local = t;
         while (remaining > 0.0) {
-            double h_sub = remaining;
-            bool flameout_here = false;
-            if (in.mass_flow_kg_s > 0.0) {
-                const double avail = y.m_kg - m_empty;
-                const double t_empty = avail / in.mass_flow_kg_s;  // exact: mass is linear in time
-                if (t_empty < h_sub) {
-                    h_sub = std::max(0.0, t_empty);
-                    flameout_here = true;
+            const auto ground = [&ctx](const world::PointMassState& s) { return !ctx.on_pad && s.r_L.z < 0.0; };
+            const auto empty = [&ctx, m_empty](const world::PointMassState& s) {
+                return ctx.propellant_available && s.m_kg < m_empty;
+            };
+            const world::PointMassState y1 = rk4(y, ctx, remaining);
+            if (!ground(y1) && !empty(y1)) {
+                y = y1;
+                t_local += remaining;
+                remaining = 0.0;
+                break;
+            }
+            double lo = 0.0;
+            double hi = remaining;
+            while (hi - lo > sc.event_time_tolerance_s) {
+                const double mid = 0.5 * (lo + hi);
+                const world::PointMassState ym = rk4(y, ctx, mid);
+                if (ground(ym) || empty(ym)) {
+                    hi = mid;
+                } else {
+                    lo = mid;
                 }
             }
-            world::PointMassState y1 = (h_sub > 0.0) ? rk4(y, in, sc.gravity, h_sub) : y;
-            if (flameout_here) {
-                y1.m_kg = m_empty;  // remove round-off: the engine stops at exactly this mass
-            }
-
-            // Ground contact: z crosses below 0 while airborne. Locate by bisection.
-            if (!in.on_pad && y1.r_L.z < 0.0) {
-                double lo = 0.0;
-                double hi = h_sub;
-                while (hi - lo > sc.event_time_tolerance_s) {
-                    const double mid = 0.5 * (lo + hi);
-                    if (rk4(y, in, sc.gravity, mid).r_L.z < 0.0) {
-                        hi = mid;
-                    } else {
-                        lo = mid;
-                    }
-                }
-                const world::PointMassState hit = rk4(y, in, sc.gravity, hi);
+            world::PointMassState ye = rk4(y, ctx, hi);
+            if (ground(ye)) {
                 res.termination = "ground_contact";
                 res.t_end_s = t_local + hi;
                 res.ticks = tick;
-                res.final_state = hit;
-                res.events.push_back({"ground_contact", res.t_end_s});
+                res.final_state = ye;
+                event("ground_contact", res.t_end_s);
                 if (sink != nullptr) {
-                    sink->row(make_row(tick, res.t_end_s, hit, eo, true));
+                    sink->row(make_row(tick, res.t_end_s, ye, true));
                 }
                 return res;
             }
-
-            y = y1;
-            t_local += h_sub;
-            remaining -= h_sub;
+            // Flameout: usable propellant exhausted inside this step.
+            ye.m_kg = m_empty;  // remove the bisection's sub-nanosecond overshoot
+            ye.eta = 0.0;
+            depleted = true;
+            mode = EngineMode::Off;
+            target = 0.0;
+            ctx.propellant_available = false;
+            ctx.throttle_target = 0.0;
+            y = ye;
+            t_local += hi;
+            remaining -= hi;
+            event("flameout", t_local);
             res.apogee_m = std::max(res.apogee_m, y.r_L.z);
-            if (flameout_here) {
-                depleted = true;
-                res.events.push_back({"flameout", t_local});
-                eo = {};
-                in.thrust_L = {0.0, 0.0, 0.0};
-                in.mass_flow_kg_s = 0.0;
-            }
         }
+        res.apogee_m = std::max(res.apogee_m, y.r_L.z);
     }
 }
 

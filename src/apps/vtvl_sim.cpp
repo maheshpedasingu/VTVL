@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
         for (const auto& e : result.events) {
             std::printf("%s@%.3fs  ", e.name.c_str(), e.t_s);
         }
-        std::printf("\ntruth_access  %s (Phase 2: ideal test-mode sensor)\n",
+        std::printf("\ntruth_access  %s (ideal test-mode sensor)\n",
                     scenario.truth_access ? "true" : "false");
         std::printf("output        %s\n", run_dir.string().c_str());
         return 0;

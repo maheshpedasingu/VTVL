@@ -49,4 +49,16 @@ Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMa
 | P2-06 | Event location | Flameout: exact time (mass is linear within a step). Ground contact: bisection to 1e-9 s. | Fixed-step only (event error up to dt) | NUM-03; V-01 shows contact time correct to about 1e-9 s. |
 | P2-07 | Pad model | Rigid constraint: no motion until net upward force > 0; decided per tick | Contact springs now | Legs and contact are Phase 7. Liftoff time is resolved to one tick (1 ms). |
 | P2-08 | 3-DOF thrust direction | Commanded directly as a unit vector in L | Attitude + gimbal | A point mass has no attitude; Phase 4 replaces this field. |
-| P2-09 | CI | GitHub Actions: Linux GCC and Clang, sanitizers, Windows MSVC | None until later | Moves tests from "Unit-tested" to "Verified" once a push runs them. The workflow has not run yet, because the repository is not on GitHub. |
+| P2-09 | CI | GitHub Actions: Linux GCC and Clang, sanitizers, Windows MSVC | None until later | Moves tests from "Unit-tested" to "Verified" once a push runs them. First fully green run: commit dfe806f, 2026-11-21. |
+
+## 2026-11-21 - Phase 3 implementation decisions (Proposed, need review)
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P3-01 | Atmosphere | USSA-1976, 0-86 km, header-only; vacuum above 86 km | NRLMSISE-00; exponential atmosphere | The standard reference for this altitude range, with published tables to verify against (V-07). The hop stays below 1 km; Starship-class work above 86 km may need more later. |
+| P3-02 | Base pressures | Stored published values in C++; chained from sea level in the Python reference | Chain in both | Two different routes to the same numbers make V-07 and the validation meaningful. They agree to 2e-6. |
+| P3-03 | Engine response | First-order lag with slew limit, ignition delay, throttle as an RK4 state | Rate-only limit; second-order | Simplest model that has both a time constant and a rate limit. Values are hypothetical. |
+| P3-04 | Thrust below zero | Clamp to zero; propellant keeps flowing | Model flow separation | Separation is out of scope; the clamp only matters in start-up and tail-off near sea level. |
+| P3-05 | Drag coefficient | Placeholder `C_D(M)` table in h1.toml, clearly labelled | Wait for real aerodynamics | Lets the drag code and V-08 exist now; results are illustrative until the table is replaced. |
+| P3-06 | Kinks in the right-hand side | Not located as events; validation tolerance raised to 2e-5 m with a convergence check | Event-locate every kink | Measured residual is 5 micrometres; locating kinks costs complexity for no visible benefit at this stage. |
+| P3-07 | Ideal engine kept | `engine_model.dynamics = "instant"` for verification cases (V-01, V-03, V-12) | Remove | Analytic solutions need the ideal engine. |
