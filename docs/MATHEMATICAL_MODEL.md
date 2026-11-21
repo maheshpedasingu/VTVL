@@ -121,8 +121,13 @@ renormalisation stays in, because that will not hold once omega varies within a 
 
 ## 5. Model M-2: rotational dynamics of a variable-mass body (derivation note)
 
-Status: **Specified, pending cross-check** against Cornelisse et al. (1979) and Zipfel (AIAA)
-(R-27, R-15). Neither book was available when this was written. The derivation below is
+Status: **Implemented, Unit-tested (Phase 4); cross-checked against one published source.**
+Nanjangud & Eke, "Geometry of motion and nutation stability of free axisymmetric variable mass
+systems", arXiv:1807.01575, eq. (1)-(2): their general attitude equation reduces to the result
+below under the same assumptions (steady, axisymmetric, non-whirling internal flow), and adds
+a finite exit-plane term that Phase 4 now includes (see "Exit-plane correction"). The second
+cross-check planned at Phase 0, against Cornelisse et al. (1979) or Zipfel (R-27, R-15), is
+still open: neither book has been available. The derivation below is
 standard Reynolds-transport reasoning, written out so that the check is against something
 concrete.
 
@@ -170,6 +175,21 @@ form written in the Phase 0 baseline (model M-2). Term by term:
 | -J_dot omega | Inertia shrinking as propellant leaves | J_dot is negative, so this term is positive along omega (spin-up) |
 | -mdot_e (|r_e|^2 I - r_e r_e^T) omega | **Jet damping**: exhaust leaves carrying the vehicle's rotational velocity at the nozzle | Always opposes pitch and yaw rates |
 
+### Exit-plane correction (added in Phase 4)
+
+Treating the exhaust as leaving from a point ignores the size of the exit plane. Integrating the
+exhaust's angular momentum flux over a uniform circular exit of radius R_e (Nanjangud & Eke,
+eqs. 1-2) adds, for a nozzle on the axis,
+
+```
+mdot R_e^2 / 2   about the roll axis,      mdot R_e^2 / 4   about each transverse axis
+```
+
+so the jet-damping matrix becomes
+`D = mdot [ |r_e|^2 I - r_e r_e^T + (R_e^2/4)(I + x_b x_b^T) ]`. For VTVL-H1, R_e^2 = A_e/pi =
+0.019 m^2: under 0.1 % of the transverse term, but it is the ONLY jet damping about the roll axis.
+The tilt of the exit plane under gimbal deflection is neglected in this small term.
+
 ### Physical sanity check: roll about the axis
 
 For an axisymmetric vehicle with the nozzle on the axis, r_e is parallel to x_b. The jet-damping
@@ -210,7 +230,7 @@ baseline.
 
 ---
 
-## 7. Phase 2: 3-DOF point-mass model
+## 7. Phase 2: 3-DOF point-mass model (superseded by section 9 in Phase 4)
 
 ### Model M-1 (3-DOF form): translational motion of a variable-mass point
 
@@ -331,7 +351,7 @@ Engine sequencer (decided once per tick, after the flight software):
 thrust to zero while propellant still flows. Flow separation is not modelled.
 `engine_model.dynamics = "instant"` keeps the Phase 2 ideal engine for verification cases.
 
-### Model M-6: aerodynamic drag (3-DOF)
+### Model M-6: aerodynamic drag (3-DOF; Phase 4 replaces it with the body-axis form in section 9)
 
 ```
 F_D = -1/2 rho |v| v C_D(M) S,    M = |v| / a,    S = pi r^2 (outer radius)
@@ -382,3 +402,100 @@ liftoff 2.951 s, cut-off 19.0 s, engine off 22.534 s, apogee 949.4 m, ground con
 **Benchmark:** the hop now runs at 3.4e6 ticks/s in the workspace (was 2.25e7), about 3,400x
 real time. The cost is the atmosphere's `pow`/`exp` in every RK4 stage. Still far above the
 real-time requirement; caching or tabulation is possible later if 6-DOF needs it.
+
+## 9. Phase 4: 6-DOF rigid-body dynamics
+
+Status of every model in this section: **Implemented, Unit-tested** (GCC 13.3, Clang 18,
+ASan/UBSan, offline shim; 2026-11-21); validated against the independent Python reference.
+*Verified* once CI passes on the Phase 4 commit. Code: `src/world/rigid_body.hpp`,
+`mass_properties.hpp`, `aero.hpp`.
+
+### State and equations (models M-1, M-2, M-3)
+
+State: CoM position r_L and velocity v_L, attitude q_LB, body rates w_B, mass m, throttle eta.
+
+```
+dr/dt   = v
+dv/dt   = R(q) (F_T + F_A) / m + g(z)
+dq/dt   = 1/2 q (x) [0, w]
+J dw/dt = M - w x (J w) - (dJ/dt) w - D w
+dm/dt   = -mdot,   deta/dt as in M-4
+```
+
+- **Thrust** acts at the gimbal pivot (structural x = 0) along the nozzle axis
+  `d_B = Rz(dy) Ry(dp) x_b = (cos dy cos dp, sin dy cos dp, -sin dp)`.
+  Moment about the CoM: `(-x_cm x_b) x T d_B`, so a positive pitch deflection gives a
+  **negative** pitch moment, `-T x_cm sin dp`. Gimbal angles are applied instantly: actuator
+  lag and rate limits arrive with the controller in Phase 6.
+- **J** = diag(J_roll, J_t, J_t) about the CoM, from M-7; dJ/dt = (dJ/dm_p)(-mdot), exact.
+- **D** = jet damping with the exit-plane correction (section 5); r_e = -x_cm x_b + x_e d_B.
+- After every RK4 step the quaternion is renormalised.
+- **Pad:** the vehicle cannot move or rotate until net upward force > 0 (as before).
+- **Ground:** the run ends when the CoM reaches z = 0. Legs and contact geometry arrive in
+  Phase 7; until then "ground contact" is a CoM-altitude event, not a touchdown.
+
+### Model M-7: mass properties
+
+Fixed parts (thin-shell structure, solid-cylinder engine, thin-shell stowed legs,
+solid-cylinder RCS gas) plus two liquid cylinders (oxidiser, fuel) of radius r_t that drain
+from the top in the mixture ratio. Totals by the parallel-axis theorem:
+`x_cm = S1/m`, `J_t = Q - m x_cm^2`, with `S1 = sum m_i x_i`, `Q = sum (J_t,i + m_i x_i^2)`.
+
+Exact derivatives (removing dm removes a thin disc at the liquid's top surface x_top = b + h):
+
+```
+d(m_k x_k)/dm_k          = x_top,k
+d(J_t,k + m_k x_k^2)/dm_k = r_t^2/4 + x_top,k^2
+dJ_roll/dm_p             = r_t^2 / 2
+dJ_t/dm_p                = dQ/dm_p - 2 x_cm dS1/dm_p + x_cm^2
+```
+
+Derivation of the second line, with h = m_k/k and k = rho pi r_t^2:
+`f = m(r_t^2/4) + m^3/(12k^2) + m(b + m/2k)^2`, so
+`f' = r_t^2/4 + h^2/4 + (b + h/2)^2 + h(b + h/2) = r_t^2/4 + (b + h)^2`.
+**Assumptions:** liquid moves rigidly with its tank (no slosh, no swirl); the CoM's drift
+through the structure (|dx_cm/dt| < 0.02 m/s) adds no terms.
+
+### Model M-6 (Phase 4 form): body-axis aerodynamics
+
+```
+F_B = -1/2 rho |v_B| S [ C_A(M) u x_b + C_Na (0, v, w) ],   v_B = (u, v, w) = R(q)^T v_L
+moment about the CoM = ((x_cp - x_cm) x_b) x F_B
+```
+
+Along the axis this equals the Phase 3 drag exactly (test `AxialFlightReducesToThePhase3Drag`).
+**PLACEHOLDERS:** C_Na = 2 /rad and x_cp = 5.0 m, one value for all Mach numbers and for
+nose-first and tail-first flight. No aerodynamic damping (pitch-rate) term. With x_cp above the
+CoM, VTVL-H1 is statically unstable nose-first and stable tail-first under these placeholders.
+
+### Phase 4 verification and validation results (2026-11-21)
+
+| Case | Criterion | Result |
+| --- | --- | --- |
+| V-04 torque-free axisymmetric body, 60 s | w error < 1e-8 rad/s; energy and |H_L| drift < 1e-9 | Pass: 3.9e-12 rad/s, 1.4e-14, 1.4e-12 |
+| V-09 mass properties vs `vehicle_h1.py` (11 loads, 0 to 2500 kg) | < 1e-9 relative | Pass |
+| V-09 exact derivatives | vs central differences (C++) and vs numerical derivatives of the Python model | Pass |
+| DYN-03 roll of a burning vehicle | w = w0 (J/J0)^(R_e^2/r_t^2 - 1), < 1e-10 | Pass: 7e-13; roll rate +28 % after 60 s |
+| Jet damping, pure pitch, 30 s | vs quadrature of d(Bw)/dt = -mdot((x_cm - x_e)^2 + R_e^2/4) w, < 1e-9 | Pass: 1.3e-13; pitch rate falls to 60 % |
+| Gimbal moment | M = -T x_cm sin(delta) about the deflection axis | Pass |
+| Pad holds attitude until liftoff | q and w unchanged on the pad | Pass |
+| Validation vs Python reference, 4 scenarios incl. a 3-D tumble with roll | attitude < 1e-7 rad, rates < 5e-8 rad/s (plus Phase 3 limits) | Pass: worst 1.4e-8 rad, 1.0e-8 rad/s; falls to 5.4e-10 rad at 0.25 ms (kink error, as in Phase 3) |
+
+**Mutation checks** (each must fail a test): jet damping removed; dJ/dt sign flipped;
+gyroscopic term removed; quaternion product order swapped; exit-plane term removed;
+centre-of-pressure arm reversed; tank derivative taken at the centroid instead of the top
+surface. All seven detected. The gyroscopic and product-order bugs were first caught only by the
+C++ analytic tests: the planar hop scenarios cannot see them. The 3-D tumble scenario was added
+so that the independent validation catches them too, and it does.
+
+**Not yet done for the Phase 4 gate:** comparison with selected NASA 6-DOF check cases (R-01).
+Their published data must be downloaded and their assumptions matched (most use a rotating,
+round Earth, so they need the planned WGS-84 test mode). That is Phase 4b.
+
+**Benchmark** (workspace): 1.3e6 to 1.7e6 ticks/s, about 1,300 to 1,700x real time (was 3.4e6
+for 3-DOF). The cost is the mass-property and moment evaluation in each RK4 stage.
+
+**Example runs (hypothetical VTVL-H1, open loop, no attitude control):**
+`hop_open_loop` is unchanged from Phase 3 (no rotation is excited). `hop_gimbal_pulse`
+(0.5 deg for 0.5 s) tilts 112 deg by impact and lands 78 m west of the pad at 108 m/s, a
+demonstration of why Phase 6 needs attitude control.

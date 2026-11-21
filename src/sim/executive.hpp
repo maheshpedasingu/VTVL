@@ -21,7 +21,7 @@
 #include "interfaces/packets.hpp"
 #include "sim/scenario.hpp"
 #include "world/engine.hpp"
-#include "world/point_mass.hpp"
+#include "world/rigid_body.hpp"
 
 namespace vtvl::sim {
 
@@ -29,12 +29,14 @@ struct TelemetryRow {
     double t_s{0.0};
     std::int64_t tick{0};
     interfaces::FlightPhase phase{interfaces::FlightPhase::PadHold};
-    world::PointMassState state;
+    world::VehicleState state;
     double usable_propellant_kg{0.0};
     double throttle_cmd{0.0};
     double throttle_target{0.0};
+    double gimbal_pitch_rad{0.0};
+    double gimbal_yaw_rad{0.0};
     world::EngineMode engine_mode{world::EngineMode::Off};
-    world::ForceReport forces;  // atmosphere, thrust, mass flow, drag at this state
+    world::ForceReport forces;  // atmosphere, thrust, aero, mass properties, moments at this state
     bool on_pad{false};
     bool final_row{false};
 };
@@ -54,7 +56,7 @@ struct RunResult {
     std::string termination;  // "ground_contact" or "max_time"
     double t_end_s{0.0};
     std::int64_t ticks{0};
-    world::PointMassState final_state;
+    world::VehicleState final_state;
     double apogee_m{0.0};
     int rejected_commands{0};
     std::vector<SimEvent> events;

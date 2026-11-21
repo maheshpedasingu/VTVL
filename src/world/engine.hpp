@@ -37,6 +37,9 @@ struct EngineParams {
     double throttle_slew_rate_per_s{0.0};    // max |d eta/dt|
     double ignition_delay_s{0.0};            // start command -> ignition
     double shutdown_complete_throttle{0.0};  // eta below which tail-off counts as finished
+    // Geometry (Phase 4). Structural frame S: origin at the gimbal pivot.
+    double nozzle_exit_x_m{0.0};    // exit-plane centre along the nozzle axis (negative: below the pivot)
+    double gimbal_limit_rad{0.0};   // |deflection| limit about each gimbal axis
 };
 
 enum class EngineDynamics { Instant, FirstOrder };

@@ -4,8 +4,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <numbers>
 #include <string>
 
+#include "core/frames.hpp"
 #include "sim/build_info.hpp"
 
 namespace vtvl::sim {
@@ -33,13 +35,15 @@ std::string json_escape(const std::string& s) {
 }
 
 std::string model_fidelity(const Scenario& sc) {
-    std::string f = "3-DOF point mass; flat Earth; ";
+    std::string f = "6-DOF rigid body, variable mass (M-7 mass properties, jet damping); flat non-rotating Earth; "
+                    "ideal gimbal (no actuator dynamics); ";
     f += (sc.atmosphere.model == world::AtmosphereModel::Ussa1976) ? "USSA-1976 atmosphere 0-86 km; "
                                                                     : "no atmosphere; ";
     f += (sc.engine_dynamics == world::EngineDynamics::FirstOrder)
              ? "engine: first-order throttle lag, slew limit, ignition delay, pressure thrust; "
              : "engine: instant throttle, pressure thrust; ";
-    f += "drag: axial C_D(Mach) PLACEHOLDER table; no wind";
+    f += "aero: axial C_A(Mach) table, constant C_N_alpha and centre of pressure, all PLACEHOLDERS; no aero damping; "
+         "no wind; ground = CoM reaches z = 0 (no legs or contact yet)";
     return f;
 }
 
@@ -54,7 +58,9 @@ std::string hex64(std::uint64_t v) {
 CsvTelemetry::CsvTelemetry(std::ostream& out) : out_(out) {
     out_ << "t_s,tick,phase,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s,mass_kg,usable_propellant_kg,"
             "throttle_cmd,throttle_target,throttle_actual,engine_mode,thrust_n,mass_flow_kg_s,"
-            "pressure_pa,density_kg_m3,mach,dynamic_pressure_pa,drag_n,on_pad,final\n";
+            "pressure_pa,density_kg_m3,mach,dynamic_pressure_pa,aero_force_n,"
+            "qw,qx,qy,qz,wx_rad_s,wy_rad_s,wz_rad_s,tilt_deg,alpha_deg,gimbal_pitch_deg,gimbal_yaw_deg,"
+            "x_cm_m,j_roll_kg_m2,j_transverse_kg_m2,mx_n_m,my_n_m,mz_n_m,on_pad,final\n";
 }
 
 void CsvTelemetry::row(const TelemetryRow& r) {
@@ -65,9 +71,16 @@ void CsvTelemetry::row(const TelemetryRow& r) {
          << num(r.throttle_target) << ',' << num(s.eta) << ',' << static_cast<int>(r.engine_mode) << ','
          << num(r.forces.engine.thrust_n) << ',' << num(r.forces.engine.mass_flow_kg_s) << ','
          << num(r.forces.atmosphere.pressure_pa) << ',' << num(r.forces.atmosphere.density_kg_m3) << ','
-         << num(r.forces.drag.mach) << ',' << num(r.forces.drag.dynamic_pressure_pa) << ','
-         << num(vtvl::core::norm(r.forces.drag.force_L)) << ',' << (r.on_pad ? 1 : 0) << ',' << (r.final_row ? 1 : 0)
-         << '\n';
+         << num(r.forces.aero.mach) << ',' << num(r.forces.aero.dynamic_pressure_pa) << ','
+         << num(vtvl::core::norm(r.forces.aero.force_B)) << ',';
+    constexpr double kDeg = 180.0 / std::numbers::pi;
+    out_ << num(s.q_LB.w) << ',' << num(s.q_LB.x) << ',' << num(s.q_LB.y) << ',' << num(s.q_LB.z) << ','
+         << num(s.w_B.x) << ',' << num(s.w_B.y) << ',' << num(s.w_B.z) << ','
+         << num(vtvl::core::tilt_from_vertical(s.q_LB) * kDeg) << ',' << num(r.forces.aero.alpha_total_rad * kDeg)
+         << ',' << num(r.gimbal_pitch_rad * kDeg) << ',' << num(r.gimbal_yaw_rad * kDeg) << ','
+         << num(r.forces.mass.x_cm_m) << ',' << num(r.forces.mass.j_roll) << ',' << num(r.forces.mass.j_transverse)
+         << ',' << num(r.forces.moment_B.x) << ',' << num(r.forces.moment_B.y) << ',' << num(r.forces.moment_B.z)
+         << ',' << (r.on_pad ? 1 : 0) << ',' << (r.final_row ? 1 : 0) << '\n';
 }
 
 void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res) {
@@ -91,6 +104,8 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
     out << "  \"apogee_m\": " << num(res.apogee_m) << ",\n";
     out << "  \"final_velocity_m_s\": [" << num(res.final_state.v_L.x) << ", " << num(res.final_state.v_L.y) << ", "
         << num(res.final_state.v_L.z) << "],\n";
+    out << "  \"final_tilt_deg\": " << num(vtvl::core::tilt_from_vertical(res.final_state.q_LB) * 180.0 / std::numbers::pi)
+        << ",\n";
     out << "  \"rejected_commands\": " << res.rejected_commands << ",\n";
     out << "  \"events\": [";
     for (std::size_t i = 0; i < res.events.size(); ++i) {

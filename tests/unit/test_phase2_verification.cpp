@@ -95,7 +95,7 @@ TEST(VerificationV03, TsiolkovskyAndMassConservation) {
     s.gravity.model = vtvl::world::GravityModel::None;
     s.initial_on_pad = false;
     s.initial.r_L = {0.0, 0.0, 1000.0};
-    s.program = {0.0, 1.0e6, 1.0, {0.0, 0.0, 1.0}};
+    s.program = {0.0, 1.0e6, 1.0};
     s.fsw_period_ticks = 1;
     s.max_time_s = 120.0;
     const RunResult r = vtvl::sim::run_simulation(s, nullptr);
@@ -120,7 +120,7 @@ TEST(VerificationV12, Rk4ObservedOrderIsFour) {
         s.max_time_s = 40.0;
         s.initial_on_pad = false;
         s.initial.r_L = {0.0, 0.0, 100.0};
-        s.program = {0.0, 1.0e6, 1.0, {0.0, 0.0, 1.0}};
+        s.program = {0.0, 1.0e6, 1.0};
         return vtvl::sim::run_simulation(s, nullptr).final_state.r_L.z;
     };
     const double ref = z_at_40s(1000);

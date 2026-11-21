@@ -15,9 +15,15 @@ namespace {
 
 using world::EngineMode;
 
-world::PointMassState rk4(const world::PointMassState& y, const world::DynamicsContext& ctx, double h) {
-    const auto f = [&ctx](double /*t*/, const world::PointMassState& s) { return world::point_mass_derivative(s, ctx); };
-    return core::rk4_step(f, 0.0, y, h);
+// One RK4 step, then the attitude quaternion is renormalised. RK4 does not
+// preserve |q| = 1 exactly; the drift per 1 ms step is ~1e-16 for the rates seen
+// here, and renormalising removes it without changing the direction of q
+// (the projection error is second order in the drift).
+world::VehicleState rk4(const world::VehicleState& y, const world::DynamicsContext& ctx, double h) {
+    const auto f = [&ctx](double /*t*/, const world::VehicleState& s) { return world::vehicle_derivative(s, ctx); };
+    world::VehicleState out = core::rk4_step(f, 0.0, y, h);
+    out.q_LB = core::normalized(out.q_LB);
+    return out;
 }
 
 }  // namespace
@@ -39,7 +45,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
     // Mass at which only unusable propellant remains: the engine stops here.
     const double m_empty = sc.vehicle.dry_mass_kg + sc.vehicle.propellant_residual_kg;
 
-    world::PointMassState y = sc.initial;
+    world::VehicleState y = sc.initial;
     y.eta = 0.0;
     bool on_pad = sc.initial_on_pad;
     bool depleted = (y.m_kg - m_empty) <= 0.0;
@@ -48,22 +54,25 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
     double target = 0.0;
 
     fsw::OpenLoopHop flight_software(sc.program);
-    const fsw::CommandLimits limits{sc.vehicle.engine.throttle_min, sc.vehicle.engine.throttle_max};
+    const fsw::CommandLimits limits{sc.vehicle.engine.throttle_min, sc.vehicle.engine.throttle_max,
+                                    sc.vehicle.engine.gimbal_limit_rad};
     interfaces::ActuatorCommand cmd;  // engine off until the flight software says otherwise
     cmd.throttle = 0.0;
 
     world::DynamicsContext ctx;
     ctx.gravity = &sc.gravity;
     ctx.atmosphere = &sc.atmosphere;
-    ctx.drag = &sc.vehicle.drag;
+    ctx.aero = &sc.vehicle.aero;
+    ctx.mass_model = &sc.vehicle.mass_model;
+    ctx.dry_mass_kg = sc.vehicle.dry_mass_kg;
     ctx.engine = &sc.vehicle.engine;
     ctx.engine_dynamics = sc.engine_dynamics;
 
     RunResult res;
     res.apogee_m = y.r_L.z;
     const auto event = [&res](const std::string& name, double t) { res.events.push_back({name, t}); };
-    const auto usable = [&](const world::PointMassState& s) { return std::max(0.0, s.m_kg - m_empty); };
-    const auto make_row = [&](std::int64_t tick, double t, const world::PointMassState& s, bool final_row) {
+    const auto usable = [&](const world::VehicleState& s) { return std::max(0.0, s.m_kg - m_empty); };
+    const auto make_row = [&](std::int64_t tick, double t, const world::VehicleState& s, bool final_row) {
         TelemetryRow r;
         r.t_s = t;
         r.tick = tick;
@@ -72,6 +81,8 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
         r.usable_propellant_kg = usable(s);
         r.throttle_cmd = cmd.throttle;
         r.throttle_target = target;
+        r.gimbal_pitch_rad = ctx.gimbal_pitch_rad;
+        r.gimbal_yaw_rad = ctx.gimbal_yaw_rad;
         r.engine_mode = mode;
         r.forces = world::evaluate_forces(s, ctx);
         r.on_pad = on_pad;
@@ -171,7 +182,8 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
             }
         }
 
-        ctx.thrust_dir_L = cmd.thrust_dir_L;
+        ctx.gimbal_pitch_rad = cmd.gimbal_pitch_rad;
+        ctx.gimbal_yaw_rad = cmd.gimbal_yaw_rad;
         ctx.throttle_target = target;
         ctx.propellant_available = !depleted;
         ctx.on_pad = false;
@@ -193,11 +205,11 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
         double remaining = h;
         double t_local = t;
         while (remaining > 0.0) {
-            const auto ground = [&ctx](const world::PointMassState& s) { return !ctx.on_pad && s.r_L.z < 0.0; };
-            const auto empty = [&ctx, m_empty](const world::PointMassState& s) {
+            const auto ground = [&ctx](const world::VehicleState& s) { return !ctx.on_pad && s.r_L.z < 0.0; };
+            const auto empty = [&ctx, m_empty](const world::VehicleState& s) {
                 return ctx.propellant_available && s.m_kg < m_empty;
             };
-            const world::PointMassState y1 = rk4(y, ctx, remaining);
+            const world::VehicleState y1 = rk4(y, ctx, remaining);
             if (!ground(y1) && !empty(y1)) {
                 y = y1;
                 t_local += remaining;
@@ -208,14 +220,14 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
             double hi = remaining;
             while (hi - lo > sc.event_time_tolerance_s) {
                 const double mid = 0.5 * (lo + hi);
-                const world::PointMassState ym = rk4(y, ctx, mid);
+                const world::VehicleState ym = rk4(y, ctx, mid);
                 if (ground(ym) || empty(ym)) {
                     hi = mid;
                 } else {
                     lo = mid;
                 }
             }
-            world::PointMassState ye = rk4(y, ctx, hi);
+            world::VehicleState ye = rk4(y, ctx, hi);
             if (ground(ye)) {
                 res.termination = "ground_contact";
                 res.t_end_s = t_local + hi;

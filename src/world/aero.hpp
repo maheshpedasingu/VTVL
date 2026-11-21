@@ -1,16 +1,26 @@
-// aero.hpp - aerodynamic drag for the 3-DOF model (model M-6, drag part; DYN-05 partial).
+// aero.hpp - static aerodynamic force in body axes (model M-6; DYN-05).
 //
-//     F_D = -1/2 rho |v_rel| v_rel C_D(M) S_ref,   v_rel = v - wind,   M = |v_rel| / a
+// With v_B = (u, v, w) the air-relative velocity in body axes, |v_B| = V,
+// q = 1/2 rho V^2 and alpha_t = angle between v_B and the body axis x_b:
 //
-// C_D(M) is a table, interpolated linearly in Mach and held constant beyond its
-// ends. In 3-DOF there is no attitude, so one axial-flow C_D is used whichever way
-// the vehicle moves; lift, normal force and moments arrive with 6-DOF (Phase 4).
+//     F_B = -1/2 rho V S [ C_A(M) u x_b  +  C_Na (0, v, w) ]
 //
-// DATA STATUS: the VTVL-H1 table in config/vehicles/h1.toml is a labelled
-// PLACEHOLDER (research gap: no sourced coefficients for this shape). Results
-// that depend on drag inherit that limitation.
+//   axial force   |F_x| = q S C_A(M) |cos alpha_t|, opposing the axial motion;
+//   normal force  |F_n| = q S C_Na sin alpha_t, opposing the cross-flow.
+//
+// For flight along the axis (nose first or tail first) this is exactly the
+// Phase 3 drag, -1/2 rho V C_A S v. The force acts at the centre of pressure
+// x_cp on the axis (structural frame S), so its moment about the CoM is
+// (x_cp - x_cm) x_b x F_B.
+//
+// DATA STATUS: C_A(M), C_Na and x_cp for VTVL-H1 are labelled PLACEHOLDERS in
+// config/vehicles/h1.toml (research gap: no sourced coefficients for this
+// shape). A single C_Na and x_cp are used for every Mach number and for
+// nose-first and tail-first flight; real vehicles differ in both. Results that
+// depend on aerodynamics inherit this limitation.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -19,13 +29,15 @@
 
 namespace vtvl::world {
 
-struct DragParams {
+struct AeroParams {
     double reference_area_m2{0.0};
     std::vector<double> mach;  // strictly increasing
-    std::vector<double> cd;    // same length as mach
+    std::vector<double> cd;    // axial coefficient C_A, same length as mach
+    double normal_force_slope_per_rad{0.0};  // C_Na
+    double center_of_pressure_x_m{0.0};      // x_cp, structural frame S
 };
 
-[[nodiscard]] inline double drag_coefficient(const DragParams& d, double mach) {
+[[nodiscard]] inline double drag_coefficient(const AeroParams& d, double mach) {
     if (d.mach.empty()) {
         return 0.0;
     }
@@ -43,22 +55,29 @@ struct DragParams {
     return d.cd[i - 1] + f * (d.cd[i] - d.cd[i - 1]);
 }
 
-struct DragResult {
-    core::Vec3 force_L{};
+struct AeroResult {
+    core::Vec3 force_B{};
     double mach{0.0};
     double dynamic_pressure_pa{0.0};
+    double alpha_total_rad{0.0};  // angle between the air-relative velocity and x_b, [0, pi]
 };
 
-[[nodiscard]] inline DragResult drag(const DragParams& d, const AtmosphereState& atm, const core::Vec3& v_rel_L) {
-    DragResult r;
-    const double speed = core::norm(v_rel_L);
-    if (speed == 0.0 || atm.density_kg_m3 == 0.0) {
+[[nodiscard]] inline AeroResult aero_force(const AeroParams& d, const AtmosphereState& atm, const core::Vec3& v_rel_B) {
+    AeroResult r;
+    const double speed = core::norm(v_rel_B);
+    if (speed == 0.0) {
+        return r;
+    }
+    r.alpha_total_rad = std::atan2(std::hypot(v_rel_B.y, v_rel_B.z), v_rel_B.x);
+    if (atm.density_kg_m3 == 0.0) {
         return r;
     }
     r.mach = (atm.speed_of_sound_m_s > 0.0) ? speed / atm.speed_of_sound_m_s : 0.0;
     r.dynamic_pressure_pa = 0.5 * atm.density_kg_m3 * speed * speed;
-    const double cd = drag_coefficient(d, r.mach);
-    r.force_L = (-r.dynamic_pressure_pa * cd * d.reference_area_m2 / speed) * v_rel_L;
+    const double k = -0.5 * atm.density_kg_m3 * speed * d.reference_area_m2;
+    const double ca = drag_coefficient(d, r.mach);
+    const double cn = d.normal_force_slope_per_rad;
+    r.force_B = {k * ca * v_rel_B.x, k * cn * v_rel_B.y, k * cn * v_rel_B.z};
     return r;
 }
 

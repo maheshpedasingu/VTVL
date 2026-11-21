@@ -101,4 +101,15 @@ inline std::string near_text(double a, double b, double tol, const char* ea, con
 #define EXPECT_LT(a, b) ::mini_gtest::Check((a) < (b), __FILE__, __LINE__, "EXPECT_LT(" #a ", " #b ")")
 #define EXPECT_LE(a, b) ::mini_gtest::Check((a) <= (b), __FILE__, __LINE__, "EXPECT_LE(" #a ", " #b ")")
 #define EXPECT_GT(a, b) ::mini_gtest::Check((a) > (b), __FILE__, __LINE__, "EXPECT_GT(" #a ", " #b ")")
+// Fatal assertions: record the failure and leave the test function.
+#define ASSERT_EQ(a, b)                                                                  \
+    if (!((a) == (b))) {                                                                 \
+        ::mini_gtest::Check(false, __FILE__, __LINE__, "ASSERT_EQ(" #a ", " #b ")");     \
+        return;                                                                          \
+    }
+#define ASSERT_GT(a, b)                                                                  \
+    if (!((a) > (b))) {                                                                  \
+        ::mini_gtest::Check(false, __FILE__, __LINE__, "ASSERT_GT(" #a ", " #b ")");     \
+        return;                                                                          \
+    }
 #define EXPECT_GE(a, b) ::mini_gtest::Check((a) >= (b), __FILE__, __LINE__, "EXPECT_GE(" #a ", " #b ")")

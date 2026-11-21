@@ -30,8 +30,10 @@ def main() -> None:
     names = d.dtype.names or ()
     if "throttle_actual" in names:
         panels.append(("throttle_actual", "throttle (actual) [-]"))
-    if "drag_n" in names and float(abs(d["drag_n"]).max()) > 0.0:
-        panels.append(("drag_n", "drag [N]"))
+    if "aero_force_n" in names and float(abs(d["aero_force_n"]).max()) > 0.0:
+        panels.append(("aero_force_n", "aero force [N]"))
+    if "tilt_deg" in names and float(abs(d["tilt_deg"]).max()) > 0.0:
+        panels.append(("tilt_deg", "tilt from vertical [deg]"))
     fig, ax = plt.subplots(len(panels), 1, figsize=(7.5, 2.2 * len(panels) + 0.4), sharex=True)
     for a, (col, label) in zip(ax, panels):
         a.plot(d["t_s"], d[col], lw=1.4)

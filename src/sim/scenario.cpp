@@ -8,6 +8,7 @@
 #include <string>
 
 #include "core/constants.hpp"
+#include "core/frames.hpp"
 #include "sim/toml_subset.hpp"
 
 namespace vtvl::sim {
@@ -38,8 +39,37 @@ VehicleParams load_vehicle(const TomlDocument& v) {
     VehicleParams out;
     out.name = v.string("name");
     check(v.integer("schema_version") == 1, v, "schema_version", "must be 1");
-    out.dry_mass_kg = v.number("mass.dry_structure_kg") + v.number("mass.engine_kg") + v.number("mass.legs_kg") +
-                      v.number("mass.rcs_gas_kg");
+    // Mass model (M-7). Shapes as documented in h1.toml and python/vtvl/vehicle_h1.py.
+    const double radius = v.number("geometry.outer_radius_m");
+    {
+        const double x0 = v.number("mass.dry_structure_x_start_m");
+        const double x1 = v.number("mass.dry_structure_x_end_m");
+        auto& f = out.mass_model.fixed;
+        f[0] = world::thin_shell(v.number("mass.dry_structure_kg"), 0.5 * (x0 + x1), radius, x1 - x0);
+        f[1] = world::solid_cylinder(v.number("mass.engine_kg"), v.number("mass.engine_x_m"),
+                                     v.number("mass.engine_radius_m"), v.number("mass.engine_length_m"));
+        f[2] = world::thin_shell(v.number("mass.legs_kg"), v.number("mass.legs_x_m"), radius,
+                                 v.number("mass.legs_length_m"));
+        f[3] = world::solid_cylinder(v.number("mass.rcs_gas_kg"), v.number("mass.rcs_gas_x_m"),
+                                     v.number("mass.rcs_tank_radius_m"), v.number("mass.rcs_tank_length_m"));
+        const double of = v.number("propellant.oxidiser_to_fuel_ratio");
+        check(of > 0.0, v, "propellant.oxidiser_to_fuel_ratio", "must be positive");
+        out.mass_model.tanks[0] = {of / (1.0 + of), v.number("propellant.oxidiser_density_kg_m3"),
+                                   v.number("propellant.oxidiser_tank_bottom_x_m")};
+        out.mass_model.tanks[1] = {1.0 / (1.0 + of), v.number("propellant.fuel_density_kg_m3"),
+                                   v.number("propellant.fuel_tank_bottom_x_m")};
+        out.mass_model.tank_inner_radius_m = v.number("propellant.tank_inner_radius_m");
+        out.dry_mass_kg = 0.0;
+        for (const auto& part : f) {
+            check(part.mass_kg >= 0.0, v, "mass.*", "part masses must be >= 0");
+            out.dry_mass_kg += part.mass_kg;
+        }
+        check(out.mass_model.tank_inner_radius_m > 0.0 && out.mass_model.tank_inner_radius_m < radius, v,
+              "propellant.tank_inner_radius_m", "must be positive and below geometry.outer_radius_m");
+        for (const auto& t : out.mass_model.tanks) {
+            check(t.density_kg_m3 > 0.0, v, "propellant.*_density_kg_m3", "must be positive");
+        }
+    }
     out.propellant_capacity_kg = v.number("propellant.total_kg");
     out.propellant_residual_kg = v.number("propellant.residual_kg");
     out.engine.isp_vacuum_s = v.number("engine.isp_vacuum_s");
@@ -51,11 +81,14 @@ VehicleParams load_vehicle(const TomlDocument& v) {
     out.engine.throttle_slew_rate_per_s = v.number("engine.throttle_slew_rate_per_s");
     out.engine.ignition_delay_s = v.number("engine.ignition_delay_s");
     out.engine.shutdown_complete_throttle = v.number("engine.shutdown_complete_throttle");
+    out.engine.nozzle_exit_x_m = v.number("engine.nozzle_exit_x_m");
+    out.engine.gimbal_limit_rad = v.number("engine.gimbal_limit_deg") * std::numbers::pi / 180.0;
     // Reference area: the circular cross-section, computed, never typed twice.
-    const double radius = v.number("geometry.outer_radius_m");
-    out.drag.reference_area_m2 = std::numbers::pi * radius * radius;
-    out.drag.mach = v.number_array("aero.cd_mach");
-    out.drag.cd = v.number_array("aero.cd");
+    out.aero.reference_area_m2 = std::numbers::pi * radius * radius;
+    out.aero.mach = v.number_array("aero.cd_mach");
+    out.aero.cd = v.number_array("aero.cd");
+    out.aero.normal_force_slope_per_rad = v.number("aero.normal_force_slope_per_rad");
+    out.aero.center_of_pressure_x_m = v.number("aero.center_of_pressure_x_m");
     // The vehicle file also records standard gravity for the Python tools; it
     // must equal the defined constant used by the C++ code.
     check(v.number("environment.standard_gravity_m_s2") == core::kStandardGravity, v,
@@ -76,11 +109,15 @@ VehicleParams load_vehicle(const TomlDocument& v) {
     check(out.engine.shutdown_complete_throttle > 0.0 && out.engine.shutdown_complete_throttle < 0.01, v,
           "engine.shutdown_complete_throttle", "must be in (0, 0.01)");
     check(radius > 0.0, v, "geometry.outer_radius_m", "must be positive");
-    check(out.drag.mach.size() == out.drag.cd.size(), v, "aero.cd", "must have one value per entry of aero.cd_mach");
-    for (std::size_t i = 0; i < out.drag.mach.size(); ++i) {
-        check(out.drag.cd[i] >= 0.0, v, "aero.cd", "values must be >= 0");
-        check(i == 0 || out.drag.mach[i] > out.drag.mach[i - 1], v, "aero.cd_mach", "must be strictly increasing");
+    check(out.aero.mach.size() == out.aero.cd.size(), v, "aero.cd", "must have one value per entry of aero.cd_mach");
+    for (std::size_t i = 0; i < out.aero.mach.size(); ++i) {
+        check(out.aero.cd[i] >= 0.0, v, "aero.cd", "values must be >= 0");
+        check(i == 0 || out.aero.mach[i] > out.aero.mach[i - 1], v, "aero.cd_mach", "must be strictly increasing");
     }
+    check(out.aero.normal_force_slope_per_rad >= 0.0, v, "aero.normal_force_slope_per_rad", "must be >= 0");
+    check(out.engine.gimbal_limit_rad > 0.0 && out.engine.gimbal_limit_rad < std::numbers::pi / 4.0, v,
+          "engine.gimbal_limit_deg", "must be in (0, 45)");
+    check(out.engine.nozzle_exit_x_m <= 0.0, v, "engine.nozzle_exit_x_m", "must be <= 0 (exit below the pivot)");
     // The vehicle file holds data for later phases (legs, RCS, geometry), so
     // unread keys are expected there. Only the scenario file is strict.
     return out;
@@ -173,24 +210,47 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
     check(s.initial_propellant_kg >= 0.0 && s.initial_propellant_kg <= s.vehicle.propellant_capacity_kg, doc,
           "initial_state.propellant_kg", "must be between 0 and the vehicle's propellant.total_kg");
     s.initial.m_kg = s.vehicle.dry_mass_kg + s.initial_propellant_kg;
+    // Attitude and body rates are optional; the default is upright and at rest.
+    s.initial.q_LB = world::upright_attitude();
+    if (doc.has("initial_state.attitude_q_LB")) {
+        const auto q = doc.number_array("initial_state.attitude_q_LB", 4);
+        const core::Quaternion qq{q[0], q[1], q[2], q[3]};
+        check(std::abs(core::norm(qq) - 1.0) < 1e-9, doc, "initial_state.attitude_q_LB",
+              "must be a unit quaternion [w, x, y, z]");
+        s.initial.q_LB = qq;
+    }
+    s.initial.w_B = {0.0, 0.0, 0.0};
+    if (doc.has("initial_state.body_rates_rad_s")) {
+        s.initial.w_B = vec3(doc, "initial_state.body_rates_rad_s");
+    }
     s.initial_on_pad = doc.boolean("initial_state.on_pad");
-    check(!s.initial_on_pad || (s.initial.r_L.z == 0.0 && core::norm(s.initial.v_L) == 0.0), doc,
-          "initial_state.on_pad", "requires position z = 0 and zero velocity");
+    check(!s.initial_on_pad || (s.initial.r_L.z == 0.0 && core::norm(s.initial.v_L) == 0.0 &&
+                                core::norm(s.initial.w_B) == 0.0 && core::tilt_from_vertical(s.initial.q_LB) < 1e-12),
+          doc, "initial_state.on_pad", "requires position z = 0, zero velocity, zero body rates and upright attitude");
     check(s.initial.r_L.z >= 0.0, doc, "initial_state.position_m", "z must not be below the ground (z >= 0)");
 
     // [flight_program]
     check(doc.string("flight_program.type") == "open_loop_hop", doc, "flight_program.type",
-          "must be \"open_loop_hop\" (the only Phase 2 program)");
+          "must be \"open_loop_hop\" (the only program so far)");
     s.program.ignition_time_s = doc.number("flight_program.ignition_time_s");
     s.program.burn_duration_s = doc.number("flight_program.burn_duration_s");
     s.program.throttle = doc.number("flight_program.throttle");
-    s.program.thrust_dir_L = vec3(doc, "flight_program.thrust_direction");
+    if (doc.has("flight_program.gimbal_pitch_deg") || doc.has("flight_program.gimbal_yaw_deg")) {
+        const double deg = std::numbers::pi / 180.0;
+        s.program.gimbal_pitch_rad = doc.number("flight_program.gimbal_pitch_deg") * deg;
+        s.program.gimbal_yaw_rad = doc.number("flight_program.gimbal_yaw_deg") * deg;
+        s.program.gimbal_start_s = doc.number("flight_program.gimbal_start_s");
+        s.program.gimbal_end_s = doc.number("flight_program.gimbal_end_s");
+        check(std::abs(s.program.gimbal_pitch_rad) <= s.vehicle.engine.gimbal_limit_rad &&
+                  std::abs(s.program.gimbal_yaw_rad) <= s.vehicle.engine.gimbal_limit_rad,
+              doc, "flight_program.gimbal_*_deg", "must be within the vehicle's gimbal limit");
+        check(s.program.gimbal_end_s >= s.program.gimbal_start_s, doc, "flight_program.gimbal_end_s",
+              "must be >= gimbal_start_s");
+    }
     check(s.program.ignition_time_s >= 0.0, doc, "flight_program.ignition_time_s", "must be >= 0");
     check(s.program.burn_duration_s >= 0.0, doc, "flight_program.burn_duration_s", "must be >= 0");
     check(s.program.throttle >= s.vehicle.engine.throttle_min && s.program.throttle <= s.vehicle.engine.throttle_max,
           doc, "flight_program.throttle", "must be inside the vehicle's throttle range");
-    check(std::abs(core::norm(s.program.thrust_dir_L) - 1.0) < 1e-9, doc, "flight_program.thrust_direction",
-          "must be a unit vector");
 
     const auto unused = doc.unused_keys();
     if (!unused.empty()) {

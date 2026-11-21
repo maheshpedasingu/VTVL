@@ -1,4 +1,4 @@
-"""Validation of the C++ 3-DOF simulation against the independent Python reference.
+"""Validation of the C++ 6-DOF simulation against the independent Python reference.
 
 Runs the built `vtvl_sim` on each shipped scenario, then compares every
 telemetry row with the reference (tomllib + SciPy DOP853). Both implement the
@@ -12,6 +12,10 @@ hop: 5.2e-6 m at 1 ms, 3.4e-7 m at 0.5 ms, 1.4e-7 m at 0.25 ms, i.e. it
 converges with the step (checked by test_error_shrinks_with_tick). Tolerances
 are set ~4x above the 1 ms value and are still far below any quantity of
 physical interest.
+
+Phase 4 adds attitude and body rates (6-DOF) and the gimbal-pulse scenario,
+whose vehicle tumbles through 112 deg. The reference uses its own rotation
+matrices (Rodrigues), its own Hamilton product and a numerical dJ/dt.
 """
 
 import subprocess
@@ -19,9 +23,17 @@ import subprocess
 import numpy as np
 import pytest
 
-from vtvl import reference_3dof, telemetry
+from vtvl import quaternion_ref, reference_6dof, telemetry
 
-SCENARIOS = ["hop_open_loop.toml", "free_fall_constant_g.toml"]
+SCENARIOS = ["hop_open_loop.toml", "hop_gimbal_pulse.toml", "tumble_burn_3d.toml", "free_fall_constant_g.toml"]
+
+
+def _angle_between(ra: np.ndarray, rb: np.ndarray) -> float:
+    """Rotation angle of ra^T rb as atan2(sin, cos). Unlike arccos of the trace
+    alone (resolution ~2e-8 rad near zero), this is accurate for tiny angles."""
+    m = ra.T @ rb
+    s = 0.5 * np.linalg.norm([m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]])
+    return float(np.arctan2(s, 0.5 * (np.trace(m) - 1.0)))
 
 
 @pytest.fixture(scope="module", params=SCENARIOS)
@@ -30,27 +42,37 @@ def run(request, sim_exe, repo_root, tmp_path_factory):
     out = tmp_path_factory.mktemp(request.param.replace(".toml", ""))
     subprocess.run([str(sim_exe), str(scenario), "--out", str(out)], check=True, capture_output=True, text=True)
     meta, data = telemetry.load_run(out)
-    return scenario, meta, data, reference_3dof.simulate(scenario)
+    return scenario, meta, data, reference_6dof.simulate(scenario)
 
 
 def test_every_row_matches_reference(run):
     _, _, data, ref = run
-    worst_pos = worst_vel = worst_mass = worst_eta = 0.0
+    worst_pos = worst_vel = worst_mass = worst_eta = worst_att = worst_rate = 0.0
     for row in data:
         if row["final"] == 1:
             continue
-        expected = ref.sample(row["t_s"])
-        got = np.array([row["x_m"], row["y_m"], row["z_m"], row["vx_m_s"], row["vy_m_s"], row["vz_m_s"], row["mass_kg"],
-                        row["throttle_actual"]])
-        worst_pos = max(worst_pos, float(np.max(np.abs(got[0:3] - expected[0:3]))))
-        worst_vel = max(worst_vel, float(np.max(np.abs(got[3:6] - expected[3:6]))))
-        worst_mass = max(worst_mass, float(abs(got[6] - expected[6])))
-        worst_eta = max(worst_eta, float(abs(got[7] - expected[7])))
-    print(f"worst: pos {worst_pos:.3g} m, vel {worst_vel:.3g} m/s, mass {worst_mass:.3g} kg, eta {worst_eta:.3g}")
+        ref_y = ref.sample(row["t_s"])  # [r(3), v(3), q(4), w(3), m, eta]
+        r = np.array([row["x_m"], row["y_m"], row["z_m"]])
+        v = np.array([row["vx_m_s"], row["vy_m_s"], row["vz_m_s"]])
+        q = np.array([row["qw"], row["qx"], row["qy"], row["qz"]])
+        w = np.array([row["wx_rad_s"], row["wy_rad_s"], row["wz_rad_s"]])
+        worst_pos = max(worst_pos, float(np.max(np.abs(r - ref_y[0:3]))))
+        worst_vel = max(worst_vel, float(np.max(np.abs(v - ref_y[3:6]))))
+        worst_att = max(worst_att, _angle_between(quaternion_ref.rotation_matrix(q),
+                                                  quaternion_ref.rotation_matrix(ref_y[6:10])))
+        worst_rate = max(worst_rate, float(np.max(np.abs(w - ref_y[10:13]))))
+        worst_mass = max(worst_mass, float(abs(row["mass_kg"] - ref_y[13])))
+        worst_eta = max(worst_eta, float(abs(row["throttle_actual"] - ref_y[14])))
+    print(f"worst: pos {worst_pos:.3g} m, vel {worst_vel:.3g} m/s, mass {worst_mass:.3g} kg, eta {worst_eta:.3g}, "
+          f"attitude {worst_att:.3g} rad, rate {worst_rate:.3g} rad/s")
     assert worst_pos < 2e-5, f"position differs by {worst_pos} m"
     assert worst_vel < 1e-6, f"velocity differs by {worst_vel} m/s"
     assert worst_mass < 1e-7, f"mass differs by {worst_mass} kg"
     assert worst_eta < 1e-7, f"throttle differs by {worst_eta}"
+    # Phase 4 (gimbal pulse, 112 deg of tumbling): 1.4e-8 rad and 6.6e-9 rad/s at
+    # 1 ms, falling to 5.4e-10 rad and 3.9e-10 rad/s at 0.25 ms (same kink effect).
+    assert worst_att < 1e-7, f"attitude differs by {worst_att} rad"
+    assert worst_rate < 5e-8, f"body rate differs by {worst_rate} rad/s"
 
 
 def test_discrete_events_match_reference(run):
@@ -62,9 +84,10 @@ def test_discrete_events_match_reference(run):
             assert abs(got[cpp_name] - ref.events[ref_name]) < 1e-9, (cpp_name, got.get(cpp_name), ref.events[ref_name])
 
 
-def test_ground_contact_time_matches_reference(run):
+def test_end_time_matches_reference(run):
     _, meta, _, ref = run
-    assert meta["termination"] == "ground_contact"
+    assert meta["termination"] in ("ground_contact", "max_time")
+    assert ("ground_contact" in ref.events) == (meta["termination"] == "ground_contact")
     assert abs(meta["t_end_s"] - ref.t_end) < 1e-6, (meta["t_end_s"], ref.t_end)
 
 
@@ -85,8 +108,8 @@ def test_error_shrinks_with_tick(sim_exe, repo_root, tmp_path):
         out = tmp_path / f"out_{tick_us}"
         subprocess.run([str(sim_exe), str(scenario), "--out", str(out)], check=True, capture_output=True, text=True)
         _, data = telemetry.load_run(out)
-        ref = reference_3dof.simulate(scenario)
-        worst[tick_us] = max(abs(r["z_m"] - ref.sample(r["t_s"])[2]) for r in data if r["final"] != 1)
+        ref = reference_6dof.simulate(scenario)
+        worst[tick_us] = max(abs(row["z_m"] - ref.sample(row["t_s"])[2]) for row in data if row["final"] != 1)
     assert worst[500] < 0.5 * worst[1000], worst
 
 

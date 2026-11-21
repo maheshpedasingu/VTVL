@@ -59,6 +59,13 @@ shutdown_complete_throttle = 1e-6   # tail-off below this counts as engine off
 # that depends on drag.
 cd_mach = [0.0, 0.6, 0.9, 1.1, 1.5, 3.0, 5.0]
 cd = [0.75, 0.80, 1.00, 1.20, 1.05, 0.85, 0.80]
+# PLACEHOLDER normal-force slope and centre of pressure (Phase 4), same status as
+# the table above: NOT SOURCED. C_N_alpha = 2 per radian is the order of magnitude
+# that slender-body theory gives for a nose; a blunt cylinder flying tail first
+# differs. x_cp is put at mid-length. One value for all Mach numbers and for
+# nose-first and tail-first flight. Replace before any claim that depends on them.
+normal_force_slope_per_rad = 2.0
+center_of_pressure_x_m = 5.0
 
 [rcs]
 thruster_force_n = 50.0

@@ -101,7 +101,7 @@ TEST(Scenario, UnknownKeyIsRejectedByName) {
 }
 
 TEST(CommandValidation, RejectsUnsafeCommandsAndPassesValidOnes) {
-    const vtvl::fsw::CommandLimits lim{0.4, 1.0};
+    const vtvl::fsw::CommandLimits lim{0.4, 1.0, 0.1};
     vtvl::interfaces::ActuatorCommand c;
     c.throttle = 0.7;
     EXPECT_FALSE(vtvl::fsw::validate_command(c, lim).rejected);
@@ -114,6 +114,11 @@ TEST(CommandValidation, RejectsUnsafeCommandsAndPassesValidOnes) {
     EXPECT_TRUE(v.rejected);
     EXPECT_NEAR(v.command.throttle, 0.0, 0.0);  // safe state: engine off
     c.throttle = 0.7;
-    c.thrust_dir_L = {0.0, 0.0, 2.0};
-    EXPECT_TRUE(vtvl::fsw::validate_command(c, lim).rejected);  // not a unit vector
+    c.gimbal_pitch_rad = 0.1;
+    EXPECT_FALSE(vtvl::fsw::validate_command(c, lim).rejected);  // exactly at the limit
+    c.gimbal_yaw_rad = -0.11;
+    const auto g = vtvl::fsw::validate_command(c, lim);
+    EXPECT_TRUE(g.rejected);  // beyond the gimbal limit
+    EXPECT_NEAR(g.command.gimbal_pitch_rad, 0.0, 0.0);  // safe state: gimbal centred
+    EXPECT_NEAR(g.command.gimbal_yaw_rad, 0.0, 0.0);
 }

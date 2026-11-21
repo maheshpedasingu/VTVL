@@ -48,7 +48,7 @@ Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMa
 | P2-05 | Executive order per tick | Flight software, then engine and pad check, then telemetry, then physics; commands held for the whole tick | Physics first | A command computed from the state at t acts over [t, t+dt): causal, deterministic, and the latency is explicit. |
 | P2-06 | Event location | Flameout: exact time (mass is linear within a step). Ground contact: bisection to 1e-9 s. | Fixed-step only (event error up to dt) | NUM-03; V-01 shows contact time correct to about 1e-9 s. |
 | P2-07 | Pad model | Rigid constraint: no motion until net upward force > 0; decided per tick | Contact springs now | Legs and contact are Phase 7. Liftoff time is resolved to one tick (1 ms). |
-| P2-08 | 3-DOF thrust direction | Commanded directly as a unit vector in L | Attitude + gimbal | A point mass has no attitude; Phase 4 replaces this field. |
+| P2-08 | 3-DOF thrust direction | Commanded directly as a unit vector in L | Attitude + gimbal | A point mass has no attitude; Phase 4 replaces this field. **Superseded by P4-04.** |
 | P2-09 | CI | GitHub Actions: Linux GCC and Clang, sanitizers, Windows MSVC | None until later | Moves tests from "Unit-tested" to "Verified" once a push runs them. First fully green run: commit dfe806f, 2026-11-21. |
 
 ## 2026-11-21 - Phase 3 implementation decisions (Proposed, need review)
@@ -62,3 +62,16 @@ Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMa
 | P3-05 | Drag coefficient | Placeholder `C_D(M)` table in h1.toml, clearly labelled | Wait for real aerodynamics | Lets the drag code and V-08 exist now; results are illustrative until the table is replaced. |
 | P3-06 | Kinks in the right-hand side | Not located as events; validation tolerance raised to 2e-5 m with a convergence check | Event-locate every kink | Measured residual is 5 micrometres; locating kinks costs complexity for no visible benefit at this stage. |
 | P3-07 | Ideal engine kept | `engine_model.dynamics = "instant"` for verification cases (V-01, V-03, V-12) | Remove | Analytic solutions need the ideal engine. |
+
+## 2026-11-21 - Phase 4 implementation decisions (Proposed, need review)
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P4-01 | One dynamics model | 6-DOF only; the 3-DOF point mass is removed | Keep both | A vehicle at rest and flying along its axis reproduces every 3-DOF result exactly (all Phase 2-3 tests pass unchanged), so a second model would only be a second thing to keep correct. |
+| P4-02 | Reference point | State is the CoM; the CoM moves through the structure as tanks drain | Track a fixed structural point | Translational equations are simplest at the CoM. The drift (< 0.02 m/s) adds terms that are neglected and documented. |
+| P4-03 | dJ/dt | Exact formulas from the tank geometry (C++); numerical derivative in the Python reference | Numerical in both | Exact is cheaper and has no step-size choice; using the other method in the reference makes the check independent. |
+| P4-04 | Flight-software command | Gimbal pitch and yaw angles; validation rejects non-finite or out-of-limit angles and centres the gimbal | Thrust direction vector | Matches the real actuator. The sign convention is in rigid_body.hpp and section 9. |
+| P4-05 | Gimbal actuator | Ideal (instant) in Phase 4 | Lag and rate limit now | The roadmap puts actuator models with the controller (Phase 6), where their effect on stability can be tested. |
+| P4-06 | Aerodynamic moments | Body-axis C_A(M) and constant C_Na at a fixed x_cp, all placeholders; no damping term | Wait for sourced data | Attitude makes angle of attack unavoidable; a clearly labelled model is better than silently omitting normal force. |
+| P4-07 | Exit-plane jet damping | Included (R_e^2 terms of Nanjangud & Eke) | Point-exit only | It is the only roll jet damping, and it costs one line. |
+| P4-08 | NASA check cases (R-01) | Deferred to Phase 4b | Do now | Needs their data files and a WGS-84 mode; the Phase 4 gate stays open until done. |

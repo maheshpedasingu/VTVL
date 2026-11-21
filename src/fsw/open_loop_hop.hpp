@@ -1,4 +1,4 @@
-// open_loop_hop.hpp - Phase 2 flight program: a timed burn, then coast.
+// open_loop_hop.hpp - open-loop flight program: a timed burn, then coast.
 //
 // This is deliberately not a guidance law (that is Phase 6). Its job is to
 // exercise the flight-computer boundary end to end: it sees only SensorPacket
@@ -8,6 +8,8 @@
 // States: PadHold -> Burn  when t >= ignition_time
 //         Burn    -> Coast when t >= ignition_time + burn_duration,
 //                           or when reported propellant reaches zero
+// Optional gimbal pulse (Phase 4, to exercise the 6-DOF model): fixed gimbal
+// angles while burning and gimbal_start <= t < gimbal_end; zero otherwise.
 #pragma once
 
 #include "core/vec3.hpp"
@@ -19,7 +21,10 @@ struct OpenLoopHopParams {
     double ignition_time_s{0.0};
     double burn_duration_s{0.0};
     double throttle{1.0};
-    core::Vec3 thrust_dir_L{0.0, 0.0, 1.0};
+    double gimbal_pitch_rad{0.0};
+    double gimbal_yaw_rad{0.0};
+    double gimbal_start_s{0.0};
+    double gimbal_end_s{0.0};
 };
 
 class OpenLoopHop {

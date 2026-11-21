@@ -10,6 +10,7 @@
 
 #include <cstdint>
 
+#include "core/quaternion.hpp"
 #include "core/vec3.hpp"
 
 namespace vtvl::interfaces {
@@ -20,6 +21,8 @@ struct SensorPacket {
     double t_s{0.0};         // time of the measurement [s]
     core::Vec3 r_L{};        // position estimate/measurement, local frame [m]
     core::Vec3 v_L{};        // velocity, local frame [m/s]
+    core::Quaternion q_LB{};  // attitude, body -> local
+    core::Vec3 w_B{};        // body angular rates [rad/s]
     double propellant_kg{0.0};  // usable propellant remaining [kg]
     bool valid{false};
     // True only for the ideal test-mode sensor, which copies ground truth
@@ -33,10 +36,10 @@ enum class FlightPhase : int { PadHold = 0, Burn = 1, Coast = 2 };
 // What the flight computer asks the actuators to do.
 struct ActuatorCommand {
     double throttle{0.0};  // 0 = engine off; otherwise in [throttle_min, throttle_max]
-    // 3-DOF only: thrust direction commanded directly as a unit vector in L,
-    // because a point mass has no attitude. Phase 4 replaces this with an
-    // attitude + gimbal command.
-    core::Vec3 thrust_dir_L{0.0, 0.0, 1.0};
+    // Engine gimbal deflections [rad], each within +/- the vehicle's gimbal limit.
+    // Convention in src/world/rigid_body.hpp (nozzle axis = Rz(yaw) Ry(pitch) x_b).
+    double gimbal_pitch_rad{0.0};
+    double gimbal_yaw_rad{0.0};
     FlightPhase phase{FlightPhase::PadHold};
 };
 

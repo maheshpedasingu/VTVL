@@ -116,9 +116,9 @@ TEST(Phase3Engine, PressureThrustAtSeaLevelAndClampAtLowThrottle) {
 
 TEST(Phase3Aero, DragTableInterpolatesAndClamps) {
     const Scenario s = vtvl::test::h1_scenario();
-    EXPECT_NEAR(vtvl::world::drag_coefficient(s.vehicle.drag, 1.0), 1.10, 1e-12);
-    EXPECT_NEAR(vtvl::world::drag_coefficient(s.vehicle.drag, -1.0), 0.75, 0.0);
-    EXPECT_NEAR(vtvl::world::drag_coefficient(s.vehicle.drag, 9.0), 0.80, 0.0);
+    EXPECT_NEAR(vtvl::world::drag_coefficient(s.vehicle.aero, 1.0), 1.10, 1e-12);
+    EXPECT_NEAR(vtvl::world::drag_coefficient(s.vehicle.aero, -1.0), 0.75, 0.0);
+    EXPECT_NEAR(vtvl::world::drag_coefficient(s.vehicle.aero, 9.0), 0.80, 0.0);
 }
 
 // ---- V-08: fall with quadratic drag in constant air ----------------------------
@@ -130,8 +130,8 @@ TEST(VerificationV08, DragFallMatchesTanhSolution) {
     s.gravity.model = vtvl::world::GravityModel::Constant;
     s.atmosphere.model = vtvl::world::AtmosphereModel::Constant;
     s.atmosphere.constant = {288.15, 101325.0, 1.225, 340.294};
-    s.vehicle.drag.mach = {0.0};
-    s.vehicle.drag.cd = {0.8};
+    s.vehicle.aero.mach = {0.0};
+    s.vehicle.aero.cd = {0.8};
     s.initial_on_pad = false;
     s.initial.r_L = {0.0, 0.0, 100000.0};
     s.program.ignition_time_s = 1.0e6;
@@ -141,7 +141,7 @@ TEST(VerificationV08, DragFallMatchesTanhSolution) {
     (void)vtvl::sim::run_simulation(s, &rows);
 
     const double m = s.initial.m_kg;
-    const double area = s.vehicle.drag.reference_area_m2;
+    const double area = s.vehicle.aero.reference_area_m2;
     const double vt = std::sqrt(2.0 * m * kG0 / (1.225 * 0.8 * area));
     double worst_v = 0.0;
     double worst_z = 0.0;
@@ -168,7 +168,7 @@ TEST(VerificationV10, ThrottleFollowsSlewThenFirstOrderResponse) {
     s.engine_dynamics = vtvl::world::EngineDynamics::FirstOrder;
     s.initial_on_pad = false;
     s.initial.r_L = {0.0, 0.0, 1000.0};
-    s.program = {0.0, 5.0, 1.0, {0.0, 0.0, 1.0}};
+    s.program = {0.0, 5.0, 1.0};
     s.max_time_s = 10.0;
     s.telemetry_period_ticks = 1;
     CollectRows rows;
@@ -206,7 +206,7 @@ TEST(VerificationV03, TsiolkovskyHoldsWithEngineDynamicsInVacuum) {
     s.engine_dynamics = vtvl::world::EngineDynamics::FirstOrder;
     s.initial_on_pad = false;
     s.initial.r_L = {0.0, 0.0, 1000.0};
-    s.program = {0.0, 30.0, 0.7, {0.0, 0.0, 1.0}};
+    s.program = {0.0, 30.0, 0.7};
     s.max_time_s = 40.0;
     const RunResult r = vtvl::sim::run_simulation(s, nullptr);
     const double dv_exact = 290.0 * kG0 * std::log(s.initial.m_kg / r.final_state.m_kg);

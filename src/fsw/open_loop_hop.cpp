@@ -9,7 +9,6 @@ interfaces::ActuatorCommand OpenLoopHop::step(const interfaces::SensorPacket& pa
         interfaces::ActuatorCommand hold;
         hold.phase = phase_;
         hold.throttle = (phase_ == FlightPhase::Burn) ? p_.throttle : 0.0;
-        hold.thrust_dir_L = p_.thrust_dir_L;
         return hold;
     }
     if (phase_ == FlightPhase::PadHold && packet.t_s >= p_.ignition_time_s) {
@@ -21,8 +20,11 @@ interfaces::ActuatorCommand OpenLoopHop::step(const interfaces::SensorPacket& pa
     }
     interfaces::ActuatorCommand cmd;
     cmd.phase = phase_;
-    cmd.thrust_dir_L = p_.thrust_dir_L;
     cmd.throttle = (phase_ == FlightPhase::Burn) ? p_.throttle : 0.0;
+    if (phase_ == FlightPhase::Burn && packet.t_s >= p_.gimbal_start_s && packet.t_s < p_.gimbal_end_s) {
+        cmd.gimbal_pitch_rad = p_.gimbal_pitch_rad;
+        cmd.gimbal_yaw_rad = p_.gimbal_yaw_rad;
+    }
     return cmd;
 }
 

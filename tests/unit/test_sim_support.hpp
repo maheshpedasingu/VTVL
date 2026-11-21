@@ -2,6 +2,8 @@
 // states its own exact conditions instead of depending on a file on disk.
 #pragma once
 
+#include <numbers>
+
 #include "sim/scenario.hpp"
 
 namespace vtvl::test {
@@ -11,13 +13,24 @@ inline sim::Scenario h1_scenario() {
     sim::Scenario s;
     s.name = "test";
     s.vehicle.name = "VTVL-H1";
+    // Same inputs as config/vehicles/h1.toml (mass model M-7).
+    auto& f = s.vehicle.mass_model.fixed;
+    f[0] = world::thin_shell(1230.0, 5.25, 0.6, 9.5);
+    f[1] = world::solid_cylinder(150.0, 0.0, 0.2, 1.2);
+    f[2] = world::thin_shell(120.0, 1.0, 0.6, 2.0);
+    f[3] = world::solid_cylinder(20.0, 8.5, 0.2, 0.6);
+    s.vehicle.mass_model.tanks[0] = {2.6 / 3.6, 1141.0, 1.2};
+    s.vehicle.mass_model.tanks[1] = {1.0 / 3.6, 810.0, 4.0};
+    s.vehicle.mass_model.tank_inner_radius_m = 0.55;
     s.vehicle.dry_mass_kg = 1230.0 + 150.0 + 120.0 + 20.0;
     s.vehicle.propellant_capacity_kg = 2500.0;
     s.vehicle.propellant_residual_kg = 100.0;
-    s.vehicle.engine = {290.0, 22.0, 0.4, 1.0, 0.06, 0.15, 0.5, 0.5, 1e-6};
-    s.vehicle.drag.reference_area_m2 = 3.141592653589793 * 0.6 * 0.6;
-    s.vehicle.drag.mach = {0.0, 0.6, 0.9, 1.1, 1.5, 3.0, 5.0};
-    s.vehicle.drag.cd = {0.75, 0.80, 1.00, 1.20, 1.05, 0.85, 0.80};
+    s.vehicle.engine = {290.0, 22.0, 0.4, 1.0, 0.06, 0.15, 0.5, 0.5, 1e-6, -0.8, 6.0 * std::numbers::pi / 180.0};
+    s.vehicle.aero.reference_area_m2 = 3.141592653589793 * 0.6 * 0.6;
+    s.vehicle.aero.mach = {0.0, 0.6, 0.9, 1.1, 1.5, 3.0, 5.0};
+    s.vehicle.aero.cd = {0.75, 0.80, 1.00, 1.20, 1.05, 0.85, 0.80};
+    s.vehicle.aero.normal_force_slope_per_rad = 2.0;
+    s.vehicle.aero.center_of_pressure_x_m = 5.0;
     s.tick_us = 1000;
     s.max_time_s = 200.0;
     s.fsw_period_ticks = 10;
@@ -33,8 +46,9 @@ inline sim::Scenario h1_scenario() {
     s.engine_dynamics = world::EngineDynamics::Instant;
     s.initial_propellant_kg = 2500.0;
     s.initial.m_kg = s.vehicle.dry_mass_kg + s.initial_propellant_kg;
+    s.initial.q_LB = world::upright_attitude();
     s.initial_on_pad = true;
-    s.program = {1.0, 18.0, 1.0, {0.0, 0.0, 1.0}};
+    s.program = {1.0, 18.0, 1.0};
     return s;
 }
 

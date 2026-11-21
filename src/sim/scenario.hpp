@@ -11,17 +11,19 @@
 #include "world/atmosphere.hpp"
 #include "world/engine.hpp"
 #include "world/gravity.hpp"
-#include "world/point_mass.hpp"
+#include "world/mass_properties.hpp"
+#include "world/rigid_body.hpp"
 
 namespace vtvl::sim {
 
 struct VehicleParams {
     std::string name;
-    double dry_mass_kg{0.0};             // structure + engine + legs + RCS gas (gas not used in Phase 2)
+    double dry_mass_kg{0.0};             // structure + engine + legs + RCS gas (sum of mass_model.fixed)
     double propellant_capacity_kg{0.0};  // total propellant the tanks hold
     double propellant_residual_kg{0.0};  // unusable: the engine flames out when only this is left
     world::EngineParams engine;
-    world::DragParams drag;  // C_D(Mach) table and reference area
+    world::AeroParams aero;  // C_A(Mach) table, C_Na, centre of pressure, reference area
+    world::MassModel mass_model;
 };
 
 struct Scenario {
@@ -48,7 +50,7 @@ struct Scenario {
     world::EngineDynamics engine_dynamics{world::EngineDynamics::FirstOrder};
 
     // [initial_state]
-    world::PointMassState initial;  // initial.m_kg = dry mass + initial propellant
+    world::VehicleState initial;  // initial.m_kg = dry mass + initial propellant
     double initial_propellant_kg{0.0};
     bool initial_on_pad{false};
 

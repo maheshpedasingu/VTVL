@@ -8,6 +8,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase2_verification.cpp
   unit/test_config_and_fsw.cpp
   unit/test_phase3_verification.cpp
+  unit/test_phase4_verification.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

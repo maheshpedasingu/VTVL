@@ -4,17 +4,18 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.3-dev, Phase 3)
+## Status (v0.4-dev, Phase 4)
 
 | Area | Status |
 | --- | --- |
 | Core math: vectors, matrices, quaternions, frames, RK4 | Verified (CI: GCC, Clang, sanitizers, MSVC) |
-| 3-DOF simulator: gravity, variable mass, pad, events | Verified; validated against an independent Python reference |
-| Atmosphere (USSA-1976), pressure thrust, throttle lag and ignition delay, drag | Implemented, unit-tested (V-07, V-08, V-10); validated against the Python reference to 5e-6 m. Drag table is a **placeholder** |
+| 6-DOF rigid body: attitude, variable inertia (M-7), jet damping, gimbal geometry, aero moments | Implemented, unit-tested (V-04, V-09, spin-up, jet damping); validated against an independent Python reference, including a 3-D tumble. NASA check cases (R-01): not yet done |
+| Gravity, variable mass, pad, events | Verified (CI) |
+| Atmosphere (USSA-1976), pressure thrust, throttle lag and ignition delay, drag | Implemented, unit-tested (V-07, V-08, V-10); validated against the Python reference to 5e-6 m. Aerodynamic coefficients (C_A table, C_N_alpha, centre of pressure) are **placeholders** |
 | Integer clock, determinism, scenario files, telemetry, headless runner | Implemented, tested (V-13 byte-identical runs) |
 | Flight-computer boundary (packets only; isolation check V-14) | Implemented, tested |
 | Sensors | **Ideal test-mode sensor only** (`truth_access = true` in every run) |
-| Attitude (6-DOF), realistic sensors, estimator, guidance, landing | Not started (Phases 4–7) |
+| Attitude control, gimbal/RCS actuators, realistic sensors, estimator, guidance, landing | Not started (Phases 5–7). **There is no attitude control yet**: any gimbal deflection makes the vehicle tumble |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
@@ -22,6 +23,10 @@ not survived. See `docs/DECISIONS.md` for every decision and `docs/MATHEMATICAL_
 every equation and result.
 
 ## Build and test on Windows (PowerShell)
+
+After unpacking updated files from a zip, always build with `--clean-first`.
+`Expand-Archive` keeps the zip's timestamps, which can make new files look older than
+the last build, so a normal build would silently reuse old compiled code.
 
 Requirements: Visual Studio Build Tools 2026 (C++ workload), CMake ≥ 3.25, Git, Python 3.12.
 
