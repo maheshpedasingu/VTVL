@@ -97,6 +97,7 @@ inline std::string near_text(double a, double b, double tol, const char* ea, con
                         __FILE__, __LINE__,                                                       \
                         ::mini_gtest::near_text(static_cast<double>(a), static_cast<double>(b), \
                                                 (tol), #a, #b))
+#define ADD_FAILURE() ::mini_gtest::Check(false, __FILE__, __LINE__, "ADD_FAILURE()")
 #define EXPECT_LT(a, b) ::mini_gtest::Check((a) < (b), __FILE__, __LINE__, "EXPECT_LT(" #a ", " #b ")")
 #define EXPECT_LE(a, b) ::mini_gtest::Check((a) <= (b), __FILE__, __LINE__, "EXPECT_LE(" #a ", " #b ")")
 #define EXPECT_GT(a, b) ::mini_gtest::Check((a) > (b), __FILE__, __LINE__, "EXPECT_GT(" #a ", " #b ")")

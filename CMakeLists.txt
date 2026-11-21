@@ -1,8 +1,8 @@
 # VTVL - Vertical Take-Off and Vertical Landing simulation platform
-# Top-level build. Phase 1 builds only the core math library and its tests.
+# Top-level build.
 
 cmake_minimum_required(VERSION 3.25)  # 3.25: FetchContent SYSTEM
-project(VTVL VERSION 0.1.0 LANGUAGES CXX)
+project(VTVL VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,16 +35,62 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# Core math library (header-only for now). Depends on nothing but the standard
-# library. Everything else in VTVL will depend on it.
+# Build information recorded in every telemetry header (TLM-01).
+find_package(Git QUIET)
+set(VTVL_GIT_COMMIT "unknown")
+set(VTVL_GIT_DIRTY "false")
+if(GIT_FOUND)
+  execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short=12 HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE _commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE _rc)
+  if(_rc EQUAL 0 AND _commit)
+    set(VTVL_GIT_COMMIT "${_commit}")
+  endif()
+  execute_process(COMMAND ${GIT_EXECUTABLE} status --porcelain --untracked-files=no
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE _status OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(_status)
+    set(VTVL_GIT_DIRTY "true")
+  endif()
+endif()
+configure_file(src/sim/build_info.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/sim/build_info.hpp @ONLY)
+
+# ---------------------------------------------------------------------------
+# Libraries. Dependency direction (Architecture tab): core <- world <- sim;
+# fsw depends on core + interfaces ONLY (checked by test V-14).
+
+# Core math (header-only, standard library only).
 add_library(vtvl_core INTERFACE)
 target_include_directories(vtvl_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(vtvl_core INTERFACE cxx_std_20)
 
-# Small program that prints core-math results so the independent Python
-# reference can check them (cross-language validation, requirement QA-02).
+# Flight software: sees only interfaces/packets.hpp and core.
+add_library(vtvl_fsw STATIC src/fsw/open_loop_hop.cpp)
+target_link_libraries(vtvl_fsw PUBLIC vtvl_core PRIVATE vtvl_warnings)
+
+# Simulation: world models, sensors, executive, configuration, telemetry.
+add_library(vtvl_simlib STATIC
+  src/sim/toml_subset.cpp
+  src/sim/scenario.cpp
+  src/sim/executive.cpp
+  src/sim/telemetry.cpp
+)
+target_include_directories(vtvl_simlib PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_link_libraries(vtvl_simlib PUBLIC vtvl_core vtvl_fsw PRIVATE vtvl_warnings)
+
+# ---------------------------------------------------------------------------
+# Programs.
+add_executable(vtvl_sim_cli src/apps/vtvl_sim.cpp)
+set_target_properties(vtvl_sim_cli PROPERTIES OUTPUT_NAME vtvl_sim)
+target_link_libraries(vtvl_sim_cli PRIVATE vtvl_simlib vtvl_warnings)
+
+# Prints core-math results for the independent Python reference (QA-02).
 add_executable(vtvl_core_crosscheck src/apps/core_crosscheck.cpp)
 target_link_libraries(vtvl_core_crosscheck PRIVATE vtvl_core vtvl_warnings)
+
+# Headless physics benchmark (PER-01).
+add_executable(vtvl_bench benchmarks/bench_point_mass.cpp)
+target_link_libraries(vtvl_bench PRIVATE vtvl_simlib vtvl_warnings)
 
 if(VTVL_BUILD_TESTS)
   enable_testing()

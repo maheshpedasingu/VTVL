@@ -1,0 +1,31 @@
+# Verification scenario for V-01: drop from 1000 m, engine never ignites,
+# constant gravity, so the exact answer is z(t) = 1000 - g0 t^2 / 2.
+schema_version = 1
+name = "free_fall_constant_g"
+vehicle_file = "../vehicles/h1.toml"
+seed = 0
+
+[simulation]
+tick_us = 1000
+max_time_s = 60.0
+fsw_period_ticks = 10
+telemetry_period_ticks = 100
+event_time_tolerance_s = 1e-9
+truth_access = true
+
+[environment]
+gravity_model = "constant"
+earth_radius_m = 6356766.0     # unused by the constant model, but always required
+
+[initial_state]
+position_m = [0.0, 0.0, 1000.0]
+velocity_m_s = [0.0, 0.0, 0.0]
+propellant_kg = 2500.0
+on_pad = false
+
+[flight_program]
+type = "open_loop_hop"
+ignition_time_s = 1000.0       # after the run ends: the engine never fires
+burn_duration_s = 0.0
+throttle = 1.0
+thrust_direction = [0.0, 0.0, 1.0]

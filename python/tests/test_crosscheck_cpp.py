@@ -7,34 +7,19 @@ locations below. Skipped (not passed) if the program is not found.
 
 import csv
 import io
-import os
 import subprocess
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from vtvl import quaternion_ref as qr
 
-ROOT = Path(__file__).resolve().parents[2]
-CANDIDATES = [
-    os.environ.get("VTVL_CROSSCHECK_EXE", ""),
-    ROOT / "build/windows-msvc/Release/vtvl_core_crosscheck.exe",
-    ROOT / "build/linux-gcc/vtvl_core_crosscheck",
-    ROOT / "build/linux-clang/vtvl_core_crosscheck",
-]
-
-
-def _exe() -> Path | None:
-    for c in CANDIDATES:
-        if c and Path(c).is_file():
-            return Path(c)
-    return None
+from conftest import find_exe
 
 
 @pytest.fixture(scope="module")
 def rows():
-    exe = _exe()
+    exe = find_exe("vtvl_core_crosscheck", "VTVL_CROSSCHECK_EXE")
     if exe is None:
         pytest.skip("vtvl_core_crosscheck not built; set VTVL_CROSSCHECK_EXE")
     out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout

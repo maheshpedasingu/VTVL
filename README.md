@@ -4,24 +4,26 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.1-dev, Phase 1)
+## Status (v0.2-dev, Phase 2)
 
 | Area | Status |
 | --- | --- |
-| Core math: `Vec3`, `Mat3`, `Quaternion`, frames, RK4 step | Implemented, unit-tested (GCC 13, Clang 18) |
-| V-05 attitude kinematics vs closed form | Passing: 1.5e-14 rad error after 60 s at 1 ms (criterion 1e-10) |
-| V-06 frame round trips | Passing |
-| C++ vs independent Python reference | Passing (cross-language check) |
-| Integrator comparison (Euler, semi-implicit Euler, RK4, DOP853) | Done; RK4 measured at order 4.00 |
-| Rotational dynamics with variable mass (M-2) | Derived; cross-check against two textbooks pending |
-| Physics simulation, propulsion, atmosphere, guidance, landing | **Not started** (Phases 2–7) |
+| Core math: vectors, matrices, quaternions, frames, RK4 | Implemented, unit-tested (GCC, Clang, MSVC) |
+| 3-DOF simulator: gravity, vacuum thrust, variable mass, pad, events | Implemented, unit-tested, validated against an independent Python reference (agreement ~2e-9 m) |
+| Integer clock, determinism, scenario files, telemetry, headless runner | Implemented, tested (V-13 byte-identical runs) |
+| Flight-computer boundary (packets only; isolation check V-14) | Implemented, tested |
+| Sensors | **Ideal test-mode sensor only** (`truth_access = true` in every run) |
+| Atmosphere, drag, pressure thrust, throttle lag | Not started (Phase 3) |
+| Attitude (6-DOF), realistic sensors, estimator, guidance, landing | Not started (Phases 4–7) |
+| CI (GitHub Actions) | Workflow written; not yet run (repository not on GitHub) |
 
-Nothing listed as "not started" exists yet, and nothing here is validated against real flight
-data. See `docs/DECISIONS.md` for every decision made so far.
+Phase 2 flights end at ground contact. **Nothing lands yet.** The impact speed is reported,
+not survived. See `docs/DECISIONS.md` for every decision and `docs/MATHEMATICAL_MODEL.md` for
+every equation and result.
 
 ## Build and test on Windows (PowerShell)
 
-Requirements: Visual Studio 2022 Build Tools (C++ workload), CMake ≥ 3.25, Git, Python 3.12.
+Requirements: Visual Studio Build Tools 2026 (C++ workload), CMake ≥ 3.25, Git, Python 3.12.
 
 ```powershell
 cmake --preset windows-msvc
@@ -29,44 +31,46 @@ cmake --build --preset windows-msvc-release
 ctest --preset windows-msvc-release
 ```
 
-The first configure downloads GoogleTest v1.17.0, so it needs an internet connection.
+## Run a simulation
 
-## Build and test on Linux
-
-```bash
-cmake --preset linux-gcc && cmake --build --preset linux-gcc && ctest --preset linux-gcc
+```powershell
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\hop_open_loop.toml --out runs\hop
+python python\scripts\plot_run.py runs\hop          # writes runs\hop\run_overview.png
+.\build\windows-msvc\Release\vtvl_bench.exe config\scenarios\hop_open_loop.toml 5
 ```
 
-## Python analysis and reference models
+Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the
+commit, file hashes, seed, the truth-access flag and the model fidelity, so every result can
+be traced and reproduced.
+
+## Python analysis, reference models and tests
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r python\requirements.txt
 cd python
-python -m vtvl.vehicle_h1                 # derived VTVL-H1 values
-python scripts\compare_integrators.py     # numerical-methods comparison
-python -m pytest                          # includes the C++ cross-check once C++ is built
+python -m pytest                  # finds the C++ programs in build\windows-msvc\Release
 ```
 
 ## Layout
 
 ```
-config/vehicles/h1.toml     vehicle inputs (assumptions only)
-docs/                       DECISIONS, MATHEMATICAL_MODEL, learning walkthroughs
-src/core/                   math library (header-only, no dependencies)
-src/apps/                   small programs (cross-check output)
-tests/unit/                 C++ unit tests (GoogleTest)
-python/vtvl/                analysis and independent reference models
-python/tests/               pytest suite
+config/vehicles/       vehicle inputs (assumptions only)
+config/scenarios/      runnable scenarios
+docs/                  DECISIONS, MATHEMATICAL_MODEL, learning walkthroughs
+src/core/              math library (header-only, no dependencies)
+src/interfaces/        packets crossing the flight-computer boundary
+src/world/             physics: gravity, engine, point-mass dynamics
+src/sensors/           sensor models (Phase 2: ideal test-mode only)
+src/fsw/               flight software: sees only interfaces/ and core/
+src/sim/               executive, scenario loader, telemetry
+src/apps/              vtvl_sim (runner), vtvl_core_crosscheck
+benchmarks/            vtvl_bench
+tests/                 C++ unit and verification tests, V-14 isolation check
+python/                analysis, independent reference models, pytest suite
+.github/workflows/     CI
 ```
-
-## Rules this project follows
-
-Physics before graphics. Every equation is documented with its frame, units and assumptions.
-The flight computer will never see ground truth outside a labelled test mode. A result counts
-only when a test that can fail has passed. The full directive and Phase 0 baseline live in
-the project's planning documents.
 
 ## License
 

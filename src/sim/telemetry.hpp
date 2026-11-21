@@ -1,0 +1,30 @@
+// telemetry.hpp - telemetry output (requirement TLM-01).
+//
+// Two files per run:
+//   telemetry.csv  one row per telemetry period, full double precision (%.17g)
+//                  so the file is a bit-exact record (needed for V-13)
+//   run.json       metadata: schema, versions, file hashes, seed, the truth-access
+//                  flag, termination and events. No wall-clock time is written,
+//                  so two identical runs produce identical files.
+#pragma once
+
+#include <ostream>
+#include <string>
+
+#include "sim/executive.hpp"
+#include "sim/scenario.hpp"
+
+namespace vtvl::sim {
+
+class CsvTelemetry : public TelemetrySink {
+public:
+    explicit CsvTelemetry(std::ostream& out);
+    void row(const TelemetryRow& r) override;
+
+private:
+    std::ostream& out_;
+};
+
+void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res);
+
+}  // namespace vtvl::sim

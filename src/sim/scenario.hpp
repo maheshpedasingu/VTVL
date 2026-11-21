@@ -1,0 +1,59 @@
+// scenario.hpp - everything one simulation run needs, loaded and validated
+// from a scenario file plus the vehicle file it names (requirements SIM-02, MIS-02).
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+#include "fsw/open_loop_hop.hpp"
+#include "world/engine.hpp"
+#include "world/gravity.hpp"
+#include "world/point_mass.hpp"
+
+namespace vtvl::sim {
+
+struct VehicleParams {
+    std::string name;
+    double dry_mass_kg{0.0};             // structure + engine + legs + RCS gas (gas not used in Phase 2)
+    double propellant_capacity_kg{0.0};  // total propellant the tanks hold
+    double propellant_residual_kg{0.0};  // unusable: the engine flames out when only this is left
+    world::EngineParams engine;
+};
+
+struct Scenario {
+    std::string name;
+    std::filesystem::path scenario_path;
+    std::filesystem::path vehicle_path;
+    std::uint64_t scenario_hash{0};  // FNV-1a 64 of the scenario file bytes
+    std::uint64_t vehicle_hash{0};   // FNV-1a 64 of the vehicle file bytes
+    std::int64_t seed{0};            // no randomness yet; recorded for the future
+
+    // [simulation]
+    std::int64_t tick_us{1000};
+    double max_time_s{0.0};
+    std::int64_t fsw_period_ticks{10};
+    std::int64_t telemetry_period_ticks{20};
+    double event_time_tolerance_s{1e-9};
+    bool truth_access{false};
+
+    // [environment]
+    world::GravityParams gravity;
+
+    // [initial_state]
+    world::PointMassState initial;  // initial.m_kg = dry mass + initial propellant
+    double initial_propellant_kg{0.0};
+    bool initial_on_pad{false};
+
+    VehicleParams vehicle;
+    fsw::OpenLoopHopParams program;
+};
+
+// Loads and validates. Throws ConfigError (from toml_subset.hpp) with the file,
+// line and key on any problem, including keys the loader does not recognise.
+[[nodiscard]] Scenario load_scenario(const std::filesystem::path& scenario_file);
+
+// FNV-1a 64-bit hash: identifies a file version in telemetry. Not cryptographic.
+[[nodiscard]] std::uint64_t fnv1a64(const std::string& bytes);
+
+}  // namespace vtvl::sim

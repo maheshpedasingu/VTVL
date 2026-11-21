@@ -1,15 +1,19 @@
-# Unit tests (requirement QA-01).
+# Unit and verification tests (requirements QA-01, V&V Plan).
 
 set(VTVL_UNIT_TEST_SOURCES
   unit/test_vec3.cpp
   unit/test_mat3.cpp
   unit/test_quaternion.cpp
   unit/test_frames.cpp
+  unit/test_phase2_verification.cpp
+  unit/test_config_and_fsw.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})
-target_link_libraries(vtvl_unit_tests PRIVATE vtvl_core vtvl_warnings)
+target_link_libraries(vtvl_unit_tests PRIVATE vtvl_simlib vtvl_warnings)
 target_include_directories(vtvl_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# Lets tests find config/ files regardless of the working directory.
+target_compile_definitions(vtvl_unit_tests PRIVATE VTVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 if(VTVL_USE_TEST_SHIM)
   # Offline fallback only (DECISIONS P1-04). Never the sole test run for a release.
@@ -35,3 +39,7 @@ else()
   include(GoogleTest)
   gtest_discover_tests(vtvl_unit_tests)
 endif()
+
+# V-14: flight software isolation, checked on the source files themselves.
+add_test(NAME V14_fsw_isolation
+  COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${PROJECT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/check_fsw_isolation.cmake)

@@ -5,7 +5,8 @@ cmake-build-*/
 CMakeUserPresets.json
 compile_commands.json
 
-# Generated analysis output: regenerate with the scripts instead of committing
+# Simulation runs and generated analysis output: regenerate instead of committing
+runs/
 python/output/
 *.png
 *.csv

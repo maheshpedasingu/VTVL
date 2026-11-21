@@ -1,0 +1,80 @@
+# Continuous integration (requirements QA-03, QA-04 partially; V&V "Evidence and status rules").
+# Runs on every push and pull request once the repository is on GitHub.
+# NOTE: written without network access and not yet run. The first push is its test.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    name: linux-${{ matrix.compiler }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang
+          pip install -r python/requirements.txt
+      - name: Configure
+        run: cmake --preset linux-${{ matrix.compiler }}
+      - name: Build
+        run: cmake --build --preset linux-${{ matrix.compiler }}
+      - name: C++ tests
+        run: ctest --preset linux-${{ matrix.compiler }}
+      - name: Python tests (includes C++ cross-checks and validation)
+        working-directory: python
+        run: python -m pytest -rs
+      - name: Example run
+        run: ./build/linux-${{ matrix.compiler }}/vtvl_sim config/scenarios/hop_open_loop.toml --out runs/ci
+
+  sanitizers:
+    name: linux-gcc-asan-ubsan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Configure (Debug, AddressSanitizer + UndefinedBehaviorSanitizer)
+        run: >
+          cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+      - name: Build
+        run: cmake --build build/asan
+      - name: Tests under sanitizers
+        run: ctest --test-dir build/asan --output-on-failure
+
+  windows:
+    name: windows-msvc
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python packages
+        run: pip install -r python/requirements.txt
+      # Uses the newest Visual Studio on the runner rather than the local preset,
+      # because hosted runners may not have the same Visual Studio version.
+      - name: Configure
+        run: cmake -S . -B build/ci -A x64
+      - name: Build
+        run: cmake --build build/ci --config Release
+      - name: C++ tests
+        run: ctest --test-dir build/ci -C Release --output-on-failure
+      - name: Python tests
+        working-directory: python
+        env:
+          VTVL_SIM_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_sim.exe
+          VTVL_CROSSCHECK_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_core_crosscheck.exe
+        run: python -m pytest -rs

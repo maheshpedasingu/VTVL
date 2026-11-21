@@ -36,3 +36,17 @@ supersede it with a new entry before Phase 2 starts.
 ## 2026-11-21 - D5 amended
 
 Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMakePresets.json uses the 'Visual Studio 18 2026' generator. All 28 unit tests passed under GoogleTest v1.17.0 on this machine, 2026-11-21. Supersedes the 'Visual Studio 2022' wording in D5.
+
+## 2026-11-21 - Phase 2 implementation decisions (Proposed, need review)
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P2-01 | Scenario file reader | Own strict reader for a small TOML subset (`src/sim/toml_subset.*`), cross-checked value by value against Python's `tomllib` | toml++ library | No dependency, strict errors with line numbers, and every accepted file is valid TOML (test_toml_crosscheck.py). Switch to toml++ if the subset becomes limiting. |
+| P2-02 | Gravity radius | r0 = 6 356 766 m, the USSA-1976 effective radius, given in the scenario file | Mean Earth radius 6 371 km | Keeps gravity consistent with the Phase 3 atmosphere's geopotential altitude. |
+| P2-03 | Phase 2 engine | Vacuum thrust, instant throttle, no transients | Full M-4 now | Atmosphere arrives in Phase 3; the pressure term needs it. Every run.json says so in `model_fidelity`. |
+| P2-04 | Sensors in Phase 2 | Ideal truth-copying sensor, allowed only with `truth_access = true`, recorded in every run.json | Let fsw read the state directly | Keeps the flight-software boundary real from day one (baseline A-C1) without pretending sensors exist. |
+| P2-05 | Executive order per tick | Flight software, then engine and pad check, then telemetry, then physics; commands held for the whole tick | Physics first | A command computed from the state at t acts over [t, t+dt): causal, deterministic, and the latency is explicit. |
+| P2-06 | Event location | Flameout: exact time (mass is linear within a step). Ground contact: bisection to 1e-9 s. | Fixed-step only (event error up to dt) | NUM-03; V-01 shows contact time correct to about 1e-9 s. |
+| P2-07 | Pad model | Rigid constraint: no motion until net upward force > 0; decided per tick | Contact springs now | Legs and contact are Phase 7. Liftoff time is resolved to one tick (1 ms). |
+| P2-08 | 3-DOF thrust direction | Commanded directly as a unit vector in L | Attitude + gimbal | A point mass has no attitude; Phase 4 replaces this field. |
+| P2-09 | CI | GitHub Actions: Linux GCC and Clang, sanitizers, Windows MSVC | None until later | Moves tests from "Unit-tested" to "Verified" once a push runs them. The workflow has not run yet, because the repository is not on GitHub. |

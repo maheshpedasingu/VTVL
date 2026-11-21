@@ -4,7 +4,7 @@ Living document (D7). Each entry carries a status from the project scale:
 Proposed, Researched, Specified, Implemented, Unit-tested, Integration-tested, Verified,
 Independently validated.
 
-Last updated: 2026-11-21 (Phase 1).
+Last updated: 2026-11-21 (Phase 2).
 
 ---
 
@@ -207,3 +207,71 @@ harmonic oscillator and free fall. Results and the observed convergence orders a
 `docs/learning/PHASE1_WALKTHROUGH.md`. The decision that follows from them (RK4 fixed-step as
 the physics default, DOP853 as the independent reference) is unchanged from the Phase 0
 baseline.
+
+---
+
+## 7. Phase 2: 3-DOF point-mass model
+
+### Model M-1 (3-DOF form): translational motion of a variable-mass point
+
+```
+dr_L/dt = v_L
+dv_L/dt = F_T / m + g(z)          (F_T = thrust force in L, held constant over a tick)
+dm/dt   = -mdot
+g(z)    = -g0 (r0 / (r0 + z))^2 z_hat_L      ("inverse_square")
+          -g0 z_hat_L                         ("constant", verification only)
+          0                                   ("none", verification only)
+```
+
+| Field | Content |
+| --- | --- |
+| Variables | r_L [m], v_L [m/s], m [kg], F_T [N], mdot [kg/s], g0 = 9.80665 m/s^2 (defined), r0 = 6 356 766 m (USSA-1976) |
+| Frame | L (ENU, flat, non-rotating; decision D2) |
+| Assumptions | Point mass (no attitude); flat Earth, gravity along -z_L only; no atmosphere; commands held over each tick |
+| Why no "v dm/dt" term | Control-volume form (baseline audit A-P2). The momentum carried away by the exhaust is already inside F_T. Adding the term is a classic error. It was injected deliberately once and V-03 caught it (mutation check, 2026-11-21). |
+| Numerical method | RK4, fixed tick (default 1 ms), integer clock; events located inside the step |
+| Source | Newton's second law for a control volume; Sutton & Biblarz (R-14, edition to confirm) for thrust |
+| Status | Implemented, unit-tested, validated against an independent reference (below) |
+
+### Model M-4 (Phase 2 form): engine
+
+```
+mdot = throttle * mdot_max         (throttle = 0, or in [throttle_min, throttle_max])
+T    = mdot * Isp_vac * g0         (vacuum: no -p_a A_e term until Phase 3)
+```
+
+Thrust and mass depletion come from the same `mdot`, so they cannot disagree. The engine stops
+when usable propellant reaches zero (mass = dry mass + residual). Phase 2 limitations: no
+pressure term (sea-level thrust about 6 kN too high), instant throttle, and no start or stop
+transients. All three are recorded in every `run.json` under `model_fidelity`.
+
+### Pad constraint, events and clock
+
+- **Pad:** while on the pad, acceleration is zero until thrust + weight > 0. This is decided
+  at the start of each tick, so liftoff time is resolved to one tick.
+- **Flameout:** mass is linear in time within a tick, so the exact flameout time is
+  `t + (m - m_empty) / mdot`. The step is split there.
+- **Ground contact:** bisection on the sub-step until the bracket is shorter than
+  `event_time_tolerance_s` (default 1e-9 s). The run ends there; Phase 2 has no landing model.
+- **Clock:** `t = tick * tick_us / 1e6`, using an integer product and one division. A
+  million ticks give exactly 1000 s, with no accumulated drift (test
+  `Phase2.ClockHasNoAccumulatedDrift`).
+
+### Phase 2 verification and validation results (2026-11-21)
+
+Measured with GCC 13.3 and Clang 18 (Linux, workspace) through the offline test shim. Pending
+on the owner's machine: the same tests under GoogleTest with MSVC.
+
+| Case | Criterion | Result |
+| --- | --- | --- |
+| V-01 free fall, constant g | position < 1e-9 m; contact time < 1e-8 s | Pass |
+| V-02 3D projectile | position < 1e-9 m on every axis | Pass |
+| V-03 Tsiolkovsky, zero g | delta-v relative error < 1e-6; mass exact; flameout at 2400/22 s | Pass |
+| V-12 convergence (steps 2, 1, 0.5 s vs 1 ms) | observed order 3.7 to 4.3 | Pass; probe showed ratios 15.99 and 16.03, so order 4.00 |
+| V-13 determinism | two runs byte-identical | Pass |
+| V-14 flight-software isolation | no world/sim/sensors includes in src/fsw | Pass; an injected include fails it |
+| Validation vs independent Python reference (tomllib + DOP853) | position < 1e-6 m, velocity < 1e-7 m/s, mass < 1e-7 kg, contact time < 1e-6 s | Pass. Actual differences: 2.1e-9 m, 4.8e-11 m/s, 1.2e-9 kg, 7.7e-11 s (hop) |
+| Validation sensitivity | A 0.03 % error (g = 9.81 in the engine) must be detected | Detected |
+
+Benchmark (workspace Xeon 2.1 GHz, not the Aspire 3): 2.25e7 ticks/s for the hop, which is
+about 23,000x real time. The Aspire 3 figure is still to be measured (PER-01).
