@@ -118,6 +118,45 @@ VehicleParams load_vehicle(const TomlDocument& v) {
     check(out.engine.gimbal_limit_rad > 0.0 && out.engine.gimbal_limit_rad < std::numbers::pi / 4.0, v,
           "engine.gimbal_limit_deg", "must be in (0, 45)");
     check(out.engine.nozzle_exit_x_m <= 0.0, v, "engine.nozzle_exit_x_m", "must be <= 0 (exit below the pivot)");
+    // Sensors (Phase 5). Rates and delays are converted to ticks in load_scenario.
+    {
+        auto& sp = out.sensors;
+        out.imu_rate_hz = v.number("imu.sample_rate_hz");
+        out.imu_delay_s = v.number("imu.delay_s");
+        sp.imu.accel = {v.number("imu.accel_vrw_m_s_sqrt_s"), v.number("imu.accel_bias_sigma_m_s2"),
+                        v.number("imu.accel_bias_rw_m_s2_sqrt_s"), v.number("imu.accel_scale_factor_sigma"),
+                        v.number("imu.accel_misalignment_sigma_rad")};
+        sp.imu.gyro = {v.number("imu.gyro_arw_rad_sqrt_s"), v.number("imu.gyro_bias_sigma_rad_s"),
+                       v.number("imu.gyro_bias_rw_rad_s_sqrt_s"), v.number("imu.gyro_scale_factor_sigma"),
+                       v.number("imu.gyro_misalignment_sigma_rad")};
+        out.baro_rate_hz = v.number("barometer.sample_rate_hz");
+        out.baro_delay_s = v.number("barometer.delay_s");
+        sp.baro.noise_sigma = v.number("barometer.noise_sigma_pa");
+        sp.baro.bias_sigma = v.number("barometer.bias_sigma_pa");
+        out.altimeter_rate_hz = v.number("altimeter.sample_rate_hz");
+        out.altimeter_delay_s = v.number("altimeter.delay_s");
+        sp.altimeter.noise_sigma = v.number("altimeter.noise_sigma_m");
+        sp.altimeter.noise_per_metre = v.number("altimeter.noise_per_metre");
+        sp.altimeter.max_range_m = v.number("altimeter.max_range_m");
+        sp.altimeter.max_beam_angle_rad = v.number("altimeter.max_beam_angle_deg") * std::numbers::pi / 180.0;
+        sp.altimeter.mount_x_m = v.number("altimeter.mount_x_m");
+        out.gnss_rate_hz = v.number("gnss.sample_rate_hz");
+        out.gnss_delay_s = v.number("gnss.delay_s");
+        sp.gnss.horizontal_sigma_m = v.number("gnss.horizontal_sigma_m");
+        sp.gnss.vertical_sigma_m = v.number("gnss.vertical_sigma_m");
+        sp.gnss.velocity_sigma_m_s = v.number("gnss.velocity_sigma_m_s");
+        sp.propellant.noise_sigma = v.number("propellant_gauge.noise_sigma_kg");
+        for (const double x : {sp.imu.accel.white_noise, sp.imu.accel.bias_sigma, sp.imu.accel.bias_random_walk,
+                               sp.imu.accel.scale_factor_sigma, sp.imu.accel.misalignment_sigma,
+                               sp.imu.gyro.white_noise, sp.imu.gyro.bias_sigma, sp.imu.gyro.bias_random_walk,
+                               sp.imu.gyro.scale_factor_sigma, sp.imu.gyro.misalignment_sigma, sp.baro.noise_sigma,
+                               sp.baro.bias_sigma, sp.altimeter.noise_sigma, sp.altimeter.noise_per_metre,
+                               sp.gnss.horizontal_sigma_m, sp.gnss.vertical_sigma_m, sp.gnss.velocity_sigma_m_s,
+                               sp.propellant.noise_sigma}) {
+            check(x >= 0.0 && std::isfinite(x), v, "sensor error parameters", "must be finite and >= 0");
+        }
+        check(sp.altimeter.max_range_m > 0.0, v, "altimeter.max_range_m", "must be positive");
+    }
     // The vehicle file holds data for later phases (legs, RCS, geometry), so
     // unread keys are expected there. Only the scenario file is strict.
     return out;
@@ -164,6 +203,48 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
     check(s.event_time_tolerance_s > 0.0 && s.event_time_tolerance_s < 1e-3, doc,
           "simulation.event_time_tolerance_s", "must be in (0, 1e-3)");
     s.truth_access = doc.boolean("simulation.truth_access");
+
+    // [sensors]
+    const std::string sensor_mode = doc.string("sensors.mode");
+    if (sensor_mode == "ideal") {
+        s.sensor_mode = SensorMode::Ideal;
+    } else if (sensor_mode == "realistic") {
+        s.sensor_mode = SensorMode::Realistic;
+    } else {
+        check(false, doc, "sensors.mode", "must be \"ideal\" or \"realistic\"");
+    }
+    // FSW-02: the ideal sensor copies ground truth, so it is allowed only with the
+    // explicit flag, and the flag is not allowed without it (no hidden truth).
+    check(s.truth_access == (s.sensor_mode == SensorMode::Ideal), doc, "simulation.truth_access",
+          "must be true for sensors.mode = \"ideal\" and false for \"realistic\"");
+    {
+        const double tick_s = static_cast<double>(s.tick_us) / 1.0e6;
+        const auto ticks = [&](double seconds, const char* key) {
+            const double n = seconds / tick_s;
+            check(seconds >= 0.0 && std::abs(n - std::round(n)) < 1e-6, doc, "simulation.tick_us",
+                  std::string("must divide the vehicle's ") + key + " exactly");
+            return static_cast<std::int64_t>(std::llround(n));
+        };
+        auto& sp = s.vehicle.sensors;
+        const auto period = [&](double hz, const char* key) {
+            check(hz > 0.0, doc, key, "rate must be positive");
+            const std::int64_t n = ticks(1.0 / hz, key);
+            check(n >= 1, doc, key, "rate must be at most the physics rate");
+            return n;
+        };
+        sp.imu.period_ticks = period(s.vehicle.imu_rate_hz, "imu.sample_rate_hz");
+        sp.imu.delay_ticks = ticks(s.vehicle.imu_delay_s, "imu.delay_s");
+        sp.baro.period_ticks = period(s.vehicle.baro_rate_hz, "barometer.sample_rate_hz");
+        sp.baro.delay_ticks = ticks(s.vehicle.baro_delay_s, "barometer.delay_s");
+        sp.altimeter.period_ticks = period(s.vehicle.altimeter_rate_hz, "altimeter.sample_rate_hz");
+        sp.altimeter.delay_ticks = ticks(s.vehicle.altimeter_delay_s, "altimeter.delay_s");
+        sp.gnss.period_ticks = period(s.vehicle.gnss_rate_hz, "gnss.sample_rate_hz");
+        sp.gnss.delay_ticks = ticks(s.vehicle.gnss_delay_s, "gnss.delay_s");
+        sp.propellant.period_ticks = s.fsw_period_ticks;
+        sp.propellant.delay_ticks = 0;
+        check(sp.imu.period_ticks == s.fsw_period_ticks, doc, "simulation.fsw_period_ticks",
+              "must equal the IMU sample period (one IMU sample per flight-software cycle)");
+    }
 
     // [environment]
     const std::string g = doc.string("environment.gravity_model");

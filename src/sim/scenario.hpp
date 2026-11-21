@@ -7,6 +7,7 @@
 #include <string>
 
 #include "fsw/open_loop_hop.hpp"
+#include "sensors/sensor_suite.hpp"
 #include "world/aero.hpp"
 #include "world/atmosphere.hpp"
 #include "world/engine.hpp"
@@ -24,7 +25,16 @@ struct VehicleParams {
     world::EngineParams engine;
     world::AeroParams aero;  // C_A(Mach) table, C_Na, centre of pressure, reference area
     world::MassModel mass_model;
+    // Sensor specifications. period_ticks and delay_ticks are filled in by
+    // load_scenario from the rates and delays below, once tick_us is known.
+    sensors::SensorParams sensors;
+    double imu_rate_hz{0.0}, imu_delay_s{0.0};
+    double baro_rate_hz{0.0}, baro_delay_s{0.0};
+    double altimeter_rate_hz{0.0}, altimeter_delay_s{0.0};
+    double gnss_rate_hz{0.0}, gnss_delay_s{0.0};
 };
+
+enum class SensorMode { Ideal, Realistic };
 
 struct Scenario {
     std::string name;
@@ -41,6 +51,9 @@ struct Scenario {
     std::int64_t telemetry_period_ticks{20};
     double event_time_tolerance_s{1e-9};
     bool truth_access{false};
+
+    // [sensors]
+    SensorMode sensor_mode{SensorMode::Ideal};
 
     // [environment]
     world::GravityParams gravity;

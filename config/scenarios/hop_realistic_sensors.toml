@@ -1,0 +1,44 @@
+# Open-loop hop flown on REALISTIC sensors (Phase 5a): the same burn as
+# hop_open_loop, but the flight software receives only noisy, delayed sensor
+# measurements (IMU, barometer, altimeter, GNSS-like, propellant gauge) and runs
+# without truth access. The open-loop program uses only time and the propellant
+# gauge, so the truth trajectory is identical to hop_open_loop; the run produces
+# measurements.csv for the navigation filter work (Phase 5b).
+# There is no landing guidance or contact model yet: the run ends at ground
+# contact, and the impact speed is reported, not survived. That is expected
+# until Phases 6-7 (landing).
+schema_version = 1
+name = "hop_realistic_sensors"
+vehicle_file = "../vehicles/h1.toml"   # relative to this file
+seed = 1
+
+[simulation]
+tick_us = 1000                  # physics step: 1 ms (Architecture: timing table)
+max_time_s = 200.0
+fsw_period_ticks = 10           # flight software at 100 Hz
+telemetry_period_ticks = 20     # telemetry at 50 Hz
+event_time_tolerance_s = 1e-9   # ground-contact time located to 1 ns
+truth_access = false            # realistic sensors: no truth access (FSW-02)
+
+[sensors]
+mode = "realistic"
+
+[environment]
+gravity_model = "inverse_square"   # "none" | "constant" | "inverse_square"
+atmosphere_model = "ussa1976"     # "none" | "ussa1976"
+earth_radius_m = 6356766.0         # USSA-1976 effective radius r0 (baseline reference R-03)
+
+[engine_model]
+dynamics = "first_order"        # "instant" (ideal, for verification) | "first_order" (lag, delay)
+
+[initial_state]
+position_m = [0.0, 0.0, 0.0]
+velocity_m_s = [0.0, 0.0, 0.0]
+propellant_kg = 2500.0
+on_pad = true
+
+[flight_program]
+type = "open_loop_hop"
+ignition_time_s = 1.0
+burn_duration_s = 18.0
+throttle = 1.0

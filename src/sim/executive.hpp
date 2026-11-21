@@ -2,10 +2,12 @@
 // time (requirements NUM-02, NUM-03, NUM-05, SIM-01).
 //
 // Each tick of length dt = tick_us microseconds:
-//   1. if tick % fsw_period == 0: sensor -> flight software -> command validation
+//   0. sensors sample the truth state (realistic mode) and release delayed data
+//   1. if tick % fsw_period == 0: sensor packet -> flight software -> command validation
 //      (the command is then held constant until the next flight-software cycle)
 //   2. engine sequencer: command -> engine mode and throttle TARGET (start delay,
-//      shutdown tail-off); pad constraint decided
+//      shutdown tail-off); pad constraint decided; IMU accumulates this tick's
+//      specific force and body rate
 //   3. if tick % telemetry_period == 0: record the state at the START of the tick
 //   4. advance the physics by dt with RK4, locating events inside the step by
 //      bisection to event_time_tolerance_s:
@@ -73,8 +75,10 @@ private:
     std::int64_t tick_us_;
 };
 
-// Runs the scenario to termination. `sink` may be null (no telemetry).
-// Throws ConfigError if the scenario asks for something Phase 2 cannot do.
-[[nodiscard]] RunResult run_simulation(const Scenario& scenario, TelemetrySink* sink);
+// Runs the scenario to termination. `sink` may be null (no telemetry);
+// `measurements` may be null (no measurement log; realistic sensors only).
+// Throws ConfigError if the scenario asks for something not supported.
+[[nodiscard]] RunResult run_simulation(const Scenario& scenario, TelemetrySink* sink,
+                                       sensors::MeasurementSink* measurements = nullptr);
 
 }  // namespace vtvl::sim

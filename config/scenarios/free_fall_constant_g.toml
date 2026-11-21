@@ -13,6 +13,9 @@ telemetry_period_ticks = 100
 event_time_tolerance_s = 1e-9
 truth_access = true
 
+[sensors]
+mode = "ideal"                  # "ideal" (truth copy, test mode) | "realistic" (Phase 5 models)
+
 [environment]
 gravity_model = "constant"
 atmosphere_model = "none"              # vacuum: V-01 has an exact solution only without drag

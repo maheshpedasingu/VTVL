@@ -67,6 +67,50 @@ cd = [0.75, 0.80, 1.00, 1.20, 1.05, 0.85, 0.80]
 normal_force_slope_per_rad = 2.0
 center_of_pressure_x_m = 5.0
 
+# ---- Sensors (Phase 5, models M-10 and M-11) -------------------------------------
+# ASSUMED values, chosen to be in the range of a tactical-grade MEMS IMU and
+# common small-vehicle sensors. Not taken from any product datasheet. Units are SI;
+# the comment gives the value in the unit datasheets usually use.
+
+[imu]
+sample_rate_hz = 100.0                 # must equal the flight-software rate
+delay_s = 0.002                        # measurement -> flight computer
+accel_vrw_m_s_sqrt_s = 8.3e-4          # velocity random walk, 0.05 m/s/sqrt(h)
+accel_bias_sigma_m_s2 = 0.01           # initial bias, about 1 mg
+accel_bias_rw_m_s2_sqrt_s = 1.0e-4     # bias random walk
+accel_scale_factor_sigma = 3.0e-4      # 300 ppm
+accel_misalignment_sigma_rad = 5.0e-4  # 0.5 mrad
+gyro_arw_rad_sqrt_s = 4.4e-5           # angle random walk, 0.15 deg/sqrt(h)
+gyro_bias_sigma_rad_s = 2.4e-5         # initial bias, about 5 deg/h
+gyro_bias_rw_rad_s_sqrt_s = 2.0e-6     # bias random walk
+gyro_scale_factor_sigma = 3.0e-4
+gyro_misalignment_sigma_rad = 5.0e-4
+
+[barometer]
+sample_rate_hz = 20.0
+delay_s = 0.02
+noise_sigma_pa = 5.0                   # about 0.4 m near sea level
+bias_sigma_pa = 20.0                   # about 1.7 m near sea level, fixed per run
+
+[altimeter]                            # laser/radar range along -x_b to the ground
+sample_rate_hz = 20.0
+delay_s = 0.01
+noise_sigma_m = 0.05
+noise_per_metre = 0.005                # sigma = 0.05 m + 0.5 % of range
+max_range_m = 150.0
+max_beam_angle_deg = 30.0              # beam angle from straight down
+mount_x_m = -1.0                       # structural frame S (footpad level)
+
+[gnss]                                 # GNSS-like position and velocity of the CoM
+sample_rate_hz = 5.0
+delay_s = 0.1
+horizontal_sigma_m = 1.5
+vertical_sigma_m = 3.0
+velocity_sigma_m_s = 0.1
+
+[propellant_gauge]                     # sampled at the flight-software rate
+noise_sigma_kg = 5.0
+
 [rcs]
 thruster_force_n = 50.0
 moment_arm_m = 0.6

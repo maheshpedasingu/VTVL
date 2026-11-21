@@ -3,6 +3,7 @@
 // Usage:
 //   vtvl_sim <scenario.toml> --out <run_dir>     run, write telemetry.csv + run.json
 //   vtvl_sim <scenario.toml> --mass-properties   print model M-7 at 11 propellant loads (V-09)
+//   vtvl_sim <scenario.toml> --imu-static [s]     IMU record standing on the pad (V-15)
 //   vtvl_sim <scenario.toml> --print-config      print every parsed value (used by the
 //                                                  Python test that checks the parser
 //                                                  against Python's tomllib)
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <numbers>
 #include <string>
 
@@ -55,7 +57,8 @@ void print_document(const vtvl::sim::TomlDocument& doc, const std::string& label
 int usage() {
     std::cerr << "usage: vtvl_sim <scenario.toml> --out <run_dir>\n"
                  "       vtvl_sim <scenario.toml> --print-config\n"
-                 "       vtvl_sim <scenario.toml> --mass-properties\n";
+                 "       vtvl_sim <scenario.toml> --mass-properties\n"
+                 "       vtvl_sim <scenario.toml> --imu-static [seconds]\n";
     return 2;
 }
 
@@ -73,6 +76,41 @@ int main(int argc, char** argv) {
             print_document(scenario_doc, "scenario");
             const auto vehicle_path = scenario_file.parent_path() / scenario_doc.string("vehicle_file");
             print_document(vtvl::sim::TomlDocument::parse_file(vehicle_path), "vehicle");
+            return 0;
+        }
+        if (mode == "--imu-static") {
+            // V-15: IMU output for a vehicle standing still on the pad for the given
+            // number of seconds (default 3600). Same sensor model code as a run.
+            const vtvl::sim::Scenario sc = vtvl::sim::load_scenario(scenario_file);
+            const double seconds = (argc >= 4) ? std::stod(argv[3]) : 3600.0;
+            const double h = static_cast<double>(sc.tick_us) / 1.0e6;
+            vtvl::sensors::SensorSuite suite(sc.vehicle.sensors, static_cast<std::uint64_t>(sc.seed));
+            vtvl::world::VehicleState y = sc.initial;
+            vtvl::world::DynamicsContext ctx;
+            ctx.gravity = &sc.gravity;
+            ctx.atmosphere = &sc.atmosphere;
+            ctx.aero = &sc.vehicle.aero;
+            ctx.engine = &sc.vehicle.engine;
+            ctx.mass_model = &sc.vehicle.mass_model;
+            ctx.dry_mass_kg = sc.vehicle.dry_mass_kg;
+            ctx.on_pad = true;
+            struct Imu : vtvl::sensors::MeasurementSink {
+                void record(const vtvl::sensors::MeasurementRecord& m) override {
+                    if (m.sensor == "imu") {
+                        std::printf("%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", m.t_meas_s, m.values[0],
+                                    m.values[1], m.values[2], m.values[3], m.values[4], m.values[5]);
+                    }
+                }
+            } out;
+            std::printf("t_meas_s,dv_x,dv_y,dv_z,dtheta_x,dtheta_y,dtheta_z\n");
+            const auto n = static_cast<std::int64_t>(std::llround(seconds / h));
+            const vtvl::world::ForceReport f = vtvl::world::evaluate_forces(y, ctx);
+            const vtvl::world::VehicleState d = vtvl::world::vehicle_derivative(y, ctx);
+            const vtvl::core::Vec3 g = vtvl::world::gravity_L(sc.gravity, y.r_L);
+            for (std::int64_t k = 0; k <= n; ++k) {
+                suite.sample(k, static_cast<double>(k) * h, y, f, 0.0, 0.0, &out);
+                suite.accumulate(y, d, g, h);
+            }
             return 0;
         }
         if (mode == "--mass-properties") {
@@ -97,7 +135,14 @@ int main(int argc, char** argv) {
 
         std::ofstream csv(run_dir / "telemetry.csv", std::ios::binary);
         vtvl::sim::CsvTelemetry sink(csv);
-        const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, &sink);
+        const bool realistic = scenario.sensor_mode == vtvl::sim::SensorMode::Realistic;
+        std::ofstream meas_file;
+        std::unique_ptr<vtvl::sim::CsvMeasurements> meas;
+        if (realistic) {
+            meas_file.open(run_dir / "measurements.csv", std::ios::binary);
+            meas = std::make_unique<vtvl::sim::CsvMeasurements>(meas_file);
+        }
+        const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, &sink, meas.get());
         std::ofstream json(run_dir / "run.json", std::ios::binary);
         vtvl::sim::write_run_json(json, scenario, result);
 
@@ -113,8 +158,8 @@ int main(int argc, char** argv) {
         for (const auto& e : result.events) {
             std::printf("%s@%.3fs  ", e.name.c_str(), e.t_s);
         }
-        std::printf("\ntruth_access  %s (ideal test-mode sensor)\n",
-                    scenario.truth_access ? "true" : "false");
+        std::printf("\ntruth_access  %s (%s sensors)\n", scenario.truth_access ? "true" : "false",
+                    realistic ? "realistic" : "ideal test-mode");
         std::printf("output        %s\n", run_dir.string().c_str());
         return 0;
     } catch (const vtvl::sim::ConfigError& e) {

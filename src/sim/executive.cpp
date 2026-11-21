@@ -8,6 +8,7 @@
 #include "fsw/command_validation.hpp"
 #include "fsw/open_loop_hop.hpp"
 #include "sensors/ideal_sensor.hpp"
+#include "sensors/sensor_suite.hpp"
 #include "sim/toml_subset.hpp"
 
 namespace vtvl::sim {
@@ -28,12 +29,13 @@ world::VehicleState rk4(const world::VehicleState& y, const world::DynamicsConte
 
 }  // namespace
 
-RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
-    if (!sc.truth_access) {
-        // Only the ideal (truth-copying) sensor exists so far. Running it without
-        // the explicit flag would hide that fact (FSW-02).
+RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::MeasurementSink* measurements) {
+    const bool realistic = sc.sensor_mode == SensorMode::Realistic;
+    if (sc.truth_access == realistic) {
+        // FSW-02: the ideal sensor copies ground truth, so it needs the explicit
+        // flag; realistic sensors must run without it.
         throw ConfigError(sc.scenario_path.string() +
-                          ": simulation.truth_access must be true (only the ideal test-mode sensor exists so far)");
+                          ": simulation.truth_access must be true with ideal sensors and false with realistic ones");
     }
 
     const Clock clock(sc.tick_us);
@@ -58,6 +60,9 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
                                     sc.vehicle.engine.gimbal_limit_rad};
     interfaces::ActuatorCommand cmd;  // engine off until the flight software says otherwise
     cmd.throttle = 0.0;
+
+    sensors::SensorSuite sensor_suite(sc.vehicle.sensors, static_cast<std::uint64_t>(sc.seed));
+    constexpr double kGroundZ = 0.0;  // flat ground at the pad (D2)
 
     world::DynamicsContext ctx;
     ctx.gravity = &sc.gravity;
@@ -104,9 +109,15 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
             return res;
         }
 
+        // 0. Realistic sensors sample the truth state at the start of the tick.
+        if (realistic) {
+            sensor_suite.sample(tick, t, y, world::evaluate_forces(y, ctx), kGroundZ, usable(y), measurements);
+        }
+
         // 1. Flight software cycle: sensor packet in, validated command out.
         if (tick % sc.fsw_period_ticks == 0) {
-            const interfaces::SensorPacket packet = sensors::measure_ideal(tick, t, y, usable(y));
+            const interfaces::SensorPacket packet =
+                realistic ? sensor_suite.packet(tick, t) : sensors::measure_ideal(tick, t, y, usable(y));
             const fsw::ValidatedCommand v = fsw::validate_command(flight_software.step(packet), limits);
             if (v.rejected) {
                 ++res.rejected_commands;
@@ -194,6 +205,12 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink) {
                 ctx.on_pad = false;
                 event("liftoff", t);
             }
+        }
+
+        // 2b. IMU increments over [t, t + h) with this tick's actuator and pad state.
+        if (realistic) {
+            const world::VehicleState d = world::vehicle_derivative(y, ctx);
+            sensor_suite.accumulate(y, d, world::gravity_L(sc.gravity, y.r_L), h);
         }
 
         // 3. Telemetry at the start of the tick.

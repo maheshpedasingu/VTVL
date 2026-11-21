@@ -19,6 +19,9 @@ telemetry_period_ticks = 20     # telemetry at 50 Hz
 event_time_tolerance_s = 1e-9   # ground-contact time located to 1 ns
 truth_access = true             # REQUIRED: only the ideal test-mode sensor exists (FSW-02)
 
+[sensors]
+mode = "ideal"                  # "ideal" (truth copy, test mode) | "realistic" (Phase 5 models)
+
 [environment]
 gravity_model = "inverse_square"   # "none" | "constant" | "inverse_square"
 atmosphere_model = "ussa1976"     # "none" | "ussa1976"

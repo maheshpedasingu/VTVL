@@ -499,3 +499,78 @@ for 3-DOF). The cost is the mass-property and moment evaluation in each RK4 stag
 `hop_open_loop` is unchanged from Phase 3 (no rotation is excited). `hop_gimbal_pulse`
 (0.5 deg for 0.5 s) tilts 112 deg by impact and lands 78 m west of the pad at 108 m/s, a
 demonstration of why Phase 6 needs attitude control.
+
+## 10. Phase 5a: sensor models
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, offline shim; 2026-11-21).
+Code: `src/sensors/sensor_suite.*`, `src/core/random.hpp`. *Verified* once CI passes on the
+Phase 5a commit. The navigation filter that uses these measurements is Phase 5b.
+
+### Random numbers (NUM-05)
+
+SplitMix64 seeding, xoshiro256** generator, 53-bit uniforms, Box-Muller normals, all written out
+in `core/random.hpp` because `std::normal_distribution` is not the same across compilers. Each
+sensor has its own stream `Rng(seed, sensor_id)`. The integer and uniform outputs match an
+independent Python implementation bit for bit (`test_random_crosscheck.py`). Normals use
+`std::log`/`std::cos`, so they are reproducible per build; across C libraries they may differ in
+the last bit.
+
+### Model M-10: IMU
+
+The accelerometer measures **specific force** at the CoM, f_B = R(q)^T (dv/dt - g_L); at rest on
+the pad it reads +g along the vehicle axis. Per sample (100 Hz, equal to the flight-software rate,
+delivered 2 ms later):
+
+```
+dv     = (I + S_a) M_a dv_true     + b_a T + n_a,   n_a ~ N(0, VRW^2 T)
+dtheta = (I + S_g) M_g dtheta_true + b_g T + n_g,   n_g ~ N(0, ARW^2 T)
+b_k+1  = b_k + N(0, K^2 T)                          bias random walk
+```
+
+dv_true and dtheta_true are sums over the 1 ms physics ticks (rectangle rule). S (scale factor),
+M (misalignment, non-orthogonal off-diagonal terms) and the initial biases are drawn once per run.
+**Limitations:** IMU at the CoM (no lever arm), no coning or sculling correction, no vibration,
+temperature, quantisation or bias instability.
+
+### Model M-11: barometer, altimeter, GNSS-like, propellant gauge
+
+| Sensor | Rate, delay | Model |
+| --- | --- | --- |
+| Barometer | 20 Hz, 20 ms | p_atm(z_cm) + b_p + N(0, 5 Pa^2); b_p ~ N(0, 20 Pa^2) fixed per run |
+| Altimeter | 20 Hz, 10 ms | range along -x_b from the mount (x = -1.0 m) to z = 0, + N(0, (0.05 + 0.005 r)^2); invalid beyond 150 m or 30 deg from nadir |
+| GNSS-like | 5 Hz, 100 ms | CoM r_L + N(0, diag(1.5, 1.5, 3.0 m)^2), v_L + N(0, 0.1 m/s^2) |
+| Propellant gauge | 100 Hz, none | usable propellant + N(0, 5 kg^2) |
+
+All values are **assumptions** (vehicle file comments), not datasheet values. Measurements carry
+their measurement time; the delay is a whole number of physics ticks. **Limitations:** the
+barometer sees the standard atmosphere (no weather, no position error from airflow); GNSS errors
+are white (no multipath, no slowly varying errors); the ground is the plane z = 0 where the CoM
+starts, so the altimeter mount is below "ground" on the pad and the altimeter reads invalid
+until the CoM is about 4.4 m up. The leg and contact geometry of Phase 7 fixes this.
+
+### Flight-computer boundary
+
+With `sensors.mode = "realistic"` the flight software receives only these measurements, and
+`truth_access` must be false. With `"ideal"` it receives the truth copy and `truth_access`
+must be true. Any other combination is rejected (FSW-02). Truth (telemetry.csv), measurements
+(measurements.csv) and, from Phase 5b, estimates are logged separately (SEN-06).
+
+### Phase 5a verification results (2026-11-21)
+
+| Case | Criterion | Result |
+| --- | --- | --- |
+| V-15 IMU white noise, 1-hour static record, overlapping Allan deviation (Python) | N within 10 % on all 6 axes | Pass: worst 1.6 % |
+| IMU bias random walk, 10-hour record | K within 20 % | Pass: worst 13 % (1 hour gives up to 38 %: too few long intervals) |
+| Accelerometer on the pad | reads +g along x_b | Pass (exact with errors off; within 0.5 % with errors on) |
+| Scale factor, misalignment, bias | output = (I+S)M true + b T exactly (noise off) | Pass |
+| Delays and rates | sample measured at 0.01 s arrives in the 0.02 s packet (2 ms delay) | Pass |
+| Barometer, altimeter geometry and limits, GNSS statistics | exact or within 3 % (sigma from 20,000 samples) | Pass |
+| Determinism | same seed: identical measurements; different seed: different | Pass |
+| Open-loop truth unchanged by sensors | bit-identical trajectory | Pass |
+| RNG cross-language | bit-identical to independent Python | Pass |
+
+**Mutation checks:** accelerometer reading acceleration instead of specific force; white noise
+not scaled by sqrt(T); bias random-walk step not scaled by sqrt(T); altimeter ignoring beam
+angle; delay ignored; barometer bias dropped. All six detected.
+
+**Benchmark:** 1.0e6 ticks/s with realistic sensors (1.7e6 without), about 1,000x real time.

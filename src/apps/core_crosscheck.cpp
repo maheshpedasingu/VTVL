@@ -10,7 +10,11 @@
 // Output: CSV on stdout, one row per case, full double precision.
 
 #include <array>
+#include <cstdint>
 #include <cstdio>
+#include <string>
+
+#include "core/random.hpp"
 
 #include "core/frames.hpp"
 #include "core/quaternion.hpp"
@@ -43,7 +47,29 @@ constexpr std::array<Case, 8> kCases{{
 
 }  // namespace
 
-int main() {
+// `--rng`: first outputs of core::Rng for a few (seed, stream) pairs, checked by
+// python/tests/test_random_crosscheck.py against an independent implementation.
+int print_rng() {
+    std::printf("seed,stream,index,u64,uniform\n");
+    const std::uint64_t seeds[] = {0, 1, 42, 0xdeadbeefULL};
+    for (const std::uint64_t seed : seeds) {
+        for (std::uint64_t stream = 1; stream <= 2; ++stream) {
+            vtvl::core::Rng r(seed, stream);
+            vtvl::core::Rng ru(seed, stream);
+            for (int i = 0; i < 5; ++i) {
+                std::printf("%llu,%llu,%d,%llu,%.17g\n", static_cast<unsigned long long>(seed),
+                            static_cast<unsigned long long>(stream), i, static_cast<unsigned long long>(r.next_u64()),
+                            ru.uniform());
+            }
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--rng") {
+        return print_rng();
+    }
     std::printf(
         "case,aw,ax,ay,az,bw,bx,by,bz,vx,vy,vz,"
         "Rav_x,Rav_y,Rav_z,ab_w,ab_x,ab_y,ab_z,phi_x,phi_y,phi_z,tilt\n");

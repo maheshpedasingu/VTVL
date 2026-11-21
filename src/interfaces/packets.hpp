@@ -15,19 +15,55 @@
 
 namespace vtvl::interfaces {
 
+// Realistic measurements (Phase 5, models M-10, M-11). Each carries the time at
+// which it was MEASURED (t_meas_s); because of sensor delay it reaches the flight
+// computer later. `fresh` is true only in the first packet that delivers it.
+
+// IMU sample: integrated over (t_meas - dt, t_meas], sensor axes = body axes
+// (mounting at the CoM; misalignment is an error term, not a mounting rotation).
+struct ImuSample {
+    double t_meas_s{0.0};
+    double dt_s{0.0};
+    core::Vec3 delta_v_B{};      // integral of specific force [m/s]
+    core::Vec3 delta_theta_B{};  // integral of body rate [rad]
+    bool fresh{false};
+};
+
+struct ScalarSample {  // barometer pressure [Pa], altimeter range [m], gauge mass [kg]
+    double t_meas_s{0.0};
+    double value{0.0};
+    bool valid{false};  // altimeter: false when out of range or beam too steep
+    bool fresh{false};
+};
+
+struct GnssSample {
+    double t_meas_s{0.0};
+    core::Vec3 r_L{};  // [m]
+    core::Vec3 v_L{};  // [m/s]
+    bool fresh{false};
+};
+
 // What the flight computer is told at each of its cycles.
 struct SensorPacket {
     std::int64_t tick{0};    // simulation tick at which the packet was produced
-    double t_s{0.0};         // time of the measurement [s]
-    core::Vec3 r_L{};        // position estimate/measurement, local frame [m]
-    core::Vec3 v_L{};        // velocity, local frame [m/s]
-    core::Quaternion q_LB{};  // attitude, body -> local
-    core::Vec3 w_B{};        // body angular rates [rad/s]
-    double propellant_kg{0.0};  // usable propellant remaining [kg]
+    double t_s{0.0};         // flight-computer clock [s]
     bool valid{false};
-    // True only for the ideal test-mode sensor, which copies ground truth
-    // (requirement FSW-02). Realistic sensors (Phase 5) set this false.
+
+    // Realistic sensors (from_truth == false).
+    ImuSample imu;
+    ScalarSample baro;        // static pressure [Pa]
+    ScalarSample altimeter;   // range along -x_b to the ground [m]
+    GnssSample gnss;
+    ScalarSample propellant;  // usable propellant gauge [kg]
+
+    // Ideal test-mode sensor ONLY (from_truth == true): ground truth copied in.
+    // Requires the scenario flag truth_access = true (requirement FSW-02).
     bool from_truth{false};
+    core::Vec3 r_L{};
+    core::Vec3 v_L{};
+    core::Quaternion q_LB{};
+    core::Vec3 w_B{};
+    double propellant_kg{0.0};  // usable propellant [kg] (ideal and realistic: gauge value)
 };
 
 // Flight phases reported by the flight software (for telemetry only).

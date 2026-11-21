@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.4-dev, Phase 4)
+## Status (v0.5-dev, Phase 5a)
 
 | Area | Status |
 | --- | --- |
@@ -14,8 +14,9 @@ no parameter is taken from any real vehicle.
 | Atmosphere (USSA-1976), pressure thrust, throttle lag and ignition delay, drag | Implemented, unit-tested (V-07, V-08, V-10); validated against the Python reference to 5e-6 m. Aerodynamic coefficients (C_A table, C_N_alpha, centre of pressure) are **placeholders** |
 | Integer clock, determinism, scenario files, telemetry, headless runner | Implemented, tested (V-13 byte-identical runs) |
 | Flight-computer boundary (packets only; isolation check V-14) | Implemented, tested |
-| Sensors | **Ideal test-mode sensor only** (`truth_access = true` in every run) |
-| Attitude control, gimbal/RCS actuators, realistic sensors, estimator, guidance, landing | Not started (Phases 5–7). **There is no attitude control yet**: any gimbal deflection makes the vehicle tumble |
+| Sensors | Realistic IMU, barometer, altimeter, GNSS-like and propellant gauge (V-15 passed); flight software runs without truth access in `hop_realistic_sensors`. The ideal truth copy remains for verification runs, always flagged |
+| Navigation filter (EKF) | Not started (Phase 5b) |
+| Attitude control, gimbal/RCS actuators, guidance, landing | Not started (Phases 6–7). **There is no attitude control yet**: any gimbal deflection makes the vehicle tumble |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
@@ -24,9 +25,11 @@ every equation and result.
 
 ## Build and test on Windows (PowerShell)
 
-After unpacking updated files from a zip, always build with `--clean-first`.
-`Expand-Archive` keeps the zip's timestamps, which can make new files look older than
-the last build, so a normal build would silently reuse old compiled code.
+After unpacking updated files from a zip, always **reconfigure, then rebuild clean**:
+`cmake --preset windows-msvc`, then `cmake --build --preset windows-msvc-release --clean-first`.
+`Expand-Archive` keeps the zip's timestamps, which can make new files look older than the
+last build: without the clean rebuild, old compiled code is silently reused, and without
+the reconfigure, new source or test files are silently left out.
 
 Requirements: Visual Studio Build Tools 2026 (C++ workload), CMake ≥ 3.25, Git, Python 3.12.
 
@@ -42,6 +45,10 @@ ctest --preset windows-msvc-release
 .\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\hop_open_loop.toml --out runs\hop
 python python\scripts\plot_run.py runs\hop          # writes runs\hop\run_overview.png
 .\build\windows-msvc\Release\vtvl_bench.exe config\scenarios\hop_open_loop.toml 5
+
+# Realistic sensors (no truth access): also writes measurements.csv
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\hop_realistic_sensors.toml --out runs\sensors
+python python\scripts\plot_measurements.py runs\sensors   # writes measurements_overview.png
 ```
 
 Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the

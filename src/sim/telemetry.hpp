@@ -3,6 +3,8 @@
 // Two files per run:
 //   telemetry.csv  one row per telemetry period, full double precision (%.17g)
 //                  so the file is a bit-exact record (needed for V-13)
+//   measurements.csv  (realistic sensors only) one row per sensor measurement, kept
+//                  separate from the truth in telemetry.csv (requirement SEN-06)
 //   run.json       metadata: schema, versions, file hashes, seed, the truth-access
 //                  flag, termination and events. No wall-clock time is written,
 //                  so two identical runs produce identical files.
@@ -20,6 +22,15 @@ class CsvTelemetry : public TelemetrySink {
 public:
     explicit CsvTelemetry(std::ostream& out);
     void row(const TelemetryRow& r) override;
+
+private:
+    std::ostream& out_;
+};
+
+class CsvMeasurements : public sensors::MeasurementSink {
+public:
+    explicit CsvMeasurements(std::ostream& out);
+    void record(const sensors::MeasurementRecord& m) override;
 
 private:
     std::ostream& out_;

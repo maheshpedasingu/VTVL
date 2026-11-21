@@ -75,3 +75,14 @@ Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMa
 | P4-06 | Aerodynamic moments | Body-axis C_A(M) and constant C_Na at a fixed x_cp, all placeholders; no damping term | Wait for sourced data | Attitude makes angle of attack unavoidable; a clearly labelled model is better than silently omitting normal force. |
 | P4-07 | Exit-plane jet damping | Included (R_e^2 terms of Nanjangud & Eke) | Point-exit only | It is the only roll jet damping, and it costs one line. |
 | P4-08 | NASA check cases (R-01) | Deferred to Phase 4b | Do now | Needs their data files and a WGS-84 mode; the Phase 4 gate stays open until done. |
+
+## 2026-11-21 - Phase 5a implementation decisions (Proposed, need review)
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P5-01 | Random numbers | Own xoshiro256** + SplitMix64 + Box-Muller; one stream per sensor | `<random>` engines and distributions | Standard distributions differ between compilers; reproducible seeds are a requirement (NUM-05). |
+| P5-02 | IMU output | Integrated increments (delta-v, delta-theta) at 100 Hz, equal to the flight-software rate | Instantaneous rates at a higher rate | This is what real strapdown IMUs deliver, it is exact for the noise model, and it keeps one sample per filter step. |
+| P5-03 | Sensor values | Assumed tactical-MEMS-class values in h1.toml, labelled as assumptions | Copy a product datasheet | The project uses hypothetical vehicles and no proprietary data; a datasheet would also need a source. |
+| P5-04 | Truth access rule | `truth_access` must be true exactly when `sensors.mode = "ideal"` | Allow mixed | Makes it impossible to run "realistic" flight with a hidden truth path, or to use the truth copy without the flag. |
+| P5-05 | V-15 scope | White noise from 1 hour within 10 % (the V&V criterion); bias random walk from 10 hours within 20 % (added) | Check both from 1 hour | One hour cannot determine the random walk well (measured 38 % on one axis); the longer record shows the model is right. |
+| P5-06 | Split of Phase 5 | 5a sensors (SEN-01..06), 5b filter (NAV-01..03, NEES/NIS gate) | One delivery | Smaller reviewable steps; the sensor logs from 5a are the filter's test input. |

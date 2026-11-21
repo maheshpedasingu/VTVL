@@ -35,7 +35,10 @@ std::string json_escape(const std::string& s) {
 }
 
 std::string model_fidelity(const Scenario& sc) {
-    std::string f = "6-DOF rigid body, variable mass (M-7 mass properties, jet damping); flat non-rotating Earth; "
+    std::string f = (sc.sensor_mode == SensorMode::Realistic)
+                        ? "sensors: realistic (IMU, barometer, altimeter, GNSS-like, propellant gauge; M-10, M-11); "
+                        : "sensors: IDEAL truth copy (test mode); ";
+    f += "6-DOF rigid body, variable mass (M-7 mass properties, jet damping); flat non-rotating Earth; "
                     "ideal gimbal (no actuator dynamics); ";
     f += (sc.atmosphere.model == world::AtmosphereModel::Ussa1976) ? "USSA-1976 atmosphere 0-86 km; "
                                                                     : "no atmosphere; ";
@@ -83,6 +86,20 @@ void CsvTelemetry::row(const TelemetryRow& r) {
          << ',' << (r.on_pad ? 1 : 0) << ',' << (r.final_row ? 1 : 0) << '\n';
 }
 
+CsvMeasurements::CsvMeasurements(std::ostream& out) : out_(out) {
+    // v1..v6: imu = delta_v_B xyz [m/s], delta_theta_B xyz [rad]; gnss = r_L xyz [m],
+    // v_L xyz [m/s]; baro = pressure [Pa]; altimeter = range [m]; propellant = [kg].
+    out_ << "t_meas_s,sensor,v1,v2,v3,v4,v5,v6,valid\n";
+}
+
+void CsvMeasurements::record(const sensors::MeasurementRecord& m) {
+    out_ << num(m.t_meas_s) << ',' << m.sensor;
+    for (const double v : m.values) {
+        out_ << ',' << num(v);
+    }
+    out_ << ',' << (m.valid ? 1 : 0) << '\n';
+}
+
 void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res) {
     out << "{\n";
     out << "  \"schema\": \"vtvl.run\",\n";
@@ -97,6 +114,7 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
     out << "  \"vehicle_fnv1a64\": \"" << hex64(sc.vehicle_hash) << "\",\n";
     out << "  \"seed\": " << sc.seed << ",\n";
     out << "  \"truth_access\": " << (sc.truth_access ? "true" : "false") << ",\n";
+    out << "  \"sensor_mode\": \"" << (sc.sensor_mode == SensorMode::Realistic ? "realistic" : "ideal") << "\",\n";
     out << "  \"tick_us\": " << sc.tick_us << ",\n";
     out << "  \"model_fidelity\": \"" << model_fidelity(sc) << "\",\n";
     out << "  \"termination\": \"" << res.termination << "\",\n";

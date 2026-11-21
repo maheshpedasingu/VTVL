@@ -74,6 +74,7 @@ add_library(vtvl_simlib STATIC
   src/sim/scenario.cpp
   src/sim/executive.cpp
   src/sim/telemetry.cpp
+  src/sensors/sensor_suite.cpp
 )
 target_include_directories(vtvl_simlib PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(vtvl_simlib PUBLIC vtvl_core vtvl_fsw PRIVATE vtvl_warnings)
