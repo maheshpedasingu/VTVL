@@ -1,7 +1,10 @@
 #include "sim/telemetry.hpp"
 
 #include <cinttypes>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <string>
 
 #include "sim/build_info.hpp"
 

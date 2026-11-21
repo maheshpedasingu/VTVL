@@ -17,6 +17,7 @@
 // error by the scenario loader (requirement SIM-02).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>

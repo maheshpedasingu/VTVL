@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 #include "core/rk4.hpp"
 #include "fsw/command_validation.hpp"

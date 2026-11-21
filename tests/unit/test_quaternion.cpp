@@ -6,6 +6,7 @@
 // kind of attitude bug (risk RK-02).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 

@@ -1,8 +1,10 @@
 #include "sim/scenario.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
+#include <string>
 
 #include "core/constants.hpp"
 #include "sim/toml_subset.hpp"

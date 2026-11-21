@@ -2,7 +2,9 @@
 // the pad constraint, event logging and the truth-access rule (FSW-02).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <sstream>
 #include <string>
 #include <vector>

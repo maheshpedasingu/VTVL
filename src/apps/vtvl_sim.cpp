@@ -7,6 +7,7 @@
 //                                                  against Python's tomllib)
 // Exit codes: 0 success, 1 configuration error, 2 usage error, 3 other error.
 
+#include <cstddef>
 #include <cstdio>
 #include <exception>
 #include <filesystem>

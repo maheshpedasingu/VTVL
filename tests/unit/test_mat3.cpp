@@ -1,6 +1,8 @@
 // Unit tests for core/mat3.hpp.
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "core/mat3.hpp"
 #include "unit/test_support.hpp"
 

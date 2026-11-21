@@ -2,6 +2,8 @@
 // the definitions, so a passing test means the code matches the mathematics.
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "core/vec3.hpp"
 #include "unit/test_support.hpp"
 
