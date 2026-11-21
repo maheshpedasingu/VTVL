@@ -1,0 +1,32 @@
+# Build output (never committed)
+build/
+out/
+cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+
+# Generated analysis output: regenerate with the scripts instead of committing
+python/output/
+*.png
+*.csv
+!config/**/*.csv
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Editors and OS
+.vscode/*
+!.vscode/settings.json
+.vs/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Credentials must never be committed
+.env
+*.pem
+*.key

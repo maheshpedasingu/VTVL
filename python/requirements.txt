@@ -1,0 +1,5 @@
+# Phase 1 Python dependencies. Tested with the versions noted; newer minor versions should work.
+numpy>=2.0        # tested 2.5.3
+scipy>=1.13       # tested 1.18.1 (DOP853 reference integrator)
+matplotlib>=3.8   # tested 3.11.2 (plots only)
+pytest>=8.0       # tested 9.1.1

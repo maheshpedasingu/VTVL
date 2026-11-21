@@ -1,0 +1,65 @@
+# VTVL-H1 - hypothetical hop vehicle. Input assumptions only.
+# Every value here is an ENGINEERING ASSUMPTION, not data from any real vehicle
+# (directive section 1). Derived values are computed by python/vtvl/vehicle_h1.py.
+# Units: SI. Positions are in the structural frame S: origin at the engine gimbal
+# pivot, x along the vehicle axis toward the nose.
+
+schema_version = 1
+name = "VTVL-H1"
+
+[geometry]
+outer_radius_m = 0.6
+length_m = 10.0
+
+[mass]
+dry_structure_kg = 1230.0        # modelled as a thin cylindrical shell
+dry_structure_x_start_m = 0.5
+dry_structure_x_end_m = 10.0
+engine_kg = 150.0
+engine_x_m = 0.0
+engine_radius_m = 0.2            # inertia shape: solid cylinder
+engine_length_m = 1.2
+legs_kg = 120.0                  # stowed, lumped at the leg root
+legs_x_m = 1.0
+legs_length_m = 2.0              # inertia shape: thin shell at the outer radius
+rcs_gas_kg = 20.0
+rcs_gas_x_m = 8.5
+rcs_tank_radius_m = 0.2          # inertia shape: solid cylinder
+rcs_tank_length_m = 0.6
+
+[propellant]
+total_kg = 2500.0
+usable_kg = 2400.0
+residual_kg = 100.0
+oxidiser_to_fuel_ratio = 2.6
+oxidiser_density_kg_m3 = 1141.0  # LOX-like
+fuel_density_kg_m3 = 810.0       # kerosene-like
+tank_inner_radius_m = 0.55
+oxidiser_tank_bottom_x_m = 1.2
+fuel_tank_bottom_x_m = 4.0
+
+[engine]
+isp_vacuum_s = 290.0
+mass_flow_max_kg_s = 22.0
+nozzle_exit_area_m2 = 0.06
+nozzle_exit_x_m = -0.8
+throttle_min = 0.40
+throttle_max = 1.00
+gimbal_limit_deg = 6.0
+
+[rcs]
+thruster_force_n = 50.0
+moment_arm_m = 0.6
+thrusters_per_roll_direction = 2
+
+[legs]
+count = 4
+footprint_radius_m = 2.5
+foot_x_m = -1.0
+stroke_m = 0.35
+
+[environment]
+# Standard gravity is a defined constant (3rd CGPM, 1901); sea-level pressure is the
+# USSA-1976 reference value (baseline reference R-03).
+standard_gravity_m_s2 = 9.80665
+sea_level_pressure_pa = 101325.0
