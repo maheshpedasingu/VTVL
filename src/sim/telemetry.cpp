@@ -40,7 +40,8 @@ std::string model_fidelity(const Scenario& sc) {
                         ? "sensors: realistic (IMU, barometer, altimeter, GNSS-like, propellant gauge; M-10, M-11); "
                         : "sensors: IDEAL truth copy (test mode); ";
     f += "6-DOF rigid body, variable mass (M-7 mass properties, jet damping); flat non-rotating Earth; "
-                    "ideal gimbal (no actuator dynamics); ";
+                    "gimbal actuator lag and rate limit with the first_order engine model (ideal with instant); "
+                    "RCS roll thrusters with minimum on-time; ";
     f += (sc.atmosphere.model == world::AtmosphereModel::Ussa1976) ? "USSA-1976 atmosphere 0-86 km; "
                                                                     : "no atmosphere; ";
     f += (sc.engine_dynamics == world::EngineDynamics::FirstOrder)
@@ -64,7 +65,8 @@ CsvTelemetry::CsvTelemetry(std::ostream& out) : out_(out) {
             "throttle_cmd,throttle_target,throttle_actual,engine_mode,thrust_n,mass_flow_kg_s,"
             "pressure_pa,density_kg_m3,mach,dynamic_pressure_pa,aero_force_n,"
             "qw,qx,qy,qz,wx_rad_s,wy_rad_s,wz_rad_s,tilt_deg,alpha_deg,gimbal_pitch_deg,gimbal_yaw_deg,"
-            "x_cm_m,j_roll_kg_m2,j_transverse_kg_m2,mx_n_m,my_n_m,mz_n_m,on_pad,final\n";
+            "x_cm_m,j_roll_kg_m2,j_transverse_kg_m2,mx_n_m,my_n_m,mz_n_m,"
+            "gimbal_pitch_actual_deg,gimbal_yaw_actual_deg,rcs_torque_n_m,rcs_gas_kg,on_pad,final\n";
 }
 
 void CsvTelemetry::row(const TelemetryRow& r) {
@@ -84,7 +86,8 @@ void CsvTelemetry::row(const TelemetryRow& r) {
          << ',' << num(r.gimbal_pitch_rad * kDeg) << ',' << num(r.gimbal_yaw_rad * kDeg) << ','
          << num(r.forces.mass.x_cm_m) << ',' << num(r.forces.mass.j_roll) << ',' << num(r.forces.mass.j_transverse)
          << ',' << num(r.forces.moment_B.x) << ',' << num(r.forces.moment_B.y) << ',' << num(r.forces.moment_B.z)
-         << ',' << (r.on_pad ? 1 : 0) << ',' << (r.final_row ? 1 : 0) << '\n';
+         << ',' << num(s.gimbal_pitch * kDeg) << ',' << num(s.gimbal_yaw * kDeg) << ','
+         << num(r.forces.rcs_torque_n_m) << ',' << num(s.rcs_gas_kg) << ',' << (r.on_pad ? 1 : 0) << ',' << (r.final_row ? 1 : 0) << '\n';
 }
 
 CsvMeasurements::CsvMeasurements(std::ostream& out) : out_(out) {

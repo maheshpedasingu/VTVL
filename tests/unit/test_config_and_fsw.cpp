@@ -1,6 +1,13 @@
 // Configuration reader (SIM-02) and flight-software checks (FSW-03).
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
+#include <cmath>
+#include <limits>
+
+#include <vector>
+
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -100,25 +107,56 @@ TEST(Scenario, UnknownKeyIsRejectedByName) {
     EXPECT_TRUE(named);
 }
 
-TEST(CommandValidation, RejectsUnsafeCommandsAndPassesValidOnes) {
-    const vtvl::fsw::CommandLimits lim{0.4, 1.0, 0.1};
-    vtvl::interfaces::ActuatorCommand c;
-    c.throttle = 0.7;
-    EXPECT_FALSE(vtvl::fsw::validate_command(c, lim).rejected);
-    c.throttle = 0.0;
-    EXPECT_FALSE(vtvl::fsw::validate_command(c, lim).rejected);  // engine off is always allowed
-    c.throttle = 0.2;
-    EXPECT_TRUE(vtvl::fsw::validate_command(c, lim).rejected);  // below minimum throttle
-    c.throttle = std::numeric_limits<double>::quiet_NaN();
-    const auto v = vtvl::fsw::validate_command(c, lim);
-    EXPECT_TRUE(v.rejected);
-    EXPECT_NEAR(v.command.throttle, 0.0, 0.0);  // safe state: engine off
-    c.throttle = 0.7;
-    c.gimbal_pitch_rad = 0.1;
-    EXPECT_FALSE(vtvl::fsw::validate_command(c, lim).rejected);  // exactly at the limit
-    c.gimbal_yaw_rad = -0.11;
-    const auto g = vtvl::fsw::validate_command(c, lim);
-    EXPECT_TRUE(g.rejected);  // beyond the gimbal limit
-    EXPECT_NEAR(g.command.gimbal_pitch_rad, 0.0, 0.0);  // safe state: gimbal centred
-    EXPECT_NEAR(g.command.gimbal_yaw_rad, 0.0, 0.0);
+// V-16 (FSW-03): NaN, out-of-range and over-rate commands are all rejected, and
+// a rejected command is replaced by the last valid one (P6-01).
+TEST(VerificationV16, InvalidCommandsAreRejectedAndTheLastValidCommandIsHeld) {
+    const double period = 0.01;
+    const double rate = 0.349;  // rad/s (20 deg/s)
+    vtvl::fsw::CommandValidator val({0.4, 1.0, 0.1, rate, period});
+    vtvl::interfaces::ActuatorCommand good;
+    good.throttle = 0.8;
+    good.gimbal_pitch_rad = rate * period;  // exactly one cycle's worth of motion
+    auto v = val.validate(good);
+    EXPECT_FALSE(v.rejected);
+
+    struct Bad {
+        const char* what;
+        vtvl::interfaces::ActuatorCommand c;
+    };
+    std::vector<Bad> bad;
+    const auto make = [&](auto f) {
+        vtvl::interfaces::ActuatorCommand c = good;
+        f(c);
+        return c;
+    };
+    bad.push_back({"NaN throttle", make([](auto& c) { c.throttle = std::nan(""); })});
+    bad.push_back({"infinite gimbal", make([](auto& c) { c.gimbal_yaw_rad = std::numeric_limits<double>::infinity(); })});
+    bad.push_back({"NaN RCS", make([](auto& c) { c.rcs_roll_on_time_s = std::nan(""); })});
+    bad.push_back({"throttle below min", make([](auto& c) { c.throttle = 0.3; })});
+    bad.push_back({"throttle above max", make([](auto& c) { c.throttle = 1.01; })});
+    bad.push_back({"gimbal beyond limit", make([](auto& c) { c.gimbal_pitch_rad = 0.11; })});
+    bad.push_back({"gimbal over-rate", make([&](auto& c) { c.gimbal_pitch_rad += 1.01 * rate * period; })});
+    bad.push_back({"yaw over-rate", make([&](auto& c) { c.gimbal_yaw_rad = -1.01 * rate * period; })});
+    bad.push_back({"RCS longer than a cycle", make([](auto& c) { c.rcs_roll_on_time_s = 0.011; })});
+    int rejected = 0;
+    for (const auto& b : bad) {
+        const auto r = val.validate(b.c);
+        rejected += r.rejected ? 1 : 0;
+        EXPECT_TRUE(r.rejected) << b.what;
+        EXPECT_FALSE(r.reason.empty()) << b.what;
+        // Held: the last valid command, not "engine off".
+        EXPECT_NEAR(r.command.throttle, good.throttle, 0.0) << b.what;
+        EXPECT_NEAR(r.command.gimbal_pitch_rad, good.gimbal_pitch_rad, 0.0) << b.what;
+    }
+    EXPECT_NEAR(rejected, static_cast<int>(bad.size()), 0);  // 100 % rejected
+
+    vtvl::interfaces::ActuatorCommand off;  // engine off is always allowed
+    off.throttle = 0.0;
+    off.gimbal_pitch_rad = good.gimbal_pitch_rad;
+    EXPECT_FALSE(val.validate(off).rejected);
+    vtvl::interfaces::ActuatorCommand ramp = off;  // a ramp at exactly the rate limit passes
+    for (int k = 0; k < 20; ++k) {
+        ramp.gimbal_pitch_rad = std::min(0.1, ramp.gimbal_pitch_rad + rate * period);
+        EXPECT_FALSE(val.validate(ramp).rejected) << k;
+    }
 }

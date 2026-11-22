@@ -47,7 +47,7 @@ def run(request, sim_exe, repo_root, tmp_path_factory):
 
 def test_every_row_matches_reference(run):
     _, _, data, ref = run
-    worst_pos = worst_vel = worst_mass = worst_eta = worst_att = worst_rate = 0.0
+    worst_pos = worst_vel = worst_mass = worst_eta = worst_att = worst_rate = worst_gimbal = 0.0
     for row in data:
         if row["final"] == 1:
             continue
@@ -63,8 +63,10 @@ def test_every_row_matches_reference(run):
         worst_rate = max(worst_rate, float(np.max(np.abs(w - ref_y[10:13]))))
         worst_mass = max(worst_mass, float(abs(row["mass_kg"] - ref_y[13])))
         worst_eta = max(worst_eta, float(abs(row["throttle_actual"] - ref_y[14])))
+        worst_gimbal = max(worst_gimbal, abs(np.radians(row["gimbal_pitch_actual_deg"]) - ref_y[15]),
+                           abs(np.radians(row["gimbal_yaw_actual_deg"]) - ref_y[16]))
     print(f"worst: pos {worst_pos:.3g} m, vel {worst_vel:.3g} m/s, mass {worst_mass:.3g} kg, eta {worst_eta:.3g}, "
-          f"attitude {worst_att:.3g} rad, rate {worst_rate:.3g} rad/s")
+          f"attitude {worst_att:.3g} rad, rate {worst_rate:.3g} rad/s, gimbal {worst_gimbal:.3g} rad")
     assert worst_pos < 2e-5, f"position differs by {worst_pos} m"
     assert worst_vel < 1e-6, f"velocity differs by {worst_vel} m/s"
     assert worst_mass < 1e-7, f"mass differs by {worst_mass} kg"
@@ -73,6 +75,7 @@ def test_every_row_matches_reference(run):
     # 1 ms, falling to 5.4e-10 rad and 3.9e-10 rad/s at 0.25 ms (same kink effect).
     assert worst_att < 1e-7, f"attitude differs by {worst_att} rad"
     assert worst_rate < 5e-8, f"body rate differs by {worst_rate} rad/s"
+    assert worst_gimbal < 1e-9, f"gimbal angle differs by {worst_gimbal} rad"
 
 
 def test_discrete_events_match_reference(run):

@@ -222,15 +222,15 @@ TEST(Phase4Gimbal, DeflectionGivesTheDocumentedMomentAboutTheCom) {
     const double thrust = 22.0 * 290.0 * vtvl::core::kStandardGravity;
     const double x_cm = vtvl::world::mass_properties(s.vehicle.mass_model, 2500.0).x_cm_m;
 
-    c.gimbal_pitch_rad = d;
+    y.gimbal_pitch = d;  // the thrust follows the ACTUAL gimbal angle (Phase 6)
     auto f = vtvl::world::evaluate_forces(y, c);
     EXPECT_NEAR(f.moment_B.x, 0.0, 1e-9);
     EXPECT_NEAR(f.moment_B.y, -thrust * x_cm * std::sin(d), 1e-8);
     EXPECT_NEAR(f.moment_B.z, 0.0, 1e-9);
     EXPECT_NEAR(vtvl::core::norm(f.thrust_B), thrust, 1e-8);
 
-    c.gimbal_pitch_rad = 0.0;
-    c.gimbal_yaw_rad = d;
+    y.gimbal_pitch = 0.0;
+    y.gimbal_yaw = d;
     f = vtvl::world::evaluate_forces(y, c);
     EXPECT_NEAR(f.moment_B.y, 0.0, 1e-9);
     EXPECT_NEAR(f.moment_B.z, -thrust * x_cm * std::sin(d), 1e-8);

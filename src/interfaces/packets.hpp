@@ -118,6 +118,10 @@ struct ActuatorCommand {
     // Convention in src/world/rigid_body.hpp (nozzle axis = Rz(yaw) Ry(pitch) x_b).
     double gimbal_pitch_rad{0.0};
     double gimbal_yaw_rad{0.0};
+    // Roll thrusters: firing time in this flight-software cycle [s], signed
+    // (+: positive roll moment about x_b). Fires from the start of the cycle;
+    // shorter than the valve's minimum on-time means no firing.
+    double rcs_roll_on_time_s{0.0};
     FlightPhase phase{FlightPhase::PadHold};
 };
 

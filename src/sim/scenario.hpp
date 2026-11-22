@@ -26,6 +26,7 @@ struct VehicleParams {
     world::EngineParams engine;
     world::AeroParams aero;  // C_A(Mach) table, C_Na, centre of pressure, reference area
     world::MassModel mass_model;
+    world::RcsParams rcs;
     // Sensor specifications. period_ticks and delay_ticks are filled in by
     // load_scenario from the rates and delays below, once tick_us is known.
     sensors::SensorParams sensors;

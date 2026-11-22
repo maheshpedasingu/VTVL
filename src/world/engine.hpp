@@ -40,6 +40,9 @@ struct EngineParams {
     // Geometry (Phase 4). Structural frame S: origin at the gimbal pivot.
     double nozzle_exit_x_m{0.0};    // exit-plane centre along the nozzle axis (negative: below the pivot)
     double gimbal_limit_rad{0.0};   // |deflection| limit about each gimbal axis
+    // Gimbal actuator (Phase 6, M-8): first-order lag with a rate limit.
+    double gimbal_rate_limit_rad_s{0.0};
+    double gimbal_time_constant_s{0.0};
 };
 
 enum class EngineDynamics { Instant, FirstOrder };

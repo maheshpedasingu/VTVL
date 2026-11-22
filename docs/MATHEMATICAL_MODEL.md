@@ -675,3 +675,61 @@ in a vertical hop is far below the sensor noise; the direct unit tests were adde
 
 **Benchmark:** 3.3e5 ticks/s with the filter running (330x real time); the cost is the
 40-step delay history.
+
+## 12. Phase 6a: actuators (model M-8) and command validation
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, FMA build, offline shim;
+2026-11-22). *Verified* once CI passes on the Phase 6a commit.
+
+### Gimbal actuator (PRP-05)
+
+Each axis follows its command with a first-order lag and a rate limit; the thrust uses the
+**actual** angle (now part of the integrated state):
+
+```
+d(delta)/dt = clamp((delta_cmd - delta) / tau_g, -rate_g, +rate_g)
+tau_g = 0.05 s, rate_g = 20 deg/s, |delta_cmd| <= 6 deg      (Vehicle Definition)
+```
+
+Active with `engine_model.dynamics = "first_order"`; the `instant` model keeps the ideal gimbal
+for analytic verification cases. **Limitations:** no backlash, no gimbal inertia or load-dependent
+rate, no coupling between axes, angle limit applied per axis (square, not a cone).
+
+### RCS roll thrusters (PRP-06)
+
+Two pairs of 50 N cold-gas thrusters at 0.6 m produce a pure roll couple of +/- 60 N m. Each
+flight-software cycle commands a signed on-time; the valves open for whole 1 ms ticks from the
+start of the cycle, and a request shorter than the 5 ms minimum on-time does not open them
+(minimum impulse bit 0.25 N s per thruster, 0.30 N m s of roll impulse). Gas flow while firing:
+2F / (Isp g0) = 0.146 kg/s with the **assumed** Isp = 70 s. The gas is a state of its own (so
+it is not mistaken for propellant); the RCS-gas part of the mass model scales with it. When the
+gas runs out, the torque stops. **Limitations:** no valve opening or closing transients, no
+plume impingement, no thrust on other axes, RCS-gas dJ/dt neglected.
+
+### Command validation (FSW-03, V-16)
+
+Rejected: non-finite values; throttle not 0 and outside [0.40, 1.00]; gimbal beyond +/- 6 deg;
+a gimbal step larger than rate x period (0.2 deg per 10 ms cycle); an RCS on-time longer than one
+cycle. A rejected command is replaced by the **last valid command** (P6-01). Every rejection is
+logged as an event and counted.
+
+**Found while adding the rate check:** the open-loop program commanded its gimbal pulse as a step,
+and in one test the first command combined ignition with a 1 deg step. The step was rejected,
+the last valid command was "engine off", and the vehicle never lifted off. The program now ramps
+its gimbal command at the rate limit. The flight software must always do this.
+
+### Results (2026-11-22)
+
+| Case | Criterion | Result |
+| --- | --- | --- |
+| V-10 gimbal: 2 deg step | rate-limited ramp to 1 deg at 0.05 s, then 2 - exp(-(t - 0.05)/0.05) deg; error < 1e-9 deg | Pass |
+| V-16: NaN, infinity, range, over-rate (both axes), RCS too long | 100 % rejected, last valid command held, reason logged | Pass (9 of 9) |
+| RCS pulses, 100 x 5 ms | roll impulse 30 N m s, roll rate = impulse/J to 1e-4, gas = flow x 0.5 s to 1e-12 kg, no other axis, no translation | Pass |
+| RCS minimum on-time, through the executive | 4 ms requests: no firing and no gas used; 5 ms requests: 50 pulses as predicted | Pass |
+| RCS gas exhausted | gas never negative; torque stops | Pass |
+| Open-loop gimbal pulse | no rejected commands; actuator lags (< 0.2 deg 10 ms after the first command) | Pass |
+| Validation vs Python reference (now with the command ramp and gimbal lag) | gimbal angle < 1e-9 rad; previous limits | Pass: 1.0e-10 rad; attitude 2.0e-8 rad |
+
+**Mutation checks:** thrust from the commanded instead of the actual gimbal; gimbal rate limit
+ignored; RCS gas not removed from the total mass; RCS firing with an empty tank; minimum on-time
+ignored; over-rate commands accepted. **All six detected.**

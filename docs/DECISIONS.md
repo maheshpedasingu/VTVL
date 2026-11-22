@@ -102,3 +102,13 @@ Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMa
 | ID | Decision | Choice made | Alternatives | Why |
 | --- | --- | --- | --- | --- |
 | P5-12 | Fused multiply-add | `-ffp-contract=off` (GCC, Clang) and `/fp:precise` (MSVC) on every target that uses the core | Leave it to the compiler | CI failed from Phase 4 to 5b: the CI machine fused a*b + c into FMA instructions, so `conj(q) q` was not exactly the identity and two exact tests saw 2.0e-17 rad. Reproduced locally with `-mfma -ffp-contract=fast`. Turning contraction off makes results independent of the CPU features a compiler targets (NUM-05). The two tests were also too strict: the pad test now allows 1e-15 rad of attitude change (rates must still be exactly zero), and the outlier test compares the filter states component by component. |
+
+## 2026-11-22 - Phase 6a implementation decisions (Proposed, need review)
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P6-01 | Response to a rejected command | Hold the last valid command (log and count the rejection) | Engine off, gimbal centred (Phase 2 rule) | Shutting down the engine in flight because of one bad command would turn a software fault into a crash. Before the first valid command, "last valid" is still engine off. |
+| P6-02 | Gimbal rate check | Reject a step larger than rate limit x flight-software period | Clip the step instead | Clipping would hide a controller bug; the flight software ramps its own commands. |
+| P6-03 | Gimbal and RCS as states | Actual gimbal angles and RCS gas are integrated with the vehicle state | Instant actuators | Required by PRP-05/06; the lag is what limits control bandwidth in Phase 6b. |
+| P6-04 | RCS Isp and minimum on-time | 70 s and 5 ms, labelled assumptions | Leave them out | PRP-06 requires a minimum impulse bit and a gas supply; values are typical of cold-gas nitrogen, not from a datasheet. |
+| P6-05 | RCS test firing in the open-loop program | Optional `rcs_on_time_s` during the gimbal window | Test-only executive hook | Exercises the full path (flight software, validation, executive, dynamics) without a back door. |

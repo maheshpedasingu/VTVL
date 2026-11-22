@@ -8,8 +8,10 @@
 // States: PadHold -> Burn  when t >= ignition_time
 //         Burn    -> Coast when t >= ignition_time + burn_duration,
 //                           or when reported propellant reaches zero
-// Optional gimbal pulse (Phase 4, to exercise the 6-DOF model): fixed gimbal
-// angles while burning and gimbal_start <= t < gimbal_end; zero otherwise.
+// Optional gimbal pulse (Phase 4, to exercise the 6-DOF model): target gimbal
+// angles while burning and gimbal_start <= t < gimbal_end; zero otherwise. The
+// command ramps toward the target by gimbal_step_per_cycle_rad per cycle
+// (rate limit x period), so it always passes the rate check (Phase 6, FSW-03).
 #pragma once
 
 #include "core/vec3.hpp"
@@ -25,6 +27,10 @@ struct OpenLoopHopParams {
     double gimbal_yaw_rad{0.0};
     double gimbal_start_s{0.0};
     double gimbal_end_s{0.0};
+    double gimbal_step_per_cycle_rad{1.0e9};  // set by the scenario loader
+    // Optional RCS test firing: this on-time [s, signed] every cycle inside the
+    // gimbal window (no burn needed). Exercises the RCS path end to end.
+    double rcs_on_time_s{0.0};
 };
 
 class OpenLoopHop {
@@ -38,6 +44,8 @@ public:
 private:
     OpenLoopHopParams p_;
     interfaces::FlightPhase phase_{interfaces::FlightPhase::PadHold};
+    double gimbal_p_{0.0};  // last commanded gimbal angles
+    double gimbal_y_{0.0};
 };
 
 }  // namespace vtvl::fsw

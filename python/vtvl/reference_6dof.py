@@ -20,12 +20,15 @@ Written from the equations in docs/MATHEMATICAL_MODEL.md, not from the C++:
         physics tick at or after the instant the condition becomes true
         (net upward force > 0; throttle <= shutdown_complete_throttle).
 
-State y = [r(3), v(3), q(4), w(3), m, eta], q = q_LB = [w, x, y, z]:
+State y = [r(3), v(3), q(4), w(3), m, eta, delta_p, delta_y], q = q_LB = [w, x, y, z]:
     dr/dt = v                                  (all four zero while held on the pad)
     dv/dt = R(q) (F_T + F_A) / m - g(z) z_hat
     dq/dt = 1/2 q (x) [0, w]
     J dw/dt = M - w x J w - (dJ/dt) w - D w
     dm/dt = -eta mdot_max,  deta/dt = clamp((eta_target - eta)/tau, -slew, +slew)
+    d(delta)/dt = clamp((delta_cmd - delta)/tau_g, -rate_g, +rate_g)   (first_order; instant: delta = cmd)
+The flight program ramps delta_cmd toward its target by at most rate_g x T_fsw per
+flight-software cycle (Phase 6). No RCS firing occurs in the validation scenarios.
 with F_T = T d, d = (cos dy cos dp, sin dy cos dp, -sin dp), T = max(0, mdot c - p A_e),
 F_A = -1/2 rho |v_B| S (C_A(M) u, C_Na v, C_Na w),
 M = (-x_cm e1) x F_T + ((x_cp - x_cm) e1) x F_A,
@@ -96,7 +99,7 @@ def ussa1976(z: float, r0: float) -> tuple[float, float, float]:
 @dataclass
 class ReferenceResult:
     t_end: float
-    sample: Callable[[float], np.ndarray]  # sample(t) -> [r(3), v(3), q(4, unit), w(3), m, eta]
+    sample: Callable[[float], np.ndarray]  # sample(t) -> [r(3), v(3), q(4, unit), w(3), m, eta, dp, dy]
     events: dict[str, float] = field(default_factory=dict)
 
 
@@ -134,6 +137,8 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
     cd_mach, cd_tab = aero["cd_mach"], aero["cd"]
     cn_alpha, x_cp = aero["normal_force_slope_per_rad"], aero["center_of_pressure_x_m"]
     e1 = np.array([1.0, 0.0, 0.0])
+    tau_g = eng["gimbal_time_constant_s"]
+    rate_g = math.radians(eng["gimbal_rate_limit_deg_s"])
 
     tick = sim["tick_us"] / 1e6
     fsw_dt = sim["fsw_period_ticks"] * tick
@@ -176,7 +181,7 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
         eta = min(max(y[14], 0.0), 1.0) if st["fuel"] else 0.0
         mdot = eta * mdot_max
         thrust = max(0.0, mdot * c_vac - p * a_exit)
-        dp, dy = st["dp"], st["dy"]
+        dp, dy = y[15], y[16]  # ACTUAL gimbal angles
         d = np.array([math.cos(dy) * math.cos(dp), math.sin(dy) * math.cos(dp), -math.sin(dp)])
         f_t = thrust * d
         v_b = rot.T @ y[3:6]
@@ -198,8 +203,11 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
         eta_dot = 0.0
         if dynamics == "first_order":
             eta_dot = min(max((st["target"] - y[14]) / tau, -slew), slew)
-        out = np.zeros(15)
+        out = np.zeros(17)
         out[13], out[14] = -mdot, eta_dot
+        if dynamics == "first_order":
+            out[15] = min(max((st["dp"] - y[15]) / tau_g, -rate_g), rate_g)
+            out[16] = min(max((st["dy"] - y[16]) / tau_g, -rate_g), rate_g)
         if st["on_pad"]:
             return out
         w = y[10:13]
@@ -219,25 +227,41 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
     schedule = [(t_cmd, "command_on"), (t_cut, "command_off")]
     if dynamics == "first_order":
         schedule.append((t_cmd + eng["ignition_delay_s"], "ignition"))
+    # Gimbal program: target set at FSW cycles inside the window; the command ramps
+    # toward the target by step = rate_g x T_fsw each cycle (as the flight software does).
+    step = rate_g * fsw_dt
+    st["target_p"] = st["target_y"] = 0.0
     if "gimbal_pitch_deg" in prog:
         g_on = on_cycle(max(prog["gimbal_start_s"], t_ign_req), fsw_dt)
         g_off = on_cycle(min(prog["gimbal_end_s"], t_cut_req), fsw_dt)
         if g_off > g_on:
             schedule += [(g_on, "gimbal_on"), (g_off, "gimbal_off")]
+            big = max(abs(math.radians(prog["gimbal_pitch_deg"])), abs(math.radians(prog["gimbal_yaw_deg"])))
+            n_ramp = int(math.ceil(big / step)) + 1
+            for k in range(n_ramp + 1):
+                schedule += [(g_on + k * fsw_dt, "gimbal_cycle"), (g_off + k * fsw_dt, "gimbal_cycle")]
 
     q0 = init.get("attitude_q_LB", [math.sqrt(0.5), 0.0, -math.sqrt(0.5), 0.0])
     w0 = init.get("body_rates_rad_s", [0.0, 0.0, 0.0])
-    y = np.array([*init["position_m"], *init["velocity_m_s"], *q0, *w0, m_dry + init["propellant_kg"], 0.0],
+    y = np.array([*init["position_m"], *init["velocity_m_s"], *q0, *w0, m_dry + init["propellant_kg"], 0.0, 0.0, 0.0],
                  dtype=float)
     t = 0.0
     segments: list[tuple[float, float, Callable]] = []
     events: dict[str, float] = {}
 
     def apply(name: str, y: np.ndarray) -> None:
-        if name == "gimbal_on":
-            st["dp"], st["dy"] = math.radians(prog["gimbal_pitch_deg"]), math.radians(prog["gimbal_yaw_deg"])
-        elif name == "gimbal_off":
-            st["dp"] = st["dy"] = 0.0
+        if name in ("gimbal_on", "gimbal_off", "gimbal_cycle"):
+            if name == "gimbal_on":
+                st["target_p"] = math.radians(prog["gimbal_pitch_deg"])
+                st["target_y"] = math.radians(prog["gimbal_yaw_deg"])
+            elif name == "gimbal_off":
+                st["target_p"] = st["target_y"] = 0.0
+            if name == "gimbal_cycle":
+                st["dp"] += min(max(st["target_p"] - st["dp"], -step), step)
+                st["dy"] += min(max(st["target_y"] - st["dy"], -step), step)
+                if dynamics == "instant":
+                    y[15], y[16] = st["dp"], st["dy"]
+            return
         elif name == "liftoff":
             st["on_pad"] = False
         elif st["fuel"]:
@@ -281,7 +305,9 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
     off.terminal, off.direction = True, -1
 
     while t < t_max:
-        for s in sorted(s for s in schedule if abs(s[0] - t) < 1e-12):
+        # Same-time actions in a fixed order: set the gimbal target, then ramp the command.
+        order = {"gimbal_on": 0, "gimbal_off": 0, "gimbal_cycle": 1}
+        for s in sorted((s for s in schedule if abs(s[0] - t) < 1e-12), key=lambda a: order.get(a[1], 2)):
             apply(s[1], y)
             schedule.remove(s)
         pending = sorted(s for s in schedule if s[0] > t + 1e-12)

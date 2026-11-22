@@ -32,6 +32,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cmath>
 #include <numbers>
 
@@ -75,16 +76,23 @@ struct MassProperties {
     return {m, x_centre, m * radius * radius / 2.0, m * (3.0 * radius * radius + length * length) / 12.0};
 }
 
-[[nodiscard]] inline MassProperties mass_properties(const MassModel& mm, double propellant_kg) {
+// `rcs_gas_fraction` scales the last fixed part (the RCS gas, which fills its
+// tank uniformly, so mass and own inertia scale together). The derivatives are
+// with respect to propellant only; the RCS-gas contribution to dJ/dt is
+// neglected (flow 0.15 kg/s at most, at about 5 m from the CoM).
+[[nodiscard]] inline MassProperties mass_properties(const MassModel& mm, double propellant_kg,
+                                                    double rcs_gas_fraction = 1.0) {
     double m = 0.0;
     double s1 = 0.0;
     double q = 0.0;
     double j_roll = 0.0;
-    for (const MassPart& p : mm.fixed) {
-        m += p.mass_kg;
-        s1 += p.mass_kg * p.x_m;
-        q += p.j_transverse_own + p.mass_kg * p.x_m * p.x_m;
-        j_roll += p.j_roll_own;
+    for (std::size_t i = 0; i < mm.fixed.size(); ++i) {
+        const double k = (i + 1 == mm.fixed.size()) ? rcs_gas_fraction : 1.0;
+        const MassPart& p = mm.fixed[i];
+        m += k * p.mass_kg;
+        s1 += k * p.mass_kg * p.x_m;
+        q += k * (p.j_transverse_own + p.mass_kg * p.x_m * p.x_m);
+        j_roll += k * p.j_roll_own;
     }
     const double rt = mm.tank_inner_radius_m;
     const double area = std::numbers::pi * rt * rt;

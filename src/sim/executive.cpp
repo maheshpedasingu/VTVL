@@ -98,8 +98,13 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     // latest IMU sample, slightly in the past).
     std::deque<std::pair<std::int64_t, world::VehicleState>> truth_history;
     constexpr std::size_t kTruthHistory = 200;
-    const fsw::CommandLimits limits{sc.vehicle.engine.throttle_min, sc.vehicle.engine.throttle_max,
-                                    sc.vehicle.engine.gimbal_limit_rad};
+    const double fsw_period_s = static_cast<double>(sc.fsw_period_ticks) * static_cast<double>(sc.tick_us) / 1.0e6;
+    fsw::CommandValidator validator({sc.vehicle.engine.throttle_min, sc.vehicle.engine.throttle_max,
+                                     sc.vehicle.engine.gimbal_limit_rad, sc.vehicle.engine.gimbal_rate_limit_rad_s,
+                                     fsw_period_s});
+    std::int64_t rcs_cycle_start = 0;  // tick at which the current RCS firing began
+    std::int64_t rcs_ticks = 0;        // firing length in ticks (0: not firing)
+    int rcs_direction = 0;
     interfaces::ActuatorCommand cmd;  // engine off until the flight software says otherwise
     cmd.throttle = 0.0;
 
@@ -110,6 +115,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     ctx.gravity = &sc.gravity;
     ctx.atmosphere = &sc.atmosphere;
     ctx.aero = &sc.vehicle.aero;
+    ctx.rcs = &sc.vehicle.rcs;
     ctx.mass_model = &sc.vehicle.mass_model;
     ctx.dry_mass_kg = sc.vehicle.dry_mass_kg;
     ctx.engine = &sc.vehicle.engine;
@@ -174,7 +180,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
                     }
                 }
             }
-            const fsw::ValidatedCommand v = fsw::validate_command(out.command, limits);
+            const fsw::ValidatedCommand v = validator.validate(out.command);
             if (v.rejected) {
                 ++res.rejected_commands;
                 event("command_rejected: " + v.reason, t);
@@ -185,6 +191,12 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
                 event("cutoff_command", t);
             }
             cmd = v.command;
+            // RCS firing for this cycle: whole ticks from the start of the cycle; a
+            // request shorter than the valve's minimum on-time does not open it.
+            const double on = std::abs(cmd.rcs_roll_on_time_s);
+            rcs_ticks = (on + 1e-12 >= sc.vehicle.rcs.min_on_time_s) ? static_cast<std::int64_t>(std::llround(on / h)) : 0;
+            rcs_direction = (cmd.rcs_roll_on_time_s > 0.0) - (cmd.rcs_roll_on_time_s < 0.0);
+            rcs_cycle_start = tick;
         }
 
         // 2. Engine sequencer: command -> mode and throttle target.
@@ -251,6 +263,11 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
 
         ctx.gimbal_pitch_rad = cmd.gimbal_pitch_rad;
         ctx.gimbal_yaw_rad = cmd.gimbal_yaw_rad;
+        if (sc.engine_dynamics == world::EngineDynamics::Instant) {
+            y.gimbal_pitch = cmd.gimbal_pitch_rad;  // ideal gimbal: no lag
+            y.gimbal_yaw = cmd.gimbal_yaw_rad;
+        }
+        ctx.rcs_firing = (tick - rcs_cycle_start < rcs_ticks) ? rcs_direction : 0;
         ctx.throttle_target = target;
         ctx.propellant_available = !depleted;
         ctx.on_pad = false;
@@ -322,6 +339,9 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             res.apogee_m = std::max(res.apogee_m, y.r_L.z);
         }
         res.apogee_m = std::max(res.apogee_m, y.r_L.z);
+
+        // The last RCS pulse may overdraw the gas by at most one tick's flow (0.15 g).
+        y.rcs_gas_kg = std::max(0.0, y.rcs_gas_kg);
 
         // 5. IMU increments over this tick, from the integrated motion itself.
         if (realistic) {

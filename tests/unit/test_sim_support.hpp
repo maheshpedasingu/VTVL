@@ -48,7 +48,9 @@ inline sim::Scenario h1_scenario() {
     n.earth_radius_m = 6356766.0;
     s.vehicle.propellant_capacity_kg = 2500.0;
     s.vehicle.propellant_residual_kg = 100.0;
-    s.vehicle.engine = {290.0, 22.0, 0.4, 1.0, 0.06, 0.15, 0.5, 0.5, 1e-6, -0.8, 6.0 * std::numbers::pi / 180.0};
+    s.vehicle.engine = {290.0, 22.0, 0.4, 1.0, 0.06, 0.15, 0.5, 0.5, 1e-6, -0.8, 6.0 * std::numbers::pi / 180.0,
+                        20.0 * std::numbers::pi / 180.0, 0.05};
+    s.vehicle.rcs = {50.0, 0.6, 70.0, 0.005, 20.0};
     s.vehicle.aero.reference_area_m2 = 3.141592653589793 * 0.6 * 0.6;
     s.vehicle.aero.mach = {0.0, 0.6, 0.9, 1.1, 1.5, 3.0, 5.0};
     s.vehicle.aero.cd = {0.75, 0.80, 1.00, 1.20, 1.05, 0.85, 0.80};
@@ -70,8 +72,10 @@ inline sim::Scenario h1_scenario() {
     s.initial_propellant_kg = 2500.0;
     s.initial.m_kg = s.vehicle.dry_mass_kg + s.initial_propellant_kg;
     s.initial.q_LB = world::upright_attitude();
+    s.initial.rcs_gas_kg = 20.0;
     s.initial_on_pad = true;
     s.program = {1.0, 18.0, 1.0};
+    s.program.gimbal_step_per_cycle_rad = 20.0 * std::numbers::pi / 180.0 * 0.01;
     return s;
 }
 

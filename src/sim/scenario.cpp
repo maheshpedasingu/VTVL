@@ -83,6 +83,20 @@ VehicleParams load_vehicle(const TomlDocument& v) {
     out.engine.shutdown_complete_throttle = v.number("engine.shutdown_complete_throttle");
     out.engine.nozzle_exit_x_m = v.number("engine.nozzle_exit_x_m");
     out.engine.gimbal_limit_rad = v.number("engine.gimbal_limit_deg") * std::numbers::pi / 180.0;
+    out.engine.gimbal_rate_limit_rad_s = v.number("engine.gimbal_rate_limit_deg_s") * std::numbers::pi / 180.0;
+    out.engine.gimbal_time_constant_s = v.number("engine.gimbal_time_constant_s");
+    check(out.engine.gimbal_rate_limit_rad_s > 0.0 && out.engine.gimbal_time_constant_s > 0.0, v,
+          "engine.gimbal_*", "rate limit and time constant must be positive");
+    // RCS (PRP-06). The model assumes two thrusters per roll direction.
+    check(v.number("rcs.thrusters_per_roll_direction") == 2.0, v, "rcs.thrusters_per_roll_direction",
+          "must be 2 (the model fires a pair per direction)");
+    out.rcs.thrust_n = v.number("rcs.thruster_force_n");
+    out.rcs.arm_m = v.number("rcs.moment_arm_m");
+    out.rcs.isp_s = v.number("rcs.isp_s");
+    out.rcs.min_on_time_s = v.number("rcs.min_on_time_s");
+    out.rcs.nominal_gas_kg = v.number("mass.rcs_gas_kg");
+    check(out.rcs.thrust_n > 0.0 && out.rcs.arm_m > 0.0 && out.rcs.isp_s > 0.0 && out.rcs.min_on_time_s >= 0.0, v,
+          "rcs.*", "thrust, arm and Isp must be positive; min_on_time_s >= 0");
     // Reference area: the circular cross-section, computed, never typed twice.
     out.aero.reference_area_m2 = std::numbers::pi * radius * radius;
     out.aero.mach = v.number_array("aero.cd_mach");
@@ -338,6 +352,10 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
     check(s.initial_propellant_kg >= 0.0 && s.initial_propellant_kg <= s.vehicle.propellant_capacity_kg, doc,
           "initial_state.propellant_kg", "must be between 0 and the vehicle's propellant.total_kg");
     s.initial.m_kg = s.vehicle.dry_mass_kg + s.initial_propellant_kg;
+    s.initial.rcs_gas_kg = s.vehicle.rcs.nominal_gas_kg;  // RCS gas starts full
+    s.program.gimbal_step_per_cycle_rad = s.vehicle.engine.gimbal_rate_limit_rad_s *
+                                          static_cast<double>(s.fsw_period_ticks) * static_cast<double>(s.tick_us) /
+                                          1.0e6;
     // Attitude and body rates are optional; the default is upright and at rest.
     s.initial.q_LB = world::upright_attitude();
     if (doc.has("initial_state.attitude_q_LB")) {

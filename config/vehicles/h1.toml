@@ -46,6 +46,8 @@ nozzle_exit_x_m = -0.8
 throttle_min = 0.40
 throttle_max = 1.00
 gimbal_limit_deg = 6.0
+gimbal_rate_limit_deg_s = 20.0      # gimbal actuator rate limit (Vehicle Definition)
+gimbal_time_constant_s = 0.05       # gimbal actuator first-order lag (Vehicle Definition)
 throttle_time_constant_s = 0.15     # first-order lag (Vehicle Definition; to be justified)
 throttle_slew_rate_per_s = 0.5      # max change of throttle per second (50 %/s)
 ignition_delay_s = 0.5              # start command -> ignition
@@ -148,6 +150,11 @@ cm_table_x_m = [4.2890, 4.0478, 3.8659, 3.7272, 3.6210, 3.5400, 3.4786, 3.4331, 
 thruster_force_n = 50.0
 moment_arm_m = 0.6
 thrusters_per_roll_direction = 2
+# ASSUMED (Phase 6): nitrogen cold gas is commonly quoted at roughly 60-75 s;
+# 70 s is used. Minimum valve opening 5 ms -> minimum impulse bit 0.25 N s per
+# thruster (0.15 N m s of roll impulse per pulse).
+isp_s = 70.0
+min_on_time_s = 0.005
 
 [legs]
 count = 4

@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.5-dev, Phase 5)
+## Status (v0.6-dev, Phase 6a)
 
 | Area | Status |
 | --- | --- |
@@ -16,7 +16,8 @@ no parameter is taken from any real vehicle.
 | Flight-computer boundary (packets only; isolation check V-14) | Implemented, tested |
 | Sensors | Realistic IMU, barometer, altimeter, GNSS-like and propellant gauge (V-15 passed); flight software runs without truth access in `hop_realistic_sensors`. The ideal truth copy remains for verification runs, always flagged |
 | Navigation filter: 16-state error-state EKF with delayed-measurement handling and innovation gating | Implemented, unit-tested; consistency gate (NEES/NIS over 100 runs) passing. Overconfident when IMU scale-factor and misalignment errors are on (not modelled, P5-10) |
-| Attitude control, gimbal/RCS actuators, guidance, landing | Not started (Phases 6–7). **There is no attitude control yet**: any gimbal deflection makes the vehicle tumble |
+| Gimbal actuator (lag, rate limit) and RCS roll thrusters (minimum impulse bit, gas supply); command validation with rate checks (V-16) | Implemented, unit-tested |
+| Attitude control, guidance, landing | Not started (Phases 6b, 6c, 7). **There is no attitude control yet**: any gimbal deflection makes the vehicle tumble |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
