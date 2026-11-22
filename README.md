@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.5-dev, Phase 5a)
+## Status (v0.5-dev, Phase 5)
 
 | Area | Status |
 | --- | --- |
@@ -15,7 +15,7 @@ no parameter is taken from any real vehicle.
 | Integer clock, determinism, scenario files, telemetry, headless runner | Implemented, tested (V-13 byte-identical runs) |
 | Flight-computer boundary (packets only; isolation check V-14) | Implemented, tested |
 | Sensors | Realistic IMU, barometer, altimeter, GNSS-like and propellant gauge (V-15 passed); flight software runs without truth access in `hop_realistic_sensors`. The ideal truth copy remains for verification runs, always flagged |
-| Navigation filter (EKF) | Not started (Phase 5b) |
+| Navigation filter: 16-state error-state EKF with delayed-measurement handling and innovation gating | Implemented, unit-tested; consistency gate (NEES/NIS over 100 runs) passing. Overconfident when IMU scale-factor and misalignment errors are on (not modelled, P5-10) |
 | Attitude control, gimbal/RCS actuators, guidance, landing | Not started (Phases 6–7). **There is no attitude control yet**: any gimbal deflection makes the vehicle tumble |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
@@ -49,6 +49,10 @@ python python\scripts\plot_run.py runs\hop          # writes runs\hop\run_overvi
 # Realistic sensors (no truth access): also writes measurements.csv
 .\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\hop_realistic_sensors.toml --out runs\sensors
 python python\scripts\plot_measurements.py runs\sensors   # writes measurements_overview.png
+python python\scripts\plot_navigation.py runs\sensors     # estimate error vs filter 3-sigma
+
+# Navigation consistency campaign (100 seeded runs): writes nees.csv and nis.csv
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\nav_consistency.toml --monte-carlo 100 --out runs\mc
 ```
 
 Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the

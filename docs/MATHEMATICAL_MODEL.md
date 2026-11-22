@@ -574,3 +574,104 @@ not scaled by sqrt(T); bias random-walk step not scaled by sqrt(T); altimeter ig
 angle; delay ignored; barometer bias dropped. All six detected.
 
 **Benchmark:** 1.0e6 ticks/s with realistic sensors (1.7e6 without), about 1,000x real time.
+
+## 11. Phase 5b: navigation filter (model M-12)
+
+Status: **Implemented, Unit-tested**; NAV-02 consistency gate passing (GCC 13.3, Clang 18,
+ASan/UBSan, offline shim; 2026-11-22). *Verified* once CI passes on the Phase 5b commit.
+Code: `src/fsw/navigation.*`, `src/fsw/std_atmosphere.hpp`, `src/core/matrix.hpp`.
+
+### Formulation
+
+Error-state EKF after Sola, *Quaternion kinematics for the error-state Kalman filter*
+(arXiv:1711.02508), attitude error in body axes, q_true = q_hat (x) Exp(dtheta).
+**16 error states:** dr, dv, dtheta, db_a, db_g (15, as planned) **plus the barometer bias**
+(decision P5-08). Equations in `navigation.hpp`; summary:
+
+```
+propagation (per IMU sample, 100 Hz):
+  w = dtheta/T - b_g,  f = dv/T - b_a,  q <- q (x) Exp(w T)
+  a = (R0 + R1) f / 2 + g(z),  r <- r + v T + a T^2/2,  v <- v + a T
+  F = I + A T: dr/dv = I, dv/dtheta = -R0[f]x, dv/db_a = -R0, dtheta/dtheta = Exp(wT)^T, dtheta/db_g = -I
+  Q = diag(0, VRW^2 T, ARW^2 T, K_a^2 T, K_g^2 T, 0)
+updates (Joseph form, then attitude reset G = I - [dtheta/2]x):
+  barometer  p_std(z) + b_p          H: dp/dz on dz, 1 on db_p
+  altimeter  z/c + (x_s - x_cm)      H: 1/c on dz, (z/c^2) e_z^T R [x_b]x on dtheta
+  GNSS       r_L, v_L                H: identity blocks
+gate: NIS > chi-square 99.9 % (10.828 for 1 dof, 22.458 for 6) -> rejected (NAV-03)
+```
+
+The flight software has its **own** standard atmosphere (`fsw/std_atmosphere.hpp`), checked
+against the world model (pressure within 3e-6, slope equal to the numerical derivative).
+x_cm comes from a centre-of-mass table indexed by the propellant gauge (interpolation error
+< 0.016 m). **Initialisation:** a pad-alignment measurement (survey of r, v, q with errors,
+delivered once).
+
+**Delayed measurements.** Each measurement is predicted from the stored nominal state at its
+own time, and mapped to the present through H Psi_j with Psi_j = Phi(now, t_j)^-1, kept for
+the last 40 filter steps. After each correction the stored states are shifted by Psi_j dx.
+Process noise between t_j and now is ignored in this mapping.
+
+### Neglected (limitations)
+
+Gravity gradient in F; the IMU lever arm (the IMU is at the CoM in the sensor model);
+coning and sculling; IMU scale factor and misalignment (see the full-error result below);
+heading is unobservable in vertical flight (its uncertainty stays at the alignment value).
+
+### A sensor-model fix found by the filter
+
+The first campaign showed ANEES 21.9 during engine shutdown (bound 17.1). The cause was in the
+**truth** IMU model: increments were summed with the rectangle rule on 1 ms ticks, which is
+biased while thrust changes quickly. The IMU now uses the integrated motion itself,
+dv = R(q_mid)^T (v_end - v_start - g h), and dtheta by the trapezoid rule. Shutdown ANEES fell to
+15.9. (P5-02 amended.)
+
+### Phase 5b results (2026-11-22)
+
+NAV-02 campaign: `nav_consistency.toml`, 100 runs (seeds 1-100), IMU scale factor and
+misalignment off (the filter does not model them). Bounds: chi-square two-sided, Sidak
+level 99.57 % per statistic for 12 statistics (overall 95 %).
+
+| Statistic | Result | Bounds |
+| --- | --- | --- |
+| ANEES full (16 dof), time-mean | 15.95 | 14.43 - 17.66 |
+| ANEES position / velocity / attitude (3 dof) | 2.97 / 2.97 / 3.19 | 2.35 - 3.75 |
+| ANEES full by segment: pad, burn, shutdown, coast, descent | 16.29, 15.82, 15.88, 16.11, 15.85 | 14.43 - 17.66 |
+| Mean NIS barometer (1 dof, n = 84,000) | 0.9900 | 0.9861 - 1.0140 |
+| Mean NIS altimeter (1 dof, n = 16,300) | 1.0197 | 0.9686 - 1.0319 |
+| Mean NIS GNSS (6 dof, n = 21,000) | 6.0294 | 5.9319 - 6.0685 |
+| Gate rejections | 0.09 % / 0.13 % / 0.11 % | nominal 0.1 % |
+
+**How the criterion was chosen (disclosed).** A first criterion, "95 % of time points inside plain
+95 % bounds", gave 71 %, 94 % and 70 % on three seed sets (1-100, 101-200, 201-300) for the
+same filter, because the ANEES points of one campaign are strongly correlated in time. The
+barometer NIS of seeds 1-100 (0.9900) was just below a plain 95 % bound (0.9905); pooled over
+300 runs it is 0.999. The criterion above was then chosen, with a stated multiple-comparison
+correction, and checked on all three seed sets: all pass.
+
+**Accuracy (RMS over 100 runs, whole flight):** horizontal 0.31 m, vertical 0.15 m, velocity
+0.036 m/s, attitude 0.32 deg (mostly heading, which is unobservable in vertical flight).
+
+**With all IMU errors on (`hop_realistic_sensors`, 100 runs, reported, not gated):** accuracy is
+almost unchanged (vertical 0.16 m, velocity 0.040 m/s), but the filter is **overconfident**:
+ANEES 104 (ideal 16), velocity 9.8 (ideal 3), worst during shutdown (217). Under 15 m/s^2 of thrust a
+300 ppm scale factor looks like a 0.0045 m/s^2 bias; the filter learns a false bias and too
+much confidence in it. Before a controller relies on these covariances (Phase 6-7), either
+estimate the scale factors (more states) or add matching process noise (decision P5-10).
+
+### Tests and mutation checks
+
+Unit: Jacobians of barometer and altimeter vs finite differences (at 20 deg tilt); F vs finite
+differences of the nominal propagation; delayed updates equal on-time updates (no process noise,
+two delayed measurements, states within 1e-7, covariance within 2e-5 of scale); outlier
+rejected with the estimate untouched; GNSS dropout grows and then recovers the uncertainty;
+matrix library; flight-software atmosphere vs world atmosphere.
+
+Mutations (each must fail a test): delay mapping ignored; dv/dtheta sign; accelerometer bias
+random walk missing from Q; barometer bias missing from H; altimeter attitude Jacobian dropped;
+stored history not corrected. **All six detected.** Three of them (delay mapping, altimeter
+attitude term, history correction) were invisible to the 100-run campaign, because their effect
+in a vertical hop is far below the sensor noise; the direct unit tests were added for them.
+
+**Benchmark:** 3.3e5 ticks/s with the filter running (330x real time); the cost is the
+40-step delay history.

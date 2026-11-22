@@ -4,6 +4,7 @@
 //   vtvl_sim <scenario.toml> --out <run_dir>     run, write telemetry.csv + run.json
 //   vtvl_sim <scenario.toml> --mass-properties   print model M-7 at 11 propellant loads (V-09)
 //   vtvl_sim <scenario.toml> --imu-static [s]     IMU record standing on the pad (V-15)
+//   vtvl_sim <scenario.toml> --monte-carlo N --out DIR   navigation consistency campaign (NAV-02)
 //   vtvl_sim <scenario.toml> --print-config      print every parsed value (used by the
 //                                                  Python test that checks the parser
 //                                                  against Python's tomllib)
@@ -17,6 +18,7 @@
 #include <iostream>
 #include <memory>
 #include <numbers>
+#include <sstream>
 #include <string>
 
 #include "sim/executive.hpp"
@@ -58,7 +60,8 @@ int usage() {
     std::cerr << "usage: vtvl_sim <scenario.toml> --out <run_dir>\n"
                  "       vtvl_sim <scenario.toml> --print-config\n"
                  "       vtvl_sim <scenario.toml> --mass-properties\n"
-                 "       vtvl_sim <scenario.toml> --imu-static [seconds]\n";
+                 "       vtvl_sim <scenario.toml> --imu-static [seconds]\n"
+                 "       vtvl_sim <scenario.toml> --monte-carlo N --out DIR\n";
     return 2;
 }
 
@@ -76,6 +79,36 @@ int main(int argc, char** argv) {
             print_document(scenario_doc, "scenario");
             const auto vehicle_path = scenario_file.parent_path() / scenario_doc.string("vehicle_file");
             print_document(vtvl::sim::TomlDocument::parse_file(vehicle_path), "vehicle");
+            return 0;
+        }
+        if (mode == "--monte-carlo") {
+            // NAV-02: N runs with seeds seed, seed+1, ..., seed+N-1 (only the sensor
+            // noise realisations change). Writes nees.csv (10 Hz) and nis.csv to --out.
+            if (argc < 6 || std::string(argv[4]) != "--out") {
+                std::cerr << "usage: vtvl_sim <scenario.toml> --monte-carlo N --out DIR\n";
+                return 2;
+            }
+            vtvl::sim::Scenario sc = vtvl::sim::load_scenario(scenario_file);
+            const int n = std::stoi(argv[3]);
+            const std::filesystem::path dir = argv[5];
+            std::filesystem::create_directories(dir);
+            std::ofstream nis_file(dir / "nis.csv", std::ios::binary);
+            std::ofstream err_file(dir / "nees.csv", std::ios::binary);
+            const std::int64_t seed0 = sc.seed;
+            for (int i = 0; i < n; ++i) {
+                sc.seed = seed0 + i;
+                // Headers only once: later runs write rows without them.
+                std::ostringstream nis_buf, err_buf;
+                vtvl::sim::CsvNavigation nav(nullptr, &nis_buf, &err_buf, i, 10);
+                (void)vtvl::sim::run_simulation(sc, nullptr, nullptr, &nav);
+                const auto strip = [i](const std::string& text) {
+                    return i == 0 ? text : text.substr(text.find('\n') + 1);
+                };
+                nis_file << strip(nis_buf.str());
+                err_file << strip(err_buf.str());
+            }
+            std::printf("monte carlo: %d runs, seeds %lld..%lld, written to %s\n", n,
+                        static_cast<long long>(seed0), static_cast<long long>(seed0 + n - 1), dir.string().c_str());
             return 0;
         }
         if (mode == "--imu-static") {
@@ -105,11 +138,10 @@ int main(int argc, char** argv) {
             std::printf("t_meas_s,dv_x,dv_y,dv_z,dtheta_x,dtheta_y,dtheta_z\n");
             const auto n = static_cast<std::int64_t>(std::llround(seconds / h));
             const vtvl::world::ForceReport f = vtvl::world::evaluate_forces(y, ctx);
-            const vtvl::world::VehicleState d = vtvl::world::vehicle_derivative(y, ctx);
             const vtvl::core::Vec3 g = vtvl::world::gravity_L(sc.gravity, y.r_L);
             for (std::int64_t k = 0; k <= n; ++k) {
                 suite.sample(k, static_cast<double>(k) * h, y, f, 0.0, 0.0, &out);
-                suite.accumulate(y, d, g, h);
+                suite.accumulate(y, y, g, g, h);
             }
             return 0;
         }
@@ -136,13 +168,18 @@ int main(int argc, char** argv) {
         std::ofstream csv(run_dir / "telemetry.csv", std::ios::binary);
         vtvl::sim::CsvTelemetry sink(csv);
         const bool realistic = scenario.sensor_mode == vtvl::sim::SensorMode::Realistic;
-        std::ofstream meas_file;
+        std::ofstream meas_file, nav_file, nis_file, err_file;
         std::unique_ptr<vtvl::sim::CsvMeasurements> meas;
+        std::unique_ptr<vtvl::sim::CsvNavigation> nav;
         if (realistic) {
             meas_file.open(run_dir / "measurements.csv", std::ios::binary);
             meas = std::make_unique<vtvl::sim::CsvMeasurements>(meas_file);
+            nav_file.open(run_dir / "navigation.csv", std::ios::binary);
+            nis_file.open(run_dir / "nis.csv", std::ios::binary);
+            err_file.open(run_dir / "nav_errors.csv", std::ios::binary);
+            nav = std::make_unique<vtvl::sim::CsvNavigation>(&nav_file, &nis_file, &err_file);
         }
-        const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, &sink, meas.get());
+        const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, &sink, meas.get(), nav.get());
         std::ofstream json(run_dir / "run.json", std::ios::binary);
         vtvl::sim::write_run_json(json, scenario, result);
 

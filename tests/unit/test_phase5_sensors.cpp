@@ -52,7 +52,6 @@ struct Rig {
                                                      int ticks, vtvl::sensors::MeasurementSink* log = nullptr) {
         std::vector<vtvl::interfaces::SensorPacket> out;
         const auto f = vtvl::world::evaluate_forces(y, ctx);
-        const auto d = vtvl::world::vehicle_derivative(y, ctx);
         const auto g = vtvl::world::gravity_L(s.gravity, y.r_L);
         for (int k = 0; k <= ticks; ++k) {
             const double t = k * 1e-3;
@@ -60,7 +59,7 @@ struct Rig {
             if (k % 10 == 0) {
                 out.push_back(suite.packet(k, t));
             }
-            suite.accumulate(y, d, g, 1e-3);
+            suite.accumulate(y, y, g, g, 1e-3);
         }
         return out;
     }

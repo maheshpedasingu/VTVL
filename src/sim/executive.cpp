@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
+#include <utility>
 
 #include "core/rk4.hpp"
 #include "fsw/command_validation.hpp"
+#include "fsw/flight_software.hpp"
 #include "fsw/open_loop_hop.hpp"
 #include "sensors/ideal_sensor.hpp"
 #include "sensors/sensor_suite.hpp"
@@ -29,7 +32,42 @@ world::VehicleState rk4(const world::VehicleState& y, const world::DynamicsConte
 
 }  // namespace
 
-RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::MeasurementSink* measurements) {
+namespace {
+
+// True error of a navigation frame against the truth at the frame's time.
+NavRecord nav_error(const interfaces::NavTelemetry& n, const world::VehicleState& truth,
+                    const sensors::SensorSuite& suite) {
+    NavRecord r;
+    r.nav = n;
+    auto& e = r.error;
+    e.set_segment3(0, truth.r_L - n.r_L);
+    e.set_segment3(3, truth.v_L - n.v_L);
+    e.set_segment3(6, core::to_rotation_vector(core::conjugate(n.q_LB) * truth.q_LB));
+    e.set_segment3(9, suite.imu_errors().accel_bias - n.accel_bias_B);
+    e.set_segment3(12, suite.imu_errors().gyro_bias - n.gyro_bias_B);
+    e.a[15] = suite.baro_bias_pa() - n.baro_bias_pa;
+    r.nees = core::mahalanobis_squared(n.P, e);
+    const auto block = [&](std::size_t i0) {
+        core::Matrix<3, 3> p3;
+        core::Vector<3> e3;
+        for (std::size_t i = 0; i < 3; ++i) {
+            e3.a[i] = e.a[i0 + i];
+            for (std::size_t j = 0; j < 3; ++j) {
+                p3(i, j) = n.P(i0 + i, i0 + j);
+            }
+        }
+        return core::mahalanobis_squared(p3, e3);
+    };
+    r.nees_pos = block(0);
+    r.nees_vel = block(3);
+    r.nees_att = block(6);
+    return r;
+}
+
+}  // namespace
+
+RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::MeasurementSink* measurements,
+                         NavigationSink* navigation) {
     const bool realistic = sc.sensor_mode == SensorMode::Realistic;
     if (sc.truth_access == realistic) {
         // FSW-02: the ideal sensor copies ground truth, so it needs the explicit
@@ -55,7 +93,11 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     std::int64_t start_tick = 0;
     double target = 0.0;
 
-    fsw::OpenLoopHop flight_software(sc.program);
+    fsw::FlightSoftware flight_software(sc.program, sc.vehicle.navigation);
+    // Recent truth states by tick, to score navigation frames (which refer to the
+    // latest IMU sample, slightly in the past).
+    std::deque<std::pair<std::int64_t, world::VehicleState>> truth_history;
+    constexpr std::size_t kTruthHistory = 200;
     const fsw::CommandLimits limits{sc.vehicle.engine.throttle_min, sc.vehicle.engine.throttle_max,
                                     sc.vehicle.engine.gimbal_limit_rad};
     interfaces::ActuatorCommand cmd;  // engine off until the flight software says otherwise
@@ -111,6 +153,10 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
 
         // 0. Realistic sensors sample the truth state at the start of the tick.
         if (realistic) {
+            truth_history.emplace_back(tick, y);
+            if (truth_history.size() > kTruthHistory) {
+                truth_history.pop_front();
+            }
             sensor_suite.sample(tick, t, y, world::evaluate_forces(y, ctx), kGroundZ, usable(y), measurements);
         }
 
@@ -118,7 +164,17 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
         if (tick % sc.fsw_period_ticks == 0) {
             const interfaces::SensorPacket packet =
                 realistic ? sensor_suite.packet(tick, t) : sensors::measure_ideal(tick, t, y, usable(y));
-            const fsw::ValidatedCommand v = fsw::validate_command(flight_software.step(packet), limits);
+            const fsw::FswOutput out = flight_software.step(packet);
+            if (navigation != nullptr && out.nav.valid) {
+                const auto k = static_cast<std::int64_t>(std::llround(out.nav.t_s / h));
+                for (const auto& [tk, state] : truth_history) {
+                    if (tk == k) {
+                        navigation->record(nav_error(out.nav, state, sensor_suite));
+                        break;
+                    }
+                }
+            }
+            const fsw::ValidatedCommand v = fsw::validate_command(out.command, limits);
             if (v.rejected) {
                 ++res.rejected_commands;
                 event("command_rejected: " + v.reason, t);
@@ -207,18 +263,13 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             }
         }
 
-        // 2b. IMU increments over [t, t + h) with this tick's actuator and pad state.
-        if (realistic) {
-            const world::VehicleState d = world::vehicle_derivative(y, ctx);
-            sensor_suite.accumulate(y, d, world::gravity_L(sc.gravity, y.r_L), h);
-        }
-
         // 3. Telemetry at the start of the tick.
         if (sink != nullptr && tick % sc.telemetry_period_ticks == 0) {
             sink->row(make_row(tick, t, y, false));
         }
 
         // 4. Physics. Events inside the step are located by bisection.
+        const world::VehicleState y_before = y;
         double remaining = h;
         double t_local = t;
         while (remaining > 0.0) {
@@ -271,6 +322,12 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             res.apogee_m = std::max(res.apogee_m, y.r_L.z);
         }
         res.apogee_m = std::max(res.apogee_m, y.r_L.z);
+
+        // 5. IMU increments over this tick, from the integrated motion itself.
+        if (realistic) {
+            sensor_suite.accumulate(y_before, y, world::gravity_L(sc.gravity, y_before.r_L),
+                                    world::gravity_L(sc.gravity, y.r_L), h);
+        }
     }
 }
 

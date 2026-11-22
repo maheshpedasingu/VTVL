@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 
+#include "fsw/navigation.hpp"
 #include "fsw/open_loop_hop.hpp"
 #include "sensors/sensor_suite.hpp"
 #include "world/aero.hpp"
@@ -28,6 +29,7 @@ struct VehicleParams {
     // Sensor specifications. period_ticks and delay_ticks are filled in by
     // load_scenario from the rates and delays below, once tick_us is known.
     sensors::SensorParams sensors;
+    fsw::NavConfig navigation;  // the filter's assumptions (flight software)
     double imu_rate_hz{0.0}, imu_delay_s{0.0};
     double baro_rate_hz{0.0}, baro_delay_s{0.0};
     double altimeter_rate_hz{0.0}, altimeter_delay_s{0.0};

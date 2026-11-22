@@ -15,6 +15,7 @@ constexpr std::uint64_t kStreamBaro = 2;
 constexpr std::uint64_t kStreamAltimeter = 3;
 constexpr std::uint64_t kStreamGnss = 4;
 constexpr std::uint64_t kStreamPropellant = 5;
+constexpr std::uint64_t kStreamAlignment = 6;
 
 // (I + S) M with S = diag(scale errors) and M = I + off-diagonal misalignments.
 core::Mat3 error_matrix(core::Rng& rng, const ImuAxisErrors& e) {
@@ -54,7 +55,8 @@ SensorSuite::SensorSuite(const SensorParams& p, std::uint64_t seed)
       rng_baro_(seed, kStreamBaro),
       rng_alt_(seed, kStreamAltimeter),
       rng_gnss_(seed, kStreamGnss),
-      rng_prop_(seed, kStreamPropellant) {
+      rng_prop_(seed, kStreamPropellant),
+      rng_align_(seed, kStreamAlignment) {
     // Draw this run's fixed error parameters (order fixed: documented, testable).
     imu_err_.accel_matrix = error_matrix(rng_imu_, p_.imu.accel);
     imu_err_.gyro_matrix = error_matrix(rng_imu_, p_.imu.gyro);
@@ -135,6 +137,21 @@ void SensorSuite::sample(std::int64_t tick, double t, const world::VehicleState&
         logged("gnss", t, v, 6, true);
     }
 
+    if (tick == 0) {
+        const auto& a = p_.alignment;
+        alignment_.t_meas_s = t;
+        alignment_.r_L = y.r_L + normal_vec(rng_align_, a.position_sigma_m);
+        alignment_.v_L = y.v_L + normal_vec(rng_align_, a.velocity_sigma_m_s);
+        const core::Vec3 e{rng_align_.normal(a.heading_sigma_rad), rng_align_.normal(a.tilt_sigma_rad),
+                           rng_align_.normal(a.tilt_sigma_rad)};
+        alignment_.q_LB = core::normalized(y.q_LB * core::from_rotation_vector(-1.0 * e));
+        alignment_pending_ = true;
+        // Logged: the surveyed position and attitude (as a rotation vector), not the error.
+        const core::Vec3 phi = core::to_rotation_vector(alignment_.q_LB);
+        const double v[6] = {alignment_.r_L.x, alignment_.r_L.y, alignment_.r_L.z, phi.x, phi.y, phi.z};
+        logged("alignment", t, v, 6, true);
+    }
+
     if (tick % p_.propellant.period_ticks == 0) {
         interfaces::ScalarSample s;
         s.t_meas_s = t;
@@ -151,12 +168,13 @@ void SensorSuite::sample(std::int64_t tick, double t, const world::VehicleState&
     prop_line_.release(tick);
 }
 
-void SensorSuite::accumulate(const world::VehicleState& y, const world::VehicleState& derivative,
-                             const core::Vec3& gravity_L, double h) {
-    // Specific force: what an accelerometer at the CoM measures (M-10).
-    const core::Vec3 f_B = core::inverse_rotate(y.q_LB, derivative.v_L - gravity_L);
-    acc_dv_ += h * f_B;
-    acc_dtheta_ += h * y.w_B;
+void SensorSuite::accumulate(const world::VehicleState& before, const world::VehicleState& after,
+                             const core::Vec3& gravity_before_L, const core::Vec3& gravity_after_L, double h) {
+    // Specific-force increment: velocity change minus the part gravity produced (M-10).
+    const core::Vec3 dv_L = after.v_L - before.v_L - (0.5 * h) * (gravity_before_L + gravity_after_L);
+    const core::Quaternion q_mid = core::normalized(before.q_LB + after.q_LB);
+    acc_dv_ += core::inverse_rotate(q_mid, dv_L);
+    acc_dtheta_ += (0.5 * h) * (before.w_B + after.w_B);
     ++acc_ticks_;
     tick_h_ = h;
 }
@@ -180,6 +198,11 @@ interfaces::SensorPacket SensorSuite::packet(std::int64_t tick, double t) {
     take(gnss_line_, p.gnss);
     take(prop_line_, p.propellant);
     p.propellant_kg = p.propellant.value;
+    if (alignment_pending_) {
+        p.alignment = alignment_;
+        p.alignment.fresh = true;
+        alignment_pending_ = false;
+    }
     return p;
 }
 

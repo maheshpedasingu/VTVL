@@ -111,6 +111,39 @@ velocity_sigma_m_s = 0.1
 [propellant_gauge]                     # sampled at the flight-software rate
 noise_sigma_kg = 5.0
 
+[pad_alignment]                        # ground survey that initialises the navigation filter
+position_sigma_m = 0.5
+velocity_sigma_m_s = 0.01
+tilt_sigma_rad = 1.0e-3                # about 0.06 deg
+heading_sigma_rad = 5.0e-3             # about 0.3 deg
+
+# ---- Navigation filter (flight software, model M-12) -------------------------------
+# What the FILTER assumes. By default equal to the sensor and alignment values above,
+# so the filter's noise model matches the truth models (needed for the NEES/NIS
+# consistency gate). Change them to study a mistuned filter.
+[navigation]
+accel_vrw_m_s_sqrt_s = 8.3e-4
+accel_bias_sigma_m_s2 = 0.01
+accel_bias_rw_m_s2_sqrt_s = 1.0e-4
+gyro_arw_rad_sqrt_s = 4.4e-5
+gyro_bias_sigma_rad_s = 2.4e-5
+gyro_bias_rw_rad_s_sqrt_s = 2.0e-6
+baro_noise_pa = 5.0
+baro_bias_sigma_pa = 20.0
+altimeter_noise_m = 0.05
+altimeter_noise_per_metre = 0.005
+gnss_horizontal_sigma_m = 1.5
+gnss_vertical_sigma_m = 3.0
+gnss_velocity_sigma_m_s = 0.1
+init_position_sigma_m = 0.5
+init_velocity_sigma_m_s = 0.01
+init_tilt_sigma_rad = 1.0e-3
+init_heading_sigma_rad = 5.0e-3
+# Centre of mass (structural x) vs USABLE propellant, from model M-7
+# (vtvl_sim --mass-properties). Linear interpolation error < 0.016 m.
+cm_table_usable_propellant_kg = [0.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1200.0, 1400.0, 1600.0, 1800.0, 2000.0, 2200.0, 2400.0]
+cm_table_x_m = [4.2890, 4.0478, 3.8659, 3.7272, 3.6210, 3.5400, 3.4786, 3.4331, 3.4005, 3.3785, 3.3653, 3.3597, 3.3603]
+
 [rcs]
 thruster_force_n = 50.0
 moment_arm_m = 0.6

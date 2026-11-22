@@ -8,8 +8,11 @@
 // from src/world, src/sim or src/sensors. Test V-14 enforces that rule.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
+#include "core/matrix.hpp"
 #include "core/quaternion.hpp"
 #include "core/vec3.hpp"
 
@@ -43,6 +46,17 @@ struct GnssSample {
     bool fresh{false};
 };
 
+// Pad alignment (Phase 5b): the ground system's survey of the vehicle on the pad
+// (position, velocity, attitude), with errors. Delivered once, in the first
+// packet; it initialises the navigation filter. It is a measurement, not truth.
+struct AlignmentSample {
+    double t_meas_s{0.0};
+    core::Vec3 r_L{};
+    core::Vec3 v_L{};
+    core::Quaternion q_LB{};
+    bool fresh{false};
+};
+
 // What the flight computer is told at each of its cycles.
 struct SensorPacket {
     std::int64_t tick{0};    // simulation tick at which the packet was produced
@@ -55,6 +69,7 @@ struct SensorPacket {
     ScalarSample altimeter;   // range along -x_b to the ground [m]
     GnssSample gnss;
     ScalarSample propellant;  // usable propellant gauge [kg]
+    AlignmentSample alignment;
 
     // Ideal test-mode sensor ONLY (from_truth == true): ground truth copied in.
     // Requires the scenario flag truth_access = true (requirement FSW-02).
@@ -68,6 +83,33 @@ struct SensorPacket {
 
 // Flight phases reported by the flight software (for telemetry only).
 enum class FlightPhase : int { PadHold = 0, Burn = 1, Coast = 2 };
+
+// Navigation telemetry: the flight software's estimate, sent down for logging
+// (requirement SEN-06). The simulation records it; it never feeds back into the
+// physics. Error state (16): dr(0..2) dv(3..5) dtheta(6..8, body) db_a(9..11)
+// db_g(12..14) db_baro(15).
+inline constexpr std::size_t kNavStates = 16;
+
+struct NisRecord {
+    const char* sensor{""};  // "baro", "altimeter", "gnss"
+    double t_meas_s{0.0};
+    double nis{0.0};         // normalised innovation squared
+    int dof{0};
+    bool accepted{false};    // false: rejected by the innovation gate (NAV-03)
+};
+
+struct NavTelemetry {
+    bool valid{false};
+    double t_s{0.0};  // time the estimate refers to (latest IMU sample)
+    core::Vec3 r_L{};
+    core::Vec3 v_L{};
+    core::Quaternion q_LB{};
+    core::Vec3 accel_bias_B{};
+    core::Vec3 gyro_bias_B{};
+    double baro_bias_pa{0.0};
+    core::Matrix<kNavStates, kNavStates> P{};
+    std::vector<NisRecord> nis;  // measurements processed in this cycle
+};
 
 // What the flight computer asks the actuators to do.
 struct ActuatorCommand {

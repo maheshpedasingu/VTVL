@@ -4,9 +4,11 @@
 // flight software sees.
 //
 // IMU (M-10), sampled every `period_ticks`, delivered `delay_ticks` later:
-//   true increments over the sample interval (rectangle rule on the 1 ms ticks):
-//     dv_true     = sum f_B h,   f_B = R(q)^T (dv/dt - g_L)   specific force at the CoM
-//     dtheta_true = sum w_B h                                  (coning neglected)
+//   true increments over the sample interval, summed over the 1 ms ticks from the
+//   integrated motion itself (so they stay accurate while thrust changes fast):
+//     dv_true     = sum R(q_mid)^T (v_end - v_start - (g_start + g_end) h / 2)
+//                   (specific force at the CoM; q_mid = normalised mean attitude)
+//     dtheta_true = sum (w_start + w_end) h / 2                (coning neglected)
 //   measured:
 //     dv     = (I + S_a) M_a dv_true     + b_a T + n_a,   n_a ~ N(0, VRW^2 T)
 //     dtheta = (I + S_g) M_g dtheta_true + b_g T + n_g,   n_g ~ N(0, ARW^2 T)
@@ -24,6 +26,9 @@
 // GNSS-like: r_L, v_L of the CoM + white noise (horizontal / vertical position,
 //   velocity). No multipath, no correlated errors, no antenna offset.
 // Propellant gauge: usable propellant + N(0, sigma^2), at the flight-software rate.
+// Pad alignment (Phase 5b): at tick 0, the survey reports r + N(0, s_r^2),
+//   v + N(0, s_v^2) and q_true (x) Exp(-e), e = (N(0, s_head^2), N(0, s_tilt^2),
+//   N(0, s_tilt^2)) in body axes; delivered once, with the first packet.
 //
 // Every sensor has its own random stream (core::Rng(seed, id)), so the noise of
 // one sensor does not change when another is reconfigured.
@@ -77,12 +82,20 @@ struct GnssParams {
     double velocity_sigma_m_s{0.0};
 };
 
+struct AlignmentParams {  // pad survey that initialises the navigation filter
+    double position_sigma_m{0.0};
+    double velocity_sigma_m_s{0.0};
+    double tilt_sigma_rad{0.0};     // about body y and z (horizontal when upright)
+    double heading_sigma_rad{0.0};  // about body x (vertical when upright)
+};
+
 struct SensorParams {
     ImuParams imu;
     ScalarSensorParams baro;
     ScalarSensorParams altimeter;
     GnssParams gnss;
     ScalarSensorParams propellant;  // period = flight-software period, no delay
+    AlignmentParams alignment;
 };
 
 // One logged measurement (requirement SEN-06: measurements are logged
@@ -119,10 +132,10 @@ public:
     void sample(std::int64_t tick, double t, const world::VehicleState& y, const world::ForceReport& f,
                 double z_ground_m, double usable_propellant_kg, MeasurementSink* log);
 
-    // Called once per tick AFTER the actuator/pad state for the tick is fixed:
-    // adds this tick's specific force and body rate to the IMU increments.
-    void accumulate(const world::VehicleState& y, const world::VehicleState& derivative,
-                    const core::Vec3& gravity_L, double h);
+    // Called once per tick AFTER the physics step from `before` to `after`:
+    // adds the tick's velocity and angle increments to the IMU accumulators.
+    void accumulate(const world::VehicleState& before, const world::VehicleState& after,
+                    const core::Vec3& gravity_before_L, const core::Vec3& gravity_after_L, double h);
 
     // Packet for the flight software at this tick (latest released measurement of
     // each sensor; `fresh` marks those not delivered before).
@@ -168,6 +181,9 @@ private:
     DelayLine<interfaces::ScalarSample> alt_line_;
     DelayLine<interfaces::GnssSample> gnss_line_;
     DelayLine<interfaces::ScalarSample> prop_line_;
+    core::Rng rng_align_;
+    interfaces::AlignmentSample alignment_;
+    bool alignment_pending_{false};
 };
 
 // Altimeter geometry (also used by tests): true range along -x_b to the plane

@@ -156,6 +156,46 @@ VehicleParams load_vehicle(const TomlDocument& v) {
             check(x >= 0.0 && std::isfinite(x), v, "sensor error parameters", "must be finite and >= 0");
         }
         check(sp.altimeter.max_range_m > 0.0, v, "altimeter.max_range_m", "must be positive");
+        sp.alignment = {v.number("pad_alignment.position_sigma_m"), v.number("pad_alignment.velocity_sigma_m_s"),
+                        v.number("pad_alignment.tilt_sigma_rad"), v.number("pad_alignment.heading_sigma_rad")};
+    }
+    // Navigation filter configuration (flight software).
+    {
+        auto& n = out.navigation;
+        n.accel_vrw = v.number("navigation.accel_vrw_m_s_sqrt_s");
+        n.accel_bias_sigma = v.number("navigation.accel_bias_sigma_m_s2");
+        n.accel_bias_rw = v.number("navigation.accel_bias_rw_m_s2_sqrt_s");
+        n.gyro_arw = v.number("navigation.gyro_arw_rad_sqrt_s");
+        n.gyro_bias_sigma = v.number("navigation.gyro_bias_sigma_rad_s");
+        n.gyro_bias_rw = v.number("navigation.gyro_bias_rw_rad_s_sqrt_s");
+        n.baro_noise_pa = v.number("navigation.baro_noise_pa");
+        n.baro_bias_sigma_pa = v.number("navigation.baro_bias_sigma_pa");
+        n.altimeter_noise_m = v.number("navigation.altimeter_noise_m");
+        n.altimeter_noise_per_metre = v.number("navigation.altimeter_noise_per_metre");
+        n.altimeter_mount_x_m = v.number("altimeter.mount_x_m");  // geometry, not a tuning value
+        n.gnss_horizontal_sigma_m = v.number("navigation.gnss_horizontal_sigma_m");
+        n.gnss_vertical_sigma_m = v.number("navigation.gnss_vertical_sigma_m");
+        n.gnss_velocity_sigma_m_s = v.number("navigation.gnss_velocity_sigma_m_s");
+        n.init_position_sigma_m = v.number("navigation.init_position_sigma_m");
+        n.init_velocity_sigma_m_s = v.number("navigation.init_velocity_sigma_m_s");
+        n.init_tilt_sigma_rad = v.number("navigation.init_tilt_sigma_rad");
+        n.init_heading_sigma_rad = v.number("navigation.init_heading_sigma_rad");
+        n.cm_table_usable_propellant_kg = v.number_array("navigation.cm_table_usable_propellant_kg");
+        n.cm_table_x_m = v.number_array("navigation.cm_table_x_m");
+        check(n.cm_table_usable_propellant_kg.size() == n.cm_table_x_m.size() && n.cm_table_x_m.size() >= 2, v,
+              "navigation.cm_table_x_m", "must have one value per table entry (at least 2)");
+        for (std::size_t i = 1; i < n.cm_table_x_m.size(); ++i) {
+            check(n.cm_table_usable_propellant_kg[i] > n.cm_table_usable_propellant_kg[i - 1], v,
+                  "navigation.cm_table_usable_propellant_kg", "must be strictly increasing");
+        }
+        for (const double x : {n.accel_vrw, n.gyro_arw, n.baro_noise_pa, n.altimeter_noise_m,
+                               n.gnss_horizontal_sigma_m, n.gnss_vertical_sigma_m, n.gnss_velocity_sigma_m_s,
+                               n.init_position_sigma_m, n.init_velocity_sigma_m_s, n.init_tilt_sigma_rad,
+                               n.init_heading_sigma_rad, n.accel_bias_sigma, n.gyro_bias_sigma,
+                               n.baro_bias_sigma_pa}) {
+            // Strictly positive: a zero variance would make the filter certain of something.
+            check(x > 0.0 && std::isfinite(x), v, "navigation.*", "noise and initial sigmas must be > 0");
+        }
     }
     // The vehicle file holds data for later phases (legs, RCS, geometry), so
     // unread keys are expected there. Only the scenario file is strict.
@@ -212,6 +252,13 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         s.sensor_mode = SensorMode::Realistic;
     } else {
         check(false, doc, "sensors.mode", "must be \"ideal\" or \"realistic\"");
+    }
+    // Optional: switch off the IMU scale-factor and misalignment errors, which the
+    // 16-state filter does not estimate (used for the NEES/NIS consistency gate).
+    if (doc.has("sensors.imu_scale_misalignment") && !doc.boolean("sensors.imu_scale_misalignment")) {
+        auto& imu = s.vehicle.sensors.imu;
+        imu.accel.scale_factor_sigma = imu.accel.misalignment_sigma = 0.0;
+        imu.gyro.scale_factor_sigma = imu.gyro.misalignment_sigma = 0.0;
     }
     // FSW-02: the ideal sensor copies ground truth, so it is allowed only with the
     // explicit flag, and the flag is not allowed without it (no hidden truth).
@@ -305,6 +352,7 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         s.initial.w_B = vec3(doc, "initial_state.body_rates_rad_s");
     }
     s.initial_on_pad = doc.boolean("initial_state.on_pad");
+    s.vehicle.navigation.earth_radius_m = s.gravity.earth_radius_m;
     check(!s.initial_on_pad || (s.initial.r_L.z == 0.0 && core::norm(s.initial.v_L) == 0.0 &&
                                 core::norm(s.initial.w_B) == 0.0 && core::tilt_from_vertical(s.initial.q_LB) < 1e-12),
           doc, "initial_state.on_pad", "requires position z = 0, zero velocity, zero body rates and upright attitude");

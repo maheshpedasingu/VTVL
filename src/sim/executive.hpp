@@ -6,8 +6,7 @@
 //   1. if tick % fsw_period == 0: sensor packet -> flight software -> command validation
 //      (the command is then held constant until the next flight-software cycle)
 //   2. engine sequencer: command -> engine mode and throttle TARGET (start delay,
-//      shutdown tail-off); pad constraint decided; IMU accumulates this tick's
-//      specific force and body rate
+//      shutdown tail-off); pad constraint decided
 //   3. if tick % telemetry_period == 0: record the state at the START of the tick
 //   4. advance the physics by dt with RK4, locating events inside the step by
 //      bisection to event_time_tolerance_s:
@@ -49,6 +48,24 @@ public:
     virtual void row(const TelemetryRow& r) = 0;
 };
 
+// One navigation frame with its true error (computed here, on the simulation
+// side: the flight software never sees the truth). Error state as in
+// interfaces::NavTelemetry: dr, dv, dtheta (body), db_a, db_g, db_p.
+struct NavRecord {
+    interfaces::NavTelemetry nav;
+    core::Vector<interfaces::kNavStates> error{};
+    double nees{0.0};      // 16 dof
+    double nees_pos{0.0};  // 3 dof
+    double nees_vel{0.0};  // 3 dof
+    double nees_att{0.0};  // 3 dof
+};
+
+class NavigationSink {
+public:
+    virtual ~NavigationSink() = default;
+    virtual void record(const NavRecord& r) = 0;
+};
+
 struct SimEvent {
     std::string name;
     double t_s{0.0};
@@ -76,9 +93,10 @@ private:
 };
 
 // Runs the scenario to termination. `sink` may be null (no telemetry);
-// `measurements` may be null (no measurement log; realistic sensors only).
+// `measurements` and `navigation` may be null (realistic sensors only).
 // Throws ConfigError if the scenario asks for something not supported.
 [[nodiscard]] RunResult run_simulation(const Scenario& scenario, TelemetrySink* sink,
-                                       sensors::MeasurementSink* measurements = nullptr);
+                                       sensors::MeasurementSink* measurements = nullptr,
+                                       NavigationSink* navigation = nullptr);
 
 }  // namespace vtvl::sim

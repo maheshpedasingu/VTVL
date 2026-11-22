@@ -107,6 +107,16 @@ inline std::string near_text(double a, double b, double tol, const char* ea, con
         ::mini_gtest::Check(false, __FILE__, __LINE__, "ASSERT_EQ(" #a ", " #b ")");     \
         return;                                                                          \
     }
+#define ASSERT_TRUE(c)                                                                   \
+    if (!(c)) {                                                                          \
+        ::mini_gtest::Check(false, __FILE__, __LINE__, "ASSERT_TRUE(" #c ")");           \
+        return;                                                                          \
+    }
+#define ASSERT_NEAR(a, b, tol)                                                           \
+    if (!(std::fabs(static_cast<double>(a) - static_cast<double>(b)) <= (tol))) {        \
+        ::mini_gtest::Check(false, __FILE__, __LINE__, "ASSERT_NEAR(" #a ", " #b ")");   \
+        return;                                                                          \
+    }
 #define ASSERT_GT(a, b)                                                                  \
     if (!((a) > (b))) {                                                                  \
         ::mini_gtest::Check(false, __FILE__, __LINE__, "ASSERT_GT(" #a ", " #b ")");     \

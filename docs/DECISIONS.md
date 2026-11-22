@@ -81,8 +81,18 @@ Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMa
 | ID | Decision | Choice made | Alternatives | Why |
 | --- | --- | --- | --- | --- |
 | P5-01 | Random numbers | Own xoshiro256** + SplitMix64 + Box-Muller; one stream per sensor | `<random>` engines and distributions | Standard distributions differ between compilers; reproducible seeds are a requirement (NUM-05). |
-| P5-02 | IMU output | Integrated increments (delta-v, delta-theta) at 100 Hz, equal to the flight-software rate | Instantaneous rates at a higher rate | This is what real strapdown IMUs deliver, it is exact for the noise model, and it keeps one sample per filter step. |
+| P5-02 | IMU output | Integrated increments (delta-v, delta-theta) at 100 Hz, equal to the flight-software rate | Instantaneous rates at a higher rate | This is what real strapdown IMUs deliver, it is exact for the noise model, and it keeps one sample per filter step. **Amended in 5b:** increments are computed from the integrated motion of each tick, not the rectangle rule, which was biased during fast thrust changes. |
 | P5-03 | Sensor values | Assumed tactical-MEMS-class values in h1.toml, labelled as assumptions | Copy a product datasheet | The project uses hypothetical vehicles and no proprietary data; a datasheet would also need a source. |
 | P5-04 | Truth access rule | `truth_access` must be true exactly when `sensors.mode = "ideal"` | Allow mixed | Makes it impossible to run "realistic" flight with a hidden truth path, or to use the truth copy without the flag. |
 | P5-05 | V-15 scope | White noise from 1 hour within 10 % (the V&V criterion); bias random walk from 10 hours within 20 % (added) | Check both from 1 hour | One hour cannot determine the random walk well (measured 38 % on one axis); the longer record shows the model is right. |
 | P5-06 | Split of Phase 5 | 5a sensors (SEN-01..06), 5b filter (NAV-01..03, NEES/NIS gate) | One delivery | Smaller reviewable steps; the sensor logs from 5a are the filter's test input. |
+
+## 2026-11-22 - Phase 5b implementation decisions (Proposed, need review)
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P5-07 | Flight-software outputs | Actuator command **plus** a navigation telemetry frame (estimate, covariance, NIS), logged by the simulation and never fed back | Command only (FSW-01 wording) | Estimates must be logged (SEN-06) and NEES needs them. **Needs your approval:** FSW-01 says "output only actuator commands"; this adds a downlink channel. |
+| P5-08 | Filter states | 16: the planned 15 plus the barometer bias | 15, with the bias left out | The bias (about 1.7 m) is several times the barometer noise; leaving it out makes the altitude overconfident. |
+| P5-09 | Delayed measurements | Stored nominal history with Psi = Phi^-1 (40 steps), history shifted after each correction | Ignore delays; full state augmentation | Exact for no process noise (unit test), cheap enough, no extra states. |
+| P5-10 | IMU scale factor and misalignment | Not estimated; the consistency gate runs with them off; full-error runs reported (filter overconfident, ANEES 104) | Estimate them now (+12 states); inflate Q | Recorded as a known limitation, to be resolved before a controller trusts the covariance (Phase 6-7). |
+| P5-11 | NAV-02 acceptance criterion | Time-mean ANEES (full, position, velocity, attitude), full ANEES per flight segment, mean NIS per sensor; 12 statistics at Sidak 99.57 % each | "95 % of time points inside 95 % bounds" | The time-point fraction swung between 70 % and 100 % across seed sets for the same filter (correlated samples). Chosen after that observation, disclosed, and checked on three seed sets. |

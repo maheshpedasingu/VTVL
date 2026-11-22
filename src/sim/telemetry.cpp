@@ -3,6 +3,7 @@
 #include <cinttypes>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <cstdio>
 #include <numbers>
 #include <string>
@@ -98,6 +99,58 @@ void CsvMeasurements::record(const sensors::MeasurementRecord& m) {
         out_ << ',' << num(v);
     }
     out_ << ',' << (m.valid ? 1 : 0) << '\n';
+}
+
+CsvNavigation::CsvNavigation(std::ostream* estimates, std::ostream* nis, std::ostream* errors, int run, int decimate)
+    : est_(estimates), nis_(nis), err_(errors), run_(run), decimate_(decimate < 1 ? 1 : decimate) {
+    const std::string prefix = run_ >= 0 ? "run," : "";
+    if (est_ != nullptr) {
+        *est_ << prefix
+              << "t_s,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s,qw,qx,qy,qz,bax,bay,baz,bgx,bgy,bgz,b_baro_pa,"
+                 "sig_x,sig_y,sig_z,sig_vx,sig_vy,sig_vz,sig_thx,sig_thy,sig_thz,sig_bax,sig_bay,sig_baz,"
+                 "sig_bgx,sig_bgy,sig_bgz,sig_b_baro\n";
+    }
+    if (nis_ != nullptr) {
+        *nis_ << prefix << "t_meas_s,sensor,nis,dof,accepted\n";
+    }
+    if (err_ != nullptr) {
+        *err_ << prefix
+              << "t_s,ex,ey,ez,evx,evy,evz,ethx,ethy,ethz,ebax,ebay,ebaz,ebgx,ebgy,ebgz,eb_baro,"
+                 "nees,nees_pos,nees_vel,nees_att\n";
+    }
+}
+
+void CsvNavigation::record(const NavRecord& r) {
+    const std::string prefix = run_ >= 0 ? std::to_string(run_) + "," : "";
+    if (nis_ != nullptr) {
+        for (const auto& m : r.nav.nis) {
+            *nis_ << prefix << num(m.t_meas_s) << ',' << m.sensor << ',' << num(m.nis) << ',' << m.dof << ','
+                  << (m.accepted ? 1 : 0) << '\n';
+        }
+    }
+    if (count_++ % decimate_ != 0) {
+        return;
+    }
+    const auto& n = r.nav;
+    if (est_ != nullptr) {
+        *est_ << prefix << num(n.t_s) << ',' << num(n.r_L.x) << ',' << num(n.r_L.y) << ',' << num(n.r_L.z) << ','
+              << num(n.v_L.x) << ',' << num(n.v_L.y) << ',' << num(n.v_L.z) << ',' << num(n.q_LB.w) << ','
+              << num(n.q_LB.x) << ',' << num(n.q_LB.y) << ',' << num(n.q_LB.z) << ',' << num(n.accel_bias_B.x)
+              << ',' << num(n.accel_bias_B.y) << ',' << num(n.accel_bias_B.z) << ',' << num(n.gyro_bias_B.x) << ','
+              << num(n.gyro_bias_B.y) << ',' << num(n.gyro_bias_B.z) << ',' << num(n.baro_bias_pa);
+        for (std::size_t i = 0; i < interfaces::kNavStates; ++i) {
+            *est_ << ',' << num(std::sqrt(n.P(i, i)));
+        }
+        *est_ << '\n';
+    }
+    if (err_ != nullptr) {
+        *err_ << prefix << num(n.t_s);
+        for (const double e : r.error.a) {
+            *err_ << ',' << num(e);
+        }
+        *err_ << ',' << num(r.nees) << ',' << num(r.nees_pos) << ',' << num(r.nees_vel) << ',' << num(r.nees_att)
+              << '\n';
+    }
 }
 
 void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res) {

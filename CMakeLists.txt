@@ -65,7 +65,7 @@ target_include_directories(vtvl_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(vtvl_core INTERFACE cxx_std_20)
 
 # Flight software: sees only interfaces/packets.hpp and core.
-add_library(vtvl_fsw STATIC src/fsw/open_loop_hop.cpp)
+add_library(vtvl_fsw STATIC src/fsw/open_loop_hop.cpp src/fsw/navigation.cpp)
 target_link_libraries(vtvl_fsw PUBLIC vtvl_core PRIVATE vtvl_warnings)
 
 # Simulation: world models, sensors, executive, configuration, telemetry.
