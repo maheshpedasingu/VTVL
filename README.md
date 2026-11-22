@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.6-dev, Phase 6a)
+## Status (v0.6-dev, Phase 6b)
 
 | Area | Status |
 | --- | --- |
@@ -15,9 +15,10 @@ no parameter is taken from any real vehicle.
 | Integer clock, determinism, scenario files, telemetry, headless runner | Implemented, tested (V-13 byte-identical runs) |
 | Flight-computer boundary (packets only; isolation check V-14) | Implemented, tested |
 | Sensors | Realistic IMU, barometer, altimeter, GNSS-like and propellant gauge (V-15 passed); flight software runs without truth access in `hop_realistic_sensors`. The ideal truth copy remains for verification runs, always flagged |
-| Navigation filter: 16-state error-state EKF with delayed-measurement handling and innovation gating | Implemented, unit-tested; consistency gate (NEES/NIS over 100 runs) passing. Overconfident when IMU scale-factor and misalignment errors are on (not modelled, P5-10) |
+| Navigation filter: 19-state error-state EKF (incl. accelerometer axial coupling) with delayed-measurement handling and innovation gating | Implemented, unit-tested; consistency gate (NEES/NIS over 100 runs) passing, also with every IMU error on (ANEES 18.75 for 19 dof) |
 | Gimbal actuator (lag, rate limit) and RCS roll thrusters (minimum impulse bit, gas supply); command validation with rate checks (V-16) | Implemented, unit-tested |
-| Attitude control, guidance, landing | Not started (Phases 6b, 6c, 7). **There is no attitude control yet**: any gimbal deflection makes the vehicle tumble |
+| Attitude control (quaternion-error PD, gimbal and RCS allocation with direction-preserving saturation) | Implemented, unit-tested; margins >= 21 dB and 43 deg at five flight conditions (CTL-02); closed-loop step matches an independent Python model. No pitch/yaw authority without thrust |
+| Guidance, landing | Not started (Phases 6c, 7) |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
@@ -54,6 +55,11 @@ python python\scripts\plot_navigation.py runs\sensors     # estimate error vs fi
 
 # Navigation consistency campaign (100 seeded runs): writes nees.csv and nis.csv
 .\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\nav_consistency.toml --monte-carlo 100 --out runs\mc
+
+# Closed-loop attitude control: a 2 deg pitch step, flown on the navigation estimate
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\attitude_step_realistic.toml --out runs\step
+python python\scripts\plot_run.py runs\step
+python python\scripts\control_margins.py --out runs\margins   # margin table, Bode and step plots
 ```
 
 Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the

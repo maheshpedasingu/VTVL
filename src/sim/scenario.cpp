@@ -179,6 +179,8 @@ VehicleParams load_vehicle(const TomlDocument& v) {
         n.accel_vrw = v.number("navigation.accel_vrw_m_s_sqrt_s");
         n.accel_bias_sigma = v.number("navigation.accel_bias_sigma_m_s2");
         n.accel_bias_rw = v.number("navigation.accel_bias_rw_m_s2_sqrt_s");
+        n.accel_scale_factor_sigma = v.number("navigation.accel_scale_factor_sigma");
+        n.accel_misalignment_sigma = v.number("navigation.accel_misalignment_sigma_rad");
         n.gyro_arw = v.number("navigation.gyro_arw_rad_sqrt_s");
         n.gyro_bias_sigma = v.number("navigation.gyro_bias_sigma_rad_s");
         n.gyro_bias_rw = v.number("navigation.gyro_bias_rw_rad_s_sqrt_s");
@@ -206,10 +208,42 @@ VehicleParams load_vehicle(const TomlDocument& v) {
                                n.gnss_horizontal_sigma_m, n.gnss_vertical_sigma_m, n.gnss_velocity_sigma_m_s,
                                n.init_position_sigma_m, n.init_velocity_sigma_m_s, n.init_tilt_sigma_rad,
                                n.init_heading_sigma_rad, n.accel_bias_sigma, n.gyro_bias_sigma,
-                               n.baro_bias_sigma_pa}) {
+                               n.baro_bias_sigma_pa, n.accel_scale_factor_sigma, n.accel_misalignment_sigma}) {
             // Strictly positive: a zero variance would make the filter certain of something.
             check(x > 0.0 && std::isfinite(x), v, "navigation.*", "noise and initial sigmas must be > 0");
         }
+    }
+    // Attitude control (flight software, Phase 6b).
+    {
+        auto& c = out.control;
+        c.pitch_yaw_natural_freq_rad_s = v.number("control.pitch_yaw_natural_freq_rad_s");
+        c.pitch_yaw_damping = v.number("control.pitch_yaw_damping");
+        c.roll_natural_freq_rad_s = v.number("control.roll_natural_freq_rad_s");
+        c.roll_damping = v.number("control.roll_damping");
+        c.thrust_filter_time_constant_s = v.number("control.thrust_filter_time_constant_s");
+        c.min_thrust_for_gimbal_n = v.number("control.min_thrust_for_gimbal_n");
+        for (const double x : {c.pitch_yaw_natural_freq_rad_s, c.pitch_yaw_damping, c.roll_natural_freq_rad_s,
+                               c.roll_damping, c.thrust_filter_time_constant_s, c.min_thrust_for_gimbal_n}) {
+            check(x > 0.0 && std::isfinite(x), v, "control.*", "gains, time constant and thrust floor must be > 0");
+        }
+        const auto u = v.number_array("control.table_usable_propellant_kg");
+        const auto m = v.number_array("control.table_mass_kg");
+        const auto x = v.number_array("control.table_x_cm_m");
+        const auto jr = v.number_array("control.table_j_roll_kg_m2");
+        const auto jt = v.number_array("control.table_j_transverse_kg_m2");
+        check(m.size() == u.size() && x.size() == u.size() && jr.size() == u.size() && jt.size() == u.size(), v,
+              "control.table_*", "all table columns must have the same length");
+        c.table.usable_propellant_kg = u;
+        for (std::size_t i = 0; i < u.size(); ++i) {
+            check(m[i] > 0.0 && x[i] > 0.0 && jr[i] > 0.0 && jt[i] > 0.0, v, "control.table_*",
+                  "mass, CoM and inertias must be positive");
+            c.table.points.push_back({m[i], x[i], jr[i], jt[i]});
+        }
+        check(c.table.valid(), v, "control.table_usable_propellant_kg",
+              "needs at least 2 entries, strictly increasing");
+        c.gimbal_limit_rad = out.engine.gimbal_limit_rad;
+        c.rcs_roll_moment_n_m = 2.0 * out.rcs.thrust_n * out.rcs.arm_m;
+        c.rcs_min_on_time_s = out.rcs.min_on_time_s;
     }
     // The vehicle file holds data for later phases (legs, RCS, geometry), so
     // unread keys are expected there. Only the scenario file is strict.
@@ -267,11 +301,11 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
     } else {
         check(false, doc, "sensors.mode", "must be \"ideal\" or \"realistic\"");
     }
-    // Optional: switch off the IMU scale-factor and misalignment errors, which the
-    // 16-state filter does not estimate (used for the NEES/NIS consistency gate).
-    if (doc.has("sensors.imu_scale_misalignment") && !doc.boolean("sensors.imu_scale_misalignment")) {
+    // Optional: switch off the GYRO scale-factor and misalignment errors, which the
+    // 19-state filter does not estimate (used for the NEES/NIS consistency gate).
+    // The accelerometer's are on: the filter estimates their axial part (P6-06).
+    if (doc.has("sensors.gyro_scale_misalignment") && !doc.boolean("sensors.gyro_scale_misalignment")) {
         auto& imu = s.vehicle.sensors.imu;
-        imu.accel.scale_factor_sigma = imu.accel.misalignment_sigma = 0.0;
         imu.gyro.scale_factor_sigma = imu.gyro.misalignment_sigma = 0.0;
     }
     // FSW-02: the ideal sensor copies ground truth, so it is allowed only with the
@@ -356,6 +390,12 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
     s.program.gimbal_step_per_cycle_rad = s.vehicle.engine.gimbal_rate_limit_rad_s *
                                           static_cast<double>(s.fsw_period_ticks) * static_cast<double>(s.tick_us) /
                                           1.0e6;
+    {
+        auto& c = s.vehicle.control;
+        c.period_s = static_cast<double>(s.fsw_period_ticks) * static_cast<double>(s.tick_us) / 1.0e6;
+        // A hair under one cycle of the rate limit, so rounding can never fail the rate check.
+        c.gimbal_step_per_cycle_rad = s.program.gimbal_step_per_cycle_rad * (1.0 - 1e-9);
+    }
     // Attitude and body rates are optional; the default is upright and at rest.
     s.initial.q_LB = world::upright_attitude();
     if (doc.has("initial_state.attitude_q_LB")) {
@@ -377,8 +417,30 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
     check(s.initial.r_L.z >= 0.0, doc, "initial_state.position_m", "z must not be below the ground (z >= 0)");
 
     // [flight_program]
-    check(doc.string("flight_program.type") == "open_loop_hop", doc, "flight_program.type",
-          "must be \"open_loop_hop\" (the only program so far)");
+    const std::string program_type = doc.string("flight_program.type");
+    if (program_type == "open_loop_hop") {
+        s.program_type = fsw::ProgramType::OpenLoopHop;
+    } else if (program_type == "attitude_hold_hop") {
+        s.program_type = fsw::ProgramType::AttitudeHoldHop;
+        check(!doc.has("flight_program.gimbal_pitch_deg") && !doc.has("flight_program.gimbal_yaw_deg") &&
+                  !doc.has("flight_program.rcs_on_time_s"),
+              doc, "flight_program.type", "attitude_hold_hop owns the gimbal and RCS: no test pulses");
+        if (doc.has("flight_program.attitude_step_deg")) {
+            const std::string axis = doc.string("flight_program.attitude_step_axis");
+            check(axis == "roll" || axis == "pitch" || axis == "yaw", doc, "flight_program.attitude_step_axis",
+                  "must be \"roll\", \"pitch\" or \"yaw\"");
+            s.attitude_step.axis = axis == "roll" ? 0 : axis == "pitch" ? 1 : 2;
+            s.attitude_step.angle_rad = doc.number("flight_program.attitude_step_deg") * std::numbers::pi / 180.0;
+            s.attitude_step.start_s = doc.number("flight_program.attitude_step_start_s");
+            s.attitude_step.end_s = doc.number("flight_program.attitude_step_end_s");
+            check(s.attitude_step.end_s >= s.attitude_step.start_s, doc, "flight_program.attitude_step_end_s",
+                  "must be >= attitude_step_start_s");
+            check(std::abs(s.attitude_step.angle_rad) <= 0.5, doc, "flight_program.attitude_step_deg",
+                  "must be within +/- 28.6 deg (0.5 rad): a test step, not a manoeuvre");
+        }
+    } else {
+        check(false, doc, "flight_program.type", "must be \"open_loop_hop\" or \"attitude_hold_hop\"");
+    }
     s.program.ignition_time_s = doc.number("flight_program.ignition_time_s");
     s.program.burn_duration_s = doc.number("flight_program.burn_duration_s");
     s.program.throttle = doc.number("flight_program.throttle");

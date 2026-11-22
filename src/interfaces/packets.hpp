@@ -78,6 +78,7 @@ struct SensorPacket {
     core::Vec3 v_L{};
     core::Quaternion q_LB{};
     core::Vec3 w_B{};
+    core::Vec3 specific_force_B{};  // (thrust + aero) / m, body axes [m/s^2]
     double propellant_kg{0.0};  // usable propellant [kg] (ideal and realistic: gauge value)
 };
 
@@ -86,9 +87,10 @@ enum class FlightPhase : int { PadHold = 0, Burn = 1, Coast = 2 };
 
 // Navigation telemetry: the flight software's estimate, sent down for logging
 // (requirement SEN-06). The simulation records it; it never feeds back into the
-// physics. Error state (16): dr(0..2) dv(3..5) dtheta(6..8, body) db_a(9..11)
-// db_g(12..14) db_baro(15).
-inline constexpr std::size_t kNavStates = 16;
+// physics. Error state (19): dr(0..2) dv(3..5) dtheta(6..8, body) db_a(9..11)
+// db_g(12..14) db_baro(15) dk_a(16..18): accelerometer error per unit of axial
+// specific force (x scale factor and the two misalignments into y and z).
+inline constexpr std::size_t kNavStates = 19;
 
 struct NisRecord {
     const char* sensor{""};  // "baro", "altimeter", "gnss"
@@ -107,6 +109,7 @@ struct NavTelemetry {
     core::Vec3 accel_bias_B{};
     core::Vec3 gyro_bias_B{};
     double baro_bias_pa{0.0};
+    core::Vec3 accel_axial_coupling{};  // k_a
     core::Matrix<kNavStates, kNavStates> P{};
     std::vector<NisRecord> nis;  // measurements processed in this cycle
 };

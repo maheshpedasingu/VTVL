@@ -19,6 +19,7 @@ constexpr std::size_t kTh = 6;
 constexpr std::size_t kBa = 9;
 constexpr std::size_t kBg = 12;
 constexpr std::size_t kBp = 15;
+constexpr std::size_t kKa = 16;
 
 // History length: longer than the largest measurement delay (GNSS 0.1 s) plus
 // the time a measurement waits for the IMU, on the 10 ms filter grid.
@@ -41,12 +42,14 @@ void inject_error(NominalState& x, const ErrorVector& d) {
     x.b_a = x.b_a + d.segment3(kBa);
     x.b_g = x.b_g + d.segment3(kBg);
     x.b_p += d.a[kBp];
+    x.k_a = x.k_a + d.segment3(kKa);
 }
 
 PropagationResult propagate_nominal(NominalState& x, const interfaces::ImuSample& s, const NavConfig& cfg) {
     const double dt = s.dt_s;
     const Vec3 w = (1.0 / dt) * s.delta_theta_B - x.b_g;
-    const Vec3 f = (1.0 / dt) * s.delta_v_B - x.b_a;
+    const double f_axial = s.delta_v_B.x / dt;  // measured axial specific force
+    const Vec3 f = (1.0 / dt) * s.delta_v_B - x.b_a - f_axial * x.k_a;
     const Mat3 r0 = core::to_rotation_matrix(x.q_LB);
     const core::Quaternion dq = core::from_rotation_vector(dt * w);
     x.q_LB = core::normalized(x.q_LB * dq);
@@ -60,6 +63,7 @@ PropagationResult propagate_nominal(NominalState& x, const interfaces::ImuSample
     out.F.set_block3(kR, kV, diag3(dt));
     out.F.set_block3(kV, kTh, -dt * (r0 * core::skew(f)));
     out.F.set_block3(kV, kBa, -dt * r0);
+    out.F.set_block3(kV, kKa, -(dt * f_axial) * r0);
     out.F.set_block3(kTh, kTh, core::transpose(core::to_rotation_matrix(dq)));
     out.F.set_block3(kTh, kBg, diag3(-dt));
     out.Q = StateMatrix::zero();
@@ -136,6 +140,9 @@ void Navigator::initialise(const interfaces::AlignmentSample& a) {
     p_.set_block3(kBa, kBa, diag3(cfg_.accel_bias_sigma * cfg_.accel_bias_sigma));
     p_.set_block3(kBg, kBg, diag3(cfg_.gyro_bias_sigma * cfg_.gyro_bias_sigma));
     p_(kBp, kBp) = cfg_.baro_bias_sigma_pa * cfg_.baro_bias_sigma_pa;
+    const double sf2 = cfg_.accel_scale_factor_sigma * cfg_.accel_scale_factor_sigma;
+    const double mis2 = cfg_.accel_misalignment_sigma * cfg_.accel_misalignment_sigma;
+    p_.set_block3(kKa, kKa, Mat3::diagonal(sf2, mis2, mis2));
     history_.clear();
     history_.push_back({t_, x_, StateMatrix::identity()});
     initialised_ = true;
@@ -292,6 +299,7 @@ interfaces::NavTelemetry Navigator::telemetry() const {
     n.accel_bias_B = x_.b_a;
     n.gyro_bias_B = x_.b_g;
     n.baro_bias_pa = x_.b_p;
+    n.accel_axial_coupling = x_.k_a;
     n.P = p_;
     n.nis = nis_;
     return n;

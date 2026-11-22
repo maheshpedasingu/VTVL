@@ -5,17 +5,22 @@
 //   q_true = q_hat (x) Exp(dtheta).
 //
 // Nominal state: r_L, v_L, q_LB, accelerometer bias b_a, gyro bias b_g (body),
-// barometer bias b_p. Error state (16): dr, dv, dtheta, db_a, db_g, db_p.
-// The baseline plan had 15 states; the barometer bias (1-sigma about 1.7 m of
-// altitude) was added because leaving it out makes the filter overconfident in
-// altitude (decision P5-08).
+// barometer bias b_p, axial coupling k_a. Error state (19): dr, dv, dtheta, db_a,
+// db_g, db_p, dk_a. The baseline plan had 15 states; the barometer bias (1-sigma
+// about 1.7 m of altitude) was added because leaving it out makes the filter
+// overconfident in altitude (P5-08); k_a was added in Phase 6b (P6-06) because
+// the accelerometer scale factor and misalignment act, on this vehicle, as an
+// error proportional to the AXIAL specific force:
+//   f_meas = f + b_a + k_a f_x,   k_a = (s_x, m_yx, m_zx)
+// which looks like a bias while thrust is steady and becomes wrong when it
+// changes (the overconfidence found in Phase 5b, P5-10).
 //
 // Propagation, per IMU sample (dv, dtheta over T):
-//   w = dtheta/T - b_g,  f = dv/T - b_a
+//   w = dtheta/T - b_g,  f = dv/T - b_a - k_a (dv_x/T)
 //   q <- q (x) Exp(w T);  a = 1/2 (R0 + R1) f + g(z);  r <- r + v T + a T^2/2;  v <- v + a T
-//   F = I + A T with  dr/dv = I,  dv/dtheta = -R0 [f]x,  dv/db_a = -R0,
+//   F = I + A T with  dr/dv = I,  dv/dtheta = -R0 [f]x,  dv/db_a = -R0,  dv/dk_a = -f_x R0,
 //                     dtheta/dtheta = Exp(w T)^T (exact),  dtheta/db_g = -I
-//   Q = diag(0, VRW^2 T, ARW^2 T, K_a^2 T, K_g^2 T, 0)
+//   Q = diag(0, VRW^2 T, ARW^2 T, K_a^2 T, K_g^2 T, 0, 0)
 //   (gravity gradient and the CoM-to-IMU lever arm are neglected.)
 //
 // Updates (gated by the normalised innovation squared, NIS, at 99.9 %):
@@ -55,6 +60,7 @@ using ErrorVector = core::Vector<kN>;
 struct NavConfig {
     // Sensor noise model assumed by the filter (may differ from the truth models).
     double accel_vrw{0.0}, accel_bias_sigma{0.0}, accel_bias_rw{0.0};
+    double accel_scale_factor_sigma{0.0}, accel_misalignment_sigma{0.0};  // initial sigma of k_a
     double gyro_arw{0.0}, gyro_bias_sigma{0.0}, gyro_bias_rw{0.0};
     double baro_noise_pa{0.0}, baro_bias_sigma_pa{0.0};
     double altimeter_noise_m{0.0}, altimeter_noise_per_metre{0.0}, altimeter_mount_x_m{0.0};
@@ -76,6 +82,7 @@ struct NominalState {
     core::Vec3 b_a{};
     core::Vec3 b_g{};
     double b_p{0.0};
+    core::Vec3 k_a{};
 };
 
 // ---- Building blocks, exposed so that each can be tested on its own ----------

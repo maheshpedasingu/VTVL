@@ -1,0 +1,45 @@
+# Closed-loop attitude step on the IDEAL test-mode sensor (Phase 6b, CTL-01).
+# The hop burn of hop_open_loop, with the attitude controller engaged. At 6 s the
+# reference pitches 2 deg about body y; at 10 s it returns to upright. With truth
+# attitude and rates the response isolates the controller, actuator and dynamics
+# from navigation errors; it is compared with the linear model in
+# python/tests/test_control.py. Truth access is flagged (FSW-02).
+schema_version = 1
+name = "attitude_step_ideal"
+vehicle_file = "../vehicles/h1.toml"   # relative to this file
+seed = 1
+
+[simulation]
+tick_us = 1000
+max_time_s = 200.0
+fsw_period_ticks = 10           # flight software at 100 Hz
+telemetry_period_ticks = 10     # telemetry at 100 Hz (to resolve the step response)
+event_time_tolerance_s = 1e-9
+truth_access = true             # REQUIRED for the ideal sensor (FSW-02)
+
+[sensors]
+mode = "ideal"
+
+[environment]
+gravity_model = "inverse_square"   # "none" | "constant" | "inverse_square"
+atmosphere_model = "ussa1976"     # "none" | "ussa1976"
+earth_radius_m = 6356766.0         # USSA-1976 effective radius r0 (baseline reference R-03)
+
+[engine_model]
+dynamics = "first_order"        # "instant" (ideal, for verification) | "first_order" (lag, delay)
+
+[initial_state]
+position_m = [0.0, 0.0, 0.0]
+velocity_m_s = [0.0, 0.0, 0.0]
+propellant_kg = 2500.0
+on_pad = true
+
+[flight_program]
+type = "attitude_hold_hop"
+ignition_time_s = 1.0
+burn_duration_s = 18.0
+throttle = 1.0
+attitude_step_axis = "pitch"
+attitude_step_deg = 2.0
+attitude_step_start_s = 6.0
+attitude_step_end_s = 10.0

@@ -33,6 +33,7 @@ ErrorVector difference(const NominalState& a, const NominalState& b) {
     d.set_segment3(9, b.b_a - a.b_a);
     d.set_segment3(12, b.b_g - a.b_g);
     d.a[15] = b.b_p - a.b_p;
+    d.set_segment3(16, b.k_a - a.k_a);
     return d;
 }
 
@@ -45,6 +46,7 @@ NominalState tilted_state() {
     x.b_a = {0.01, -0.02, 0.005};
     x.b_g = {1e-4, -2e-4, 5e-5};
     x.b_p = 12.0;
+    x.k_a = {2e-4, -3e-4, 1e-4};
     return x;
 }
 
@@ -53,6 +55,8 @@ NavConfig config() {
     c.accel_vrw = 8.3e-4;
     c.accel_bias_sigma = 0.01;
     c.accel_bias_rw = 1e-4;
+    c.accel_scale_factor_sigma = 3e-4;
+    c.accel_misalignment_sigma = 5e-4;
     c.gyro_arw = 4.4e-5;
     c.gyro_bias_sigma = 2.4e-5;
     c.gyro_bias_rw = 2e-6;
@@ -297,10 +301,12 @@ TEST(NavGate, OutlierIsRejectedAndLeavesTheEstimateUntouched) {
     const NominalState& xa = a.nav.state();
     const NominalState& xb = b.nav.state();
     const double ca[] = {xa.r_L.x, xa.r_L.y, xa.r_L.z, xa.v_L.x, xa.v_L.y, xa.v_L.z, xa.q_LB.w, xa.q_LB.x,
-                         xa.q_LB.y, xa.q_LB.z, xa.b_a.x, xa.b_a.y, xa.b_a.z, xa.b_g.x, xa.b_g.y, xa.b_g.z, xa.b_p};
+                         xa.q_LB.y, xa.q_LB.z, xa.b_a.x, xa.b_a.y, xa.b_a.z, xa.b_g.x, xa.b_g.y, xa.b_g.z, xa.b_p,
+                         xa.k_a.x, xa.k_a.y, xa.k_a.z};
     const double cb[] = {xb.r_L.x, xb.r_L.y, xb.r_L.z, xb.v_L.x, xb.v_L.y, xb.v_L.z, xb.q_LB.w, xb.q_LB.x,
-                         xb.q_LB.y, xb.q_LB.z, xb.b_a.x, xb.b_a.y, xb.b_a.z, xb.b_g.x, xb.b_g.y, xb.b_g.z, xb.b_p};
-    for (std::size_t i = 0; i < 17; ++i) {
+                         xb.q_LB.y, xb.q_LB.z, xb.b_a.x, xb.b_a.y, xb.b_a.z, xb.b_g.x, xb.b_g.y, xb.b_g.z, xb.b_p,
+                         xb.k_a.x, xb.k_a.y, xb.k_a.z};
+    for (std::size_t i = 0; i < 20; ++i) {
         EXPECT_NEAR(ca[i], cb[i], 0.0) << "component " << i;
     }
     for (std::size_t i = 0; i < vtvl::fsw::kN * vtvl::fsw::kN; ++i) {

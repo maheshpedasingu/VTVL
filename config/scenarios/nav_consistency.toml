@@ -1,7 +1,8 @@
 # Navigation consistency scenario (Phase 5b, NAV-02). The realistic-sensor hop
-# with the IMU scale-factor and misalignment errors switched OFF: the 16-state
+# with the GYRO scale-factor and misalignment errors switched OFF: the 19-state
 # filter does not estimate them, so the NEES/NIS gate tests the filter against
-# the error sources it models. Used by python/tests/test_navigation_campaign.py:
+# the error sources it models. The accelerometer errors are on (their axial part
+# is estimated, P6-06). Used by python/tests/test_navigation_campaign.py:
 #   vtvl_sim nav_consistency.toml --monte-carlo 100 --out DIR   (seeds 1..100)
 # There is no landing guidance or contact model yet: the run ends at ground
 # contact, and the impact speed is reported, not survived. That is expected
@@ -21,7 +22,7 @@ truth_access = false            # realistic sensors: no truth access (FSW-02)
 
 [sensors]
 mode = "realistic"
-imu_scale_misalignment = false   # not estimated by the filter (see header)
+gyro_scale_misalignment = false   # not estimated by the filter (see header)
 
 [environment]
 gravity_model = "inverse_square"   # "none" | "constant" | "inverse_square"

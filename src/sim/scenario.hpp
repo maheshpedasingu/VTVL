@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 
+#include "fsw/flight_software.hpp"
 #include "fsw/navigation.hpp"
 #include "fsw/open_loop_hop.hpp"
 #include "sensors/sensor_suite.hpp"
@@ -31,6 +32,9 @@ struct VehicleParams {
     // load_scenario from the rates and delays below, once tick_us is known.
     sensors::SensorParams sensors;
     fsw::NavConfig navigation;  // the filter's assumptions (flight software)
+    // Attitude controller gains and the flight software's mass-property table
+    // ([control]); the period, gimbal and RCS entries are filled in by load_scenario.
+    fsw::AttitudeControlConfig control;
     double imu_rate_hz{0.0}, imu_delay_s{0.0};
     double baro_rate_hz{0.0}, baro_delay_s{0.0};
     double altimeter_rate_hz{0.0}, altimeter_delay_s{0.0};
@@ -72,6 +76,12 @@ struct Scenario {
 
     VehicleParams vehicle;
     fsw::OpenLoopHopParams program;
+    fsw::ProgramType program_type{fsw::ProgramType::OpenLoopHop};
+    fsw::AttitudeStepParams attitude_step{};
+
+    [[nodiscard]] fsw::FlightSoftwareOptions fsw_options() const {
+        return {program_type, attitude_step, vehicle.control};
+    }
 };
 
 // Loads and validates. Throws ConfigError (from toml_subset.hpp) with the file,

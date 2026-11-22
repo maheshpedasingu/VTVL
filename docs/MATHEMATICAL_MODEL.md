@@ -652,12 +652,42 @@ correction, and checked on all three seed sets: all pass.
 **Accuracy (RMS over 100 runs, whole flight):** horizontal 0.31 m, vertical 0.15 m, velocity
 0.036 m/s, attitude 0.32 deg (mostly heading, which is unobservable in vertical flight).
 
-**With all IMU errors on (`hop_realistic_sensors`, 100 runs, reported, not gated):** accuracy is
-almost unchanged (vertical 0.16 m, velocity 0.040 m/s), but the filter is **overconfident**:
-ANEES 104 (ideal 16), velocity 9.8 (ideal 3), worst during shutdown (217). Under 15 m/s^2 of thrust a
-300 ppm scale factor looks like a 0.0045 m/s^2 bias; the filter learns a false bias and too
-much confidence in it. Before a controller relies on these covariances (Phase 6-7), either
-estimate the scale factors (more states) or add matching process noise (decision P5-10).
+**With all IMU errors on (`hop_realistic_sensors`, 100 runs, reported, not gated):** with the
+16-state filter, accuracy was almost unchanged (vertical 0.16 m, velocity 0.040 m/s), but the
+filter was **overconfident**: ANEES 104 (ideal 16), velocity 9.8 (ideal 3), worst during shutdown
+(217). Under 15 m/s^2 of thrust a 300 ppm scale factor looks like a 0.0045 m/s^2 bias; the filter
+learned a false bias and too much confidence in it (decision P5-10). Fixed in Phase 6b, see
+"Accelerometer axial coupling" below.
+
+### Accelerometer axial coupling (Phase 6b, decision P6-06)
+
+The true accelerometer output is f_meas = (I + S) M f + b_a + noise. On this vehicle the specific
+force is almost entirely axial (body x), so the scale and misalignment error reduces to its first
+column times f_x:
+
+    f_meas ~= f + b_a + k_a f_x,   k_a = ((I+S)M)[:,0] - e_x = (s_x, m_yx, m_zx)  (to first order)
+
+Three states k_a (constant, no process noise, initial sigma 300 ppm and 0.5 mrad) are added:
+
+    correction:  f = dv/T - b_a - k_a (dv_x/T)
+    Jacobian:    dv/dk_a = -T f_x R0,   Q_k = 0
+
+19 states in all. The truth for the NEES is the first column of the simulated (I + S)M minus e_x,
+so the new states are checked against the truth like the others. The other six terms of (I+S)M
+multiply the lateral specific force (aerodynamic, below 0.1 m/s^2) and are left unmodelled; the
+gyro scale and misalignment are also unmodelled: in this flight the body rates are near zero, and
+switching them on or off changes the errors by 1e-16 (checked). They will matter once the vehicle
+manoeuvres (Phase 6c onward): to be rechecked then.
+
+**Results (2026-11-22, 100 runs each):**
+
+| Campaign | ANEES full (19 dof) | position / velocity / attitude | Gated? |
+| --- | --- | --- | --- |
+| `nav_consistency` (gyro scale/misalignment off) | 18.75 in [17.29, 20.81] | 2.96 / 2.94 / 3.18 | Yes, all 17 tests pass |
+| `hop_realistic_sensors` (every IMU error on) | 18.75 (was 104 with 16 states) | 2.96 / 2.94 / 3.18 | Reported |
+
+Accuracy is unchanged: horizontal 0.31 m, vertical 0.16 m, velocity 0.037 m/s, attitude 0.32 deg.
+The covariance can now be relied upon by the controller and guidance.
 
 ### Tests and mutation checks
 
@@ -667,7 +697,8 @@ two delayed measurements, states within 1e-7, covariance within 2e-5 of scale); 
 rejected with the estimate untouched; GNSS dropout grows and then recovers the uncertainty;
 matrix library; flight-software atmosphere vs world atmosphere.
 
-Mutations (each must fail a test): delay mapping ignored; dv/dtheta sign; accelerometer bias
+Mutations (each must fail a test): dv/dk_a Jacobian block removed (Phase 6b; F vs finite
+differences fails, rows 3-5, column 16); delay mapping ignored; dv/dtheta sign; accelerometer bias
 random walk missing from Q; barometer bias missing from H; altimeter attitude Jacobian dropped;
 stored history not corrected. **All six detected.** Three of them (delay mapping, altimeter
 attitude term, history correction) were invisible to the 100-run campaign, because their effect
@@ -733,3 +764,116 @@ its gimbal command at the rate limit. The flight software must always do this.
 **Mutation checks:** thrust from the commanded instead of the actual gimbal; gimbal rate limit
 ignored; RCS gas not removed from the total mass; RCS firing with an empty tank; minimum on-time
 ignored; over-rate commands accepted. **All six detected.**
+
+## 13. Phase 6b: attitude control and allocation (model M-13)
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, FMA build; 2026-11-22).
+*Verified* once CI passes on the Phase 6b commit. Requirements: CTL-01 (attitude control on the
+quaternion error), CTL-02 (margins), CTL-03 (allocation with saturation priority), CTL-04
+(set-point interface).
+
+### Set-point interface (CTL-04)
+
+Guidance gives control an `AttitudeSetpoint` each cycle: reference attitude q_ref (body -> local),
+reference body rate, throttle, and an `engaged` flag. Control never chooses the trajectory and
+guidance never touches an actuator. Until Phase 6c, a stand-in program (`attitude_hold_hop`)
+supplies the set-point: the open-loop throttle schedule, upright attitude, and an optional test
+step about one body axis.
+
+### Control law (CTL-01)
+
+```
+q_e     = conj(q_ref) (x) q_hat                      body attitude error
+theta_e = rotation vector of q_e (short way, w_e >= 0)
+alpha   = -Kp theta_e - Kd (w_hat - w_ref)            per axis
+Kp = wn^2, Kd = 2 zeta wn;   pitch/yaw wn = 4 rad/s, zeta = 0.7;  roll wn = 2 rad/s, zeta = 0.7
+M_cmd   = J_hat alpha,  J_hat = diag(J_roll, J_t, J_t) from the flight-software table
+```
+
+The gains are in angular-acceleration units, so they stay constant while the inertia falls by
+27 %. Estimates used: q_hat from the navigation filter; w_hat = dtheta/T - b_g_hat from the latest
+IMU increment; f_x = (dv_x/T)(1 - k_x_hat) - b_ax_hat. In the ideal test mode (truth access,
+flagged) the packet's truth fields are used instead. A test checks that in realistic mode the
+controller's output does not change when the packet's truth fields are filled with nonsense
+(FSW-01).
+
+### Allocation (CTL-03)
+
+Pitch and yaw use the engine gimbal. With the convention of `world/rigid_body.hpp`:
+
+```
+M_y = -T x_cm sin(d_p),   M_z = -T x_cm sin(d_y) cos(d_p)
+sin(d_p) = -M_y / (T_hat x_cm_hat),   sin(d_y) = -M_z / (T_hat x_cm_hat cos d_p)
+T_hat = m_hat f_x, low-pass filtered (tau = 0.05 s)
+```
+
+Saturation priority: (1) if either axis would exceed the 6 deg limit, both are scaled by one
+factor, so the moment keeps its direction and loses size; (2) the step from the previous command
+is limited to one cycle of the 20 deg/s rate, again by one common factor, so the command always
+passes the rate check of FSW-03 (P6-02) and still points the right way. With the engine
+commanded off, or T_hat below 5 kN, the gimbal returns to centre: the accelerometer measures drag
+too (falling tail-first, drag points along +x_b), and must not be mistaken for thrust.
+
+Roll uses the RCS, pulse-width modulated inside each 10 ms cycle:
+`on = clamp(M_x / 60 N m * T, -T, T)`, and no firing if |on| < 5 ms (dead band). The dead band in
+roll angle is (60 N m * 5 ms / 10 ms) / (J_roll Kp_roll): **0.50 deg full, 0.85 deg empty**.
+
+### Linearised model and margins (CTL-02)
+
+Single transverse axis, loop broken at the gimbal command (python/vtvl/control_model.py, which
+reads only the vehicle file):
+
+```
+L(s) = kappa (Kd s + Kp) e^(-s tau) / [(tau_g s + 1)(s^2 + d s - a)]
+```
+
+| Term | Value and source |
+| --- | --- |
+| kappa = (T x_cm/J)_true / (T_hat x_cm_hat/J_hat) | Allocation gain error. T_hat = m f_x includes drag: kappa = T/(T - D) nose-first, T/(T + D) tail-first |
+| tau = 12 ms | IMU delay 2 ms + half the 10 ms IMU integration window + half the 10 ms command hold |
+| tau_g = 0.05 s | Gimbal lag (small signal; the rate limit is checked in the time domain) |
+| a = +-q S C_Na (x_cp - x_cm)/J_t | Aerodynamic stiffness: destabilising nose-first (cp ahead of the CoM), stabilising tail-first. PLACEHOLDER coefficients |
+| d = mdot (r_e^2 + R_e^2/4)/J_t | Jet damping (M-2) |
+
+Neglected: lateral thrust moving the CoM, gimbal inertia ("tail-wags-dog"), aerodynamic damping,
+slosh, bending, axis coupling. Margins are computed on a 200,001-point frequency grid; closed-loop
+stability is confirmed by the roots of 1 + L with a [3/3] Pade delay.
+
+Results (2026-11-22; `python scripts/control_margins.py`):
+
+| Condition | T x_cm/J [1/s^2] | kappa | a [1/s^2] | crossover [rad/s] | PM [deg] | GM [dB] | lower GM [dB] | delay margin [ms] |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Liftoff, full tank | 8.83 | 1.000 | 0 | 5.95 | 43.9 | 22.3 | - | 129 |
+| Max-q ascent (burnout of the reference hop, 3350 Pa) | 9.06 | 1.053 | +0.586 | 6.12 | 43.9 | 21.9 | 29.2 | 125 |
+| Minimum throttle, full tank | 2.96 | 1.000 | 0 | 5.95 | 43.8 | 22.3 | - | 128 |
+| Landing burn start, tail-first, 300 kg, 9000 Pa | 12.87 | 0.882 | -1.225 | 5.57 | 43.8 | 23.4 | - | 137 |
+| Landing, minimum throttle, near-empty | 4.80 | 0.998 | -0.006 | 5.94 | 43.8 | 22.4 | - | 129 |
+| Roll (RCS, average moment) | - | 1 | 0 | 3.09 | 63.0 | 33.3 | - | 357 |
+
+All meet CTL-02 (>= 6 dB, >= 30 deg). "Lower GM" is the gain reduction that would destabilise the
+aerodynamically unstable plant (Kp kappa / a). The margins barely change between conditions
+because the gains are scheduled through J_hat and T_hat; what changes is the authority:
+the largest angular acceleration is T x_cm sin 6 deg / J = 0.31 rad/s^2 at minimum throttle with a
+full tank, so an attitude error above about 1 deg saturates the gimbal there.
+
+### Closed-loop results (2026-11-22)
+
+| Case | Criterion | Result |
+| --- | --- | --- |
+| 2 deg pitch step, ideal sensor (`attitude_step_ideal`) vs the independent Python discrete-time loop (100 Hz, ZOH, gimbal lag and rate limit) | peak within 0.01 deg, time of peak within 0.03 s, 90 % rise time within 0.02 s | C++ 2.104 deg at 1.030 s, t90 0.680 s; Python 2.102 deg at 1.032 s, t90 0.680 s. Pass |
+| Same run | settled within 0.03 deg of 2 deg (8-10 s), back within 0.1 deg (12-19 s), no rejected commands | Pass. Residual 0.04 deg: the PD has no integral, and the aero moment at the 1.9 deg angle of attack left by the step needs a small trim |
+| 2 deg pitch step on realistic sensors (`attitude_step_realistic`) | within 0.3 deg of the reference (navigation tilt error ~0.1 deg plus the trim), no rejected commands | Pass |
+| 5 deg roll step with the RCS | within dead band + 0.9 deg (3 sigma heading) on the step and after it; gas used < 1 kg | Pass; 0.58 kg for both steps |
+
+**Not covered yet:** pitch and yaw control without thrust. After engine cutoff the vehicle has
+no pitch/yaw authority (the RCS acts in roll only), so the aerodynamic moment tilts it during the
+unpowered descent (6-8 deg at ground contact in these runs). Phase 7's landing burn restores
+authority; whether that is soon enough is a Phase 7 question.
+
+Mutations (each must fail a test): allocation sign flipped (3 tests fail, including the closed
+loop); per-axis clipping instead of direction-preserving scaling; no throttle gate on the thrust
+estimate; truth fields used in realistic mode; rate limit removed. **All five detected.**
+
+**Run time:** with telemetry written, `attitude_step_realistic` runs at 1.1e5 ticks/s (110x
+real time), `hop_realistic_sensors` at 1.4e5 ticks/s, the ideal closed loop at 4.7e5 ticks/s.
+The 19-state filter costs more than the 16-state one (matrix work grows as n^2 to n^3).

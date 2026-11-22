@@ -6,16 +6,17 @@ normalised estimation error squared (NEES) and normalised innovation squared (NI
 against chi-square bounds (Bar-Shalom, Li & Kirubarajan, Estimation with
 Applications to Tracking and Navigation, 2001, section 5.4).
 
-The scenario switches off the IMU scale-factor and misalignment errors, which the
-16-state filter does not estimate: consistency is tested for the error sources the
-filter models. (With them on, the filter is expected to be overconfident; that run
-is reported in MATHEMATICAL_MODEL.md, not gated.)
+The scenario switches off the GYRO scale-factor and misalignment errors, which the
+19-state filter does not estimate: consistency is tested for the error sources the
+filter models. The accelerometer scale-factor and misalignment errors are ON: the
+filter estimates their axial part k_a (P6-06). The full-error run with every IMU
+error on is reported in MATHEMATICAL_MODEL.md, not gated.
 
 Statistics and bounds
 ---------------------
 ANEES(t) = mean over N runs of NEES(t). If the filter is consistent, N * ANEES(t) is
 chi-square with N * n dof. Twelve statistics are tested together:
-  * time-mean ANEES of the full error (16 dof) and of position, velocity and
+  * time-mean ANEES of the full error (19 dof) and of position, velocity and
     attitude (3 dof each): 4 statistics;
   * time-mean ANEES of the full error in each of 5 flight segments (pad, burn,
     shutdown, coast, descent), so that a problem confined to one phase cannot
@@ -82,7 +83,7 @@ def test_every_run_produced_navigation_frames(campaign):
     assert np.unique(nees["run"]).size == N_RUNS
 
 
-@pytest.mark.parametrize("column,dof", [("nees", 16), ("nees_pos", 3), ("nees_vel", 3), ("nees_att", 3)])
+@pytest.mark.parametrize("column,dof", [("nees", 19), ("nees_pos", 3), ("nees_vel", 3), ("nees_att", 3)])
 def test_time_mean_anees_within_bounds(campaign, column, dof):
     nees, _ = campaign
     m = anees(nees, column).mean()
@@ -95,7 +96,7 @@ def test_time_mean_anees_within_bounds(campaign, column, dof):
 def test_full_anees_within_bounds_in_every_flight_segment(campaign, t0, t1, name):
     nees, _ = campaign
     m = anees(nees, "nees", t0, t1).mean()
-    lo, hi = bounds(N_RUNS, 16)
+    lo, hi = bounds(N_RUNS, 19)
     print(f"{name}: {m:.3f} in [{lo:.3f}, {hi:.3f}]")
     assert lo <= m <= hi
 

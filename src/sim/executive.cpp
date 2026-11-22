@@ -46,6 +46,9 @@ NavRecord nav_error(const interfaces::NavTelemetry& n, const world::VehicleState
     e.set_segment3(9, suite.imu_errors().accel_bias - n.accel_bias_B);
     e.set_segment3(12, suite.imu_errors().gyro_bias - n.gyro_bias_B);
     e.a[15] = suite.baro_bias_pa() - n.baro_bias_pa;
+    // True axial coupling: first column of (I + S) M, minus the unit vector.
+    const auto& am = suite.imu_errors().accel_matrix.m;
+    e.set_segment3(16, core::Vec3{am[0][0] - 1.0, am[1][0], am[2][0]} - n.accel_axial_coupling);
     r.nees = core::mahalanobis_squared(n.P, e);
     const auto block = [&](std::size_t i0) {
         core::Matrix<3, 3> p3;
@@ -93,7 +96,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     std::int64_t start_tick = 0;
     double target = 0.0;
 
-    fsw::FlightSoftware flight_software(sc.program, sc.vehicle.navigation);
+    fsw::FlightSoftware flight_software(sc.program, sc.vehicle.navigation, sc.fsw_options());
     // Recent truth states by tick, to score navigation frames (which refer to the
     // latest IMU sample, slightly in the past).
     std::deque<std::pair<std::int64_t, world::VehicleState>> truth_history;
@@ -169,7 +172,9 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
         // 1. Flight software cycle: sensor packet in, validated command out.
         if (tick % sc.fsw_period_ticks == 0) {
             const interfaces::SensorPacket packet =
-                realistic ? sensor_suite.packet(tick, t) : sensors::measure_ideal(tick, t, y, usable(y));
+                realistic ? sensor_suite.packet(tick, t)
+                          : sensors::measure_ideal(tick, t, y, usable(y),
+                                                   (1.0 / y.m_kg) * world::evaluate_forces(y, ctx).force_B);
             const fsw::FswOutput out = flight_software.step(packet);
             if (navigation != nullptr && out.nav.valid) {
                 const auto k = static_cast<std::int64_t>(std::llround(out.nav.t_s / h));

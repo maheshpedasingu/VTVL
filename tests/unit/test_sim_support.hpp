@@ -28,6 +28,8 @@ inline sim::Scenario h1_scenario() {
     n.accel_vrw = 8.3e-4;
     n.accel_bias_sigma = 0.01;
     n.accel_bias_rw = 1.0e-4;
+    n.accel_scale_factor_sigma = 3.0e-4;
+    n.accel_misalignment_sigma = 5.0e-4;
     n.gyro_arw = 4.4e-5;
     n.gyro_bias_sigma = 2.4e-5;
     n.gyro_bias_rw = 2.0e-6;

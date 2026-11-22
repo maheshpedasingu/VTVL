@@ -127,6 +127,8 @@ heading_sigma_rad = 5.0e-3             # about 0.3 deg
 accel_vrw_m_s_sqrt_s = 8.3e-4
 accel_bias_sigma_m_s2 = 0.01
 accel_bias_rw_m_s2_sqrt_s = 1.0e-4
+accel_scale_factor_sigma = 3.0e-4         # initial sigma of k_a (x): the IMU scale factor
+accel_misalignment_sigma_rad = 5.0e-4     # initial sigma of k_a (y, z): the IMU misalignment
 gyro_arw_rad_sqrt_s = 4.4e-5
 gyro_bias_sigma_rad_s = 2.4e-5
 gyro_bias_rw_rad_s_sqrt_s = 2.0e-6
@@ -145,6 +147,26 @@ init_heading_sigma_rad = 5.0e-3
 # (vtvl_sim --mass-properties). Linear interpolation error < 0.016 m.
 cm_table_usable_propellant_kg = [0.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1200.0, 1400.0, 1600.0, 1800.0, 2000.0, 2200.0, 2400.0]
 cm_table_x_m = [4.2890, 4.0478, 3.8659, 3.7272, 3.6210, 3.5400, 3.4786, 3.4331, 3.4005, 3.3785, 3.3653, 3.3597, 3.3603]
+
+# ---- Attitude control (flight software, Phase 6b, model M-13) -----------------------
+# Gains in angular-acceleration units (alpha = -wn^2 theta - 2 zeta wn w), so they do
+# not change with mass; the controller multiplies by the table inertia. Chosen from
+# the linearised model and checked at five flight conditions by
+# python/scripts/control_margins.py (>= 6 dB, >= 30 deg; CTL-02). Decision P6-07.
+[control]
+pitch_yaw_natural_freq_rad_s = 4.0
+pitch_yaw_damping = 0.7
+roll_natural_freq_rad_s = 2.0          # RCS: 60 N m full-on; dead band from the 5 ms minimum on-time
+roll_damping = 0.7
+thrust_filter_time_constant_s = 0.05   # low-pass on T_hat = m_hat f_x
+min_thrust_for_gimbal_n = 5000.0       # below this the gimbal is centred (no authority)
+# Mass properties vs USABLE propellant, from model M-7 (python/vtvl/vehicle_h1.py,
+# total propellant = usable + 100 kg residual). Full RCS gas.
+table_usable_propellant_kg = [0.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1200.0, 1400.0, 1600.0, 1800.0, 2000.0, 2200.0, 2400.0]
+table_mass_kg = [1620.0, 1820.0, 2020.0, 2220.0, 2420.0, 2620.0, 2820.0, 3020.0, 3220.0, 3420.0, 3620.0, 3820.0, 4020.0]
+table_x_cm_m = [4.2890, 4.0478, 3.8659, 3.7272, 3.6210, 3.5400, 3.4786, 3.4331, 3.4005, 3.3785, 3.3653, 3.3597, 3.3603]
+table_j_roll_kg_m2 = [504.5, 534.8, 565.0, 595.3, 625.5, 655.8, 686.0, 716.3, 746.5, 776.8, 807.0, 837.3, 867.5]
+table_j_transverse_kg_m2 = [15786.0, 16960.0, 17871.5, 18592.8, 19173.0, 19646.4, 20038.4, 20367.8, 20649.3, 20894.6, 21113.1, 21312.4, 21499.4]
 
 [rcs]
 thruster_force_n = 50.0

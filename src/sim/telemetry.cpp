@@ -111,14 +111,14 @@ CsvNavigation::CsvNavigation(std::ostream* estimates, std::ostream* nis, std::os
         *est_ << prefix
               << "t_s,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s,qw,qx,qy,qz,bax,bay,baz,bgx,bgy,bgz,b_baro_pa,"
                  "sig_x,sig_y,sig_z,sig_vx,sig_vy,sig_vz,sig_thx,sig_thy,sig_thz,sig_bax,sig_bay,sig_baz,"
-                 "sig_bgx,sig_bgy,sig_bgz,sig_b_baro\n";
+                 "sig_bgx,sig_bgy,sig_bgz,sig_b_baro,sig_kax,sig_kay,sig_kaz\n";
     }
     if (nis_ != nullptr) {
         *nis_ << prefix << "t_meas_s,sensor,nis,dof,accepted\n";
     }
     if (err_ != nullptr) {
         *err_ << prefix
-              << "t_s,ex,ey,ez,evx,evy,evz,ethx,ethy,ethz,ebax,ebay,ebaz,ebgx,ebgy,ebgz,eb_baro,"
+              << "t_s,ex,ey,ez,evx,evy,evz,ethx,ethy,ethz,ebax,ebay,ebaz,ebgx,ebgy,ebgz,eb_baro,ekax,ekay,ekaz,"
                  "nees,nees_pos,nees_vel,nees_att\n";
     }
 }
