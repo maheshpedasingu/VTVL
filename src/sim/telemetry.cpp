@@ -202,7 +202,7 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
             << td.outcome << "\", \"within_limits\": " << (td.within_limits ? "true" : "false") << "},\n";
     }
     {
-        const FaultSummary f = summarize_faults(sc.fault, res.events);
+        const FaultSummary f = summarize_faults(sc, res.events);
         out << "  \"fault\": {\"injected\": " << (f.injected ? "true" : "false") << ", \"type\": \"" << json_escape(f.type)
             << "\", \"sensor\": \"" << json_escape(sc.fault.sensor) << "\", \"axis\": \"" << json_escape(sc.fault.axis)
             << "\", \"start_s\": " << num(f.start_s) << ", \"end_s\": " << num(f.end_s)
@@ -214,7 +214,8 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
         for (std::size_t i = 0; i < f.responses.size(); ++i) {
             out << (i == 0 ? "" : ", ") << '"' << json_escape(f.responses[i]) << '"';
         }
-        out << "], \"false_alarms\": " << f.false_alarms << ", \"outcome\": \"" << res.termination << "\"},\n";
+        out << "], \"false_alarms\": " << f.false_alarms
+            << ", \"dispersion_detections\": " << f.dispersion_detections << ", \"outcome\": \"" << res.termination << "\"},\n";
     }
     out << "  \"events\": [";
     for (std::size_t i = 0; i < res.events.size(); ++i) {

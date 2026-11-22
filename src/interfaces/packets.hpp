@@ -62,6 +62,13 @@ struct SensorPacket {
     std::int64_t tick{0};    // simulation tick at which the packet was produced
     double t_s{0.0};         // flight-computer clock [s]
     bool valid{false};
+    // Link data (Phase 9a, requirement FM-07). seq counts sensor packets from 1; a
+    // gap means packets were lost, a repeat or a step back means a duplicate or
+    // out-of-order delivery. applied_command_seq is the actuator side's report of the
+    // last flight-software command it applied (0: none yet), so the flight software
+    // can measure command latency instead of inferring it.
+    std::uint64_t seq{0};
+    std::uint64_t applied_command_seq{0};
 
     // Realistic sensors (from_truth == false).
     ImuSample imu;
@@ -142,6 +149,11 @@ struct NavTelemetry {
 
 // What the flight computer asks the actuators to do.
 struct ActuatorCommand {
+    // Link data (Phase 9a, FM-07): seq counts commands from 1 (0: not from the flight
+    // software, e.g. the initial engine-off command); sensor_seq is the sensor packet
+    // the command answers.
+    std::uint64_t seq{0};
+    std::uint64_t sensor_seq{0};
     double throttle{0.0};  // 0 = engine off; otherwise in [throttle_min, throttle_max]
     // Engine gimbal deflections [rad], each within +/- the vehicle's gimbal limit.
     // Convention in src/world/rigid_body.hpp (nozzle axis = Rz(yaw) Ry(pitch) x_b).

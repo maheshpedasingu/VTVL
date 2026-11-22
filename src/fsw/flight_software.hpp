@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <iterator>
 #include <numbers>
@@ -87,7 +88,77 @@ public:
         nav_.set_bridge_imu_gaps(monitoring_);
     }
 
+    // One cycle. Link checks first (Phase 9a, FM-07), then the programs; every
+    // command leaves numbered and tagged with the packet it answers.
     [[nodiscard]] FswOutput step(const interfaces::SensorPacket& packet_in) {
+        FswOutput out;
+        if (!check_link(packet_in, out.events)) {
+            // Duplicate or out-of-order packet: discarded, nothing runs; the last command
+            // is repeated (same sequence number), so the actuators simply hold it.
+            out.command = last_command_;
+            return out;
+        }
+        FswOutput inner = run(packet_in);
+        out.events.insert(out.events.end(), std::make_move_iterator(inner.events.begin()),
+                          std::make_move_iterator(inner.events.end()));
+        inner.events = std::move(out.events);
+        inner.command.seq = ++command_seq_;
+        inner.command.sensor_seq = packet_in.seq;
+        last_command_ = inner.command;
+        return inner;
+    }
+
+private:
+    // Link checks (FM-07). A packet without link data (seq 0, e.g. a unit test calling
+    // step directly) is accepted as it is. Returns false for a packet to discard.
+    bool check_link(const interfaces::SensorPacket& p, std::vector<std::string>& events) {
+        char buf[160];
+        if (p.seq != 0) {
+            if (last_sensor_seq_ != 0 && p.seq <= last_sensor_seq_) {
+                if (monitoring_) {
+                    std::snprintf(buf, sizeof buf,
+                                  "fault_detected: link_order: sensor packet %llu after %llu (duplicate or out of "
+                                  "order)",
+                                  static_cast<unsigned long long>(p.seq),
+                                  static_cast<unsigned long long>(last_sensor_seq_));
+                    events.emplace_back(buf);
+                    events.emplace_back("fault_response: packet discarded, last command held");
+                }
+                return false;
+            }
+            if (last_sensor_seq_ != 0 && p.seq > last_sensor_seq_ + 1 && monitoring_) {
+                std::snprintf(buf, sizeof buf, "fault_detected: link_loss: %llu sensor packets lost before %llu",
+                              static_cast<unsigned long long>(p.seq - last_sensor_seq_ - 1),
+                              static_cast<unsigned long long>(p.seq));
+                events.emplace_back(buf);
+                link_gap_reported_ = true;  // the IMU gap that follows is explained already
+            }
+            last_sensor_seq_ = p.seq;
+        }
+        // Command latency: the actuators report the last command they applied. Applied
+        // at once, it is the last one sent; behind for several cycles, commands are late.
+        if (monitoring_ && command_seq_ > 0 && p.applied_command_seq != 0) {
+            const std::uint64_t lag = command_seq_ > p.applied_command_seq ? command_seq_ - p.applied_command_seq : 0;
+            latency_streak_ = lag >= 1 ? latency_streak_ + 1 : 0;
+            if (latency_streak_ >= options_.monitor.command_latency_cycles && !latency_reported_) {
+                latency_reported_ = true;
+                std::snprintf(buf, sizeof buf,
+                              "fault_detected: command_latency: actuators %llu command(s) behind (about %.3f s) for %d "
+                              "cycles",
+                              static_cast<unsigned long long>(lag),
+                              static_cast<double>(lag) * options_.monitor.fsw_period_s, latency_streak_);
+                events.emplace_back(buf);
+                events.emplace_back("fault_response: none available (the delay is in the command path)");
+            } else if (latency_reported_ && lag == 0) {
+                latency_reported_ = false;
+                events.emplace_back("fault_cleared: command_latency: actuators up to date");
+            }
+        }
+        return true;
+    }
+
+    // The programs, on a packet that passed the link checks.
+    [[nodiscard]] FswOutput run(const interfaces::SensorPacket& packet_in) {
         FswOutput out;
         interfaces::SensorPacket packet = packet_in;
         if (monitoring_) {
@@ -230,7 +301,9 @@ public:
             mi.throttle_cmd = out.command.throttle;
             mi.gimbal_pitch_cmd_prev = last_gimbal_pitch_cmd_;
             mi.gimbal_yaw_cmd_prev = last_gimbal_yaw_cmd_;
-            if (monitor_.check_engine(mi, out.events) == MonitorAction::ScaleThrust) {
+            // Like the gimbal check below, the engine check compares the response with
+            // prompt commands, so it is held while the commands are known to be late.
+            if (!latency_reported_ && monitor_.check_engine(mi, out.events) == MonitorAction::ScaleThrust) {
                 const double k = std::clamp(monitor_.thrust_ratio(), 0.5, 1.0);
                 guidance_.set_thrust_scale(k);
                 if (!engine_response_logged_) {
@@ -240,7 +313,10 @@ public:
                     out.events.emplace_back(buf);
                 }
             }
-            if (monitor_.check_gimbal(packet, mi, out.events) == MonitorAction::GimbalFault) {
+            // The gimbal check compares the readback with prompt commands; while the
+            // commands are known to be late (FM-07) it would report the delay as an
+            // actuator fault, so it waits until they are up to date again.
+            if (!latency_reported_ && monitor_.check_gimbal(packet, mi, out.events) == MonitorAction::GimbalFault) {
                 out.events.emplace_back("fault_response: none available (no redundant gimbal actuator)");
             }
         }
@@ -267,13 +343,14 @@ private:
             if (nav_.last_gap_s() > 1.5 * options_.monitor.imu_period_s) {
                 // Normally the dropout check has reported it already; a gap the flight
                 // computer could not see while it happened (it did not run) is reported now.
-                if (!monitor_.imu_lost_reported()) {
+                if (!monitor_.imu_lost_reported() && !link_gap_reported_) {
                     std::snprintf(buf, sizeof buf, "fault_detected: data_gap: no imu data for %.3f s",
                                   nav_.last_gap_s());
                     events.emplace_back(buf);
                 }
                 monitor_.clear_imu_lost_reported();
             }
+            link_gap_reported_ = false;
             std::snprintf(buf, sizeof buf, "fault_response: imu gap of %.3f s bridged with the last sample",
                           nav_.last_gap_s());
             events.emplace_back(buf);
@@ -324,6 +401,13 @@ private:
     double last_gimbal_pitch_cmd_{0.0}, last_gimbal_yaw_cmd_{0.0};
     double last_throttle_{0.0};
     double cutoff_t_{-1.0};
+    // Link state (Phase 9a).
+    std::uint64_t last_sensor_seq_{0};
+    std::uint64_t command_seq_{0};
+    interfaces::ActuatorCommand last_command_{};
+    int latency_streak_{0};
+    bool latency_reported_{false};
+    bool link_gap_reported_{false};
 };
 
 }  // namespace vtvl::fsw

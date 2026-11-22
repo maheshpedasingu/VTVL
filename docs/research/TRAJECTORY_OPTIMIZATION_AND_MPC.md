@@ -161,6 +161,22 @@ The 5 m was chosen (P8-03) to stop a navigation-in-the-loop attitude oscillation
 runs above show none at 3 m, but the change needs the user's decision and a fuller campaign
 (dispersions, faults).
 
+**Correction (decision review, 2026-11-22).** The fuller campaign changes the conclusion for the
+faster options. C++ 6-DoF, realistic sensors, 90 flights per option: 30 still air, 20 at 6 m/s
+wind, 20 at 9 m/s, 20 with a weak engine and high drag (`isp_scale = 0.9`, `cd_scale = 1.3`).
+Worst values over all 90 flights; propellant is the mean usable propellant left at touchdown.
+
+| Terminal phase | Within limits | Left at touchdown vs 5 m / 0.8 m/s | Worst vertical / horizontal | Max compression |
+| --- | --- | --- | --- | --- |
+| 5 m at 0.8 m/s (a) | 90/90 | - | 0.79 / 0.49 m/s | 0.102 m |
+| 3 m at 0.8 m/s (b) | 90/90 | +27 to +34 kg | 0.78 / 0.79 m/s (weak engine) | 0.103 m |
+| 3 m at 1.2 m/s (c) | 72/90 (2/20 weak engine) | +39 to +47 kg | 1.22 / 1.19 m/s | 0.128 m |
+| 2 m at 1.5 m/s (d) | 70/90 (0/20 weak engine) | +50 to +60 kg | 1.83 / 1.75 m/s | 0.134 m |
+
+So (c) and (d) are rejected, and (b) keeps every flight within limits but its horizontal margin
+with the weak engine falls from 0.70 m/s to 0.21 m/s. Decision P8-13 (approved 2026-11-22): keep
+(a) through Phase 9; revisit (b) afterwards against the criteria recorded in DECISIONS.md.
+
 ### 5.4 Computation (this sandbox's CPU, Python + HiGHS)
 
 | Task | Time |

@@ -1518,3 +1518,84 @@ A shrinking-horizon MPC built on it gives -2.8 % (Linux) to +4 % (Windows) prope
 that the current law tolerates. A lower or faster terminal phase (3 m at 0.8 or 1.2 m/s)
 saves 28-42 kg (10-15 %) in the C++ 6-DoF simulation with every flight within limits.
 
+
+## 21. Phase 9a: messages across the flight-computer boundary, and link checks (model M-20)
+
+Phase 9 moves the flight software into its own process (software in the loop, SIL). Phase 9a
+prepares that move inside the existing program: everything that crosses the boundary is now a
+numbered message in a fixed byte format, and the flight software checks the link (requirement
+FM-07, decision record of 2026-11-22). Decisions P9-01 to P9-05.
+
+### Message format (`src/interfaces/wire.hpp`)
+
+One frame per message: magic `VTVL`, format version (1), type (1 sensor packet, 2 actuator
+command), payload length n, the payload, and a CRC-32 (IEEE 802.3 polynomial, as zlib) over
+everything before it. Integers are little-endian whatever the host; a double travels as its
+IEEE-754 bit pattern, so -0.0, NaN payloads and infinities arrive bit for bit. Fields are written
+in declaration order. A sensor packet frame is 468 bytes, a command frame 68.
+
+A receiver rejects, with a reason, a frame that is too short, has the wrong magic, version, type or
+length, fails the CRC, holds a bool other than 0 or 1, has bytes left over, or names an unknown
+flight phase. It never reads past the buffer.
+
+In this phase the executive encodes every sensor packet and decodes it before the flight software
+sees it, and does the same with every command on the way back (a loopback). With seq numbers added,
+the outputs of five reference scenarios (`hop_open_loop`, `hop_realistic_sensors`, `guided_hop`,
+`guided_landing`, `guided_landing_engine_fault`) are **byte-identical** to Phase 8 (telemetry,
+navigation, NIS, measurements and run.json apart from the commit id): the wire format adds nothing
+and loses nothing (precondition of FM-12).
+
+### Link data and checks (FM-07)
+
+| Field | Set by | Meaning |
+| --- | --- | --- |
+| `SensorPacket.seq` | sensor side | 1, 2, 3 ... per flight-software cycle; a lost packet keeps its number |
+| `SensorPacket.applied_command_seq` | actuator side | last command the actuators applied (0: none yet) |
+| `ActuatorCommand.seq` | flight software | 1, 2, 3 ... per command sent |
+| `ActuatorCommand.sensor_seq` | flight software | the packet the command was computed from |
+
+The flight software, before anything else in a cycle:
+
+- seq <= last seq received: **duplicate or out of order**. `link_order` detected; the packet is
+  discarded and the last command repeated with its own number, so the actuators hold it.
+- seq > last + 1: **lost packets**. `link_loss: N sensor packets lost before seq` (N = gap - 1).
+  The IMU gap that follows is bridged as before (P8-09) and no longer reported separately as
+  `data_gap`.
+- Latency: lag = (last command sent) - (applied_command_seq). Nominally 0, because the actuators
+  apply a command in the cycle it is sent and the next packet reports it. Lag >= 1 for 3 cycles in a
+  row: `command_latency`, reported once with the lag in commands and seconds; lag back to 0:
+  `fault_cleared: command_latency`. While latency is declared the engine and gimbal checks are
+  held, because both compare the vehicle's response with commands they assume are prompt.
+
+A command the validator rejects is still the actuator side's answer to that command: it keeps the
+command's numbers (with the last valid values, as before).
+
+### Results (realistic sensors, still air, `guided_landing.toml`, 10 seeds per case)
+
+Only the link cases changed; every other case of section 19 is unchanged (the link checks are
+silent without a link fault: no link event in any fault-free flight).
+
+| Fault | Detected (latency) | Classification | Within limits, monitor on | off |
+| --- | --- | --- | --- | --- |
+| Commands 50 ms late | 10/10 (0.08 s) | command_latency (was actuator_degraded at 22 s) | 10/10 | 10/10 |
+| Commands 200 ms late | 10/10 (0.23 s) | command_latency (was actuator_degraded at 4.4-5.7 s) | 0/10 | 0/10 |
+| Sensor packets lost 0.2 s | 10/10 (0.20 s) | link_loss (was data_gap) | 10/10 | 7/10 |
+| Sensor packets lost 1 s | 10/10 (1.00 s) | link_loss (was data_gap) | 10/10 | 0/10 |
+
+The command-latency detection time counts from the fault's start at t = 0: the first late command
+reaches the actuators after the delay, and 3 cycles later the lag is declared (0.05 + 0.03 s).
+Commands 200 ms late are still not tolerated: detecting latency does not remove it.
+
+**Limitation.** With the engine and gimbal checks held during latency, an engine or gimbal fault
+that starts while commands are late is not detected. One fault per scenario (P8-07) keeps this out
+of the campaign; comparing the response with the command actually applied (the actuators report
+which one) would remove the limitation and is left for Phase 9c.
+
+Tests: 10 C++ (`test_phase9a_link.cpp`: CRC check value; bit-exact round trip of a packet with
+-0.0, a NaN payload, infinity and denormals; the fixed byte layout of a command; nine kinds of
+malformed frame (every truncation among them); rejected command keeps its numbers; numbering, discarding and loss in the flight
+software; latency from the applied sequence; end-to-end latency at 50 and 200 ms; no link event
+without a fault), 1 C++ updated (packet loss now `link_loss`), Python campaign expectations updated.
+Mutations: eight (lost packets not numbered; old packets not discarded; gimbal or engine check not
+held; a decoded field lost; CRC not checked; latency threshold 1 cycle; validator drops the
+numbers). **All eight detected.**

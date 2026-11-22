@@ -76,6 +76,7 @@ class Flight:
     classification: str
     responses: list[str]
     false_alarms: int
+    dispersion_detections: int = 0
 
 
 def scenario_text(fault: str, monitor: bool, seed: int) -> str:
@@ -96,7 +97,7 @@ def fly(sim: Path, case: str, monitor: bool, seed: int, work: Path) -> Flight:
     return Flight(case, monitor, seed, m["termination"], bool(td["within_limits"]),
                   float(td["miss_distance_m"]) if td["occurred"] else float("nan"), bool(f["detected"]),
                   float(f["detection_latency_s"]), f["classification"].split(":")[0], f["responses"],
-                  int(f["false_alarms"]))
+                  int(f["false_alarms"]), int(f.get("dispersion_detections", 0)))
 
 
 def campaign(sim: Path, seeds: range, cases: list[str] | None = None) -> list[Flight]:
@@ -135,3 +136,4 @@ if __name__ == "__main__":
     result = campaign(exe, range(1, n + 1))
     print(table(result))
     print(f"\nfalse alarms (detections before the fault): {sum(f.false_alarms for f in result)}")
+    print(f"correct detections of a dispersed engine: {sum(f.dispersion_detections for f in result)}")

@@ -51,6 +51,10 @@ public:
             out.reason = why;
             out.command = last_valid_;
             out.command.phase = in.phase;  // the phase report is information, not an actuator value
+            // Link data (Phase 9a): this is the actuator side's answer to command `in`
+            // (it holds the last valid values), so it reports in's sequence numbers.
+            out.command.seq = in.seq;
+            out.command.sensor_seq = in.sensor_seq;
             return out;
         }
         out.command = in;

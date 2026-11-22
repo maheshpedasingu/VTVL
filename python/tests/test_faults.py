@@ -40,10 +40,10 @@ EXPECTED = {
     "engine 90 % from launch": ("engine_underperformance", "all"),
     "gimbal pitch stuck (landing burn)": ("actuator_stuck", "none"),  # single actuator
     "gimbal pitch at 25 % rate": ("actuator_degraded", "none"),
-    "commands 50 ms late": ("actuator_degraded", "all"),
-    "commands 200 ms late": ("actuator_degraded", "none"),
-    "sensor packets lost 0.2 s": ("data_gap", "all"),
-    "sensor packets lost 1 s": ("data_gap", "all"),
+    "commands 50 ms late": ("command_latency", "all"),       # Phase 9a: measured (FM-07)
+    "commands 200 ms late": ("command_latency", "none"),
+    "sensor packets lost 0.2 s": ("link_loss", "all"),       # Phase 9a: sequence gap
+    "sensor packets lost 1 s": ("link_loss", "all"),
     "leg switch closes in flight": ("leg_switch_implausible", "all"),
     "navigation corrupted 10 m (test hook)": ("estimator_divergence", "all"),
 }
@@ -87,3 +87,23 @@ def test_no_false_alarm_without_a_fault(sim_exe, repo_root, tmp_path):
     assert int(r["false_alarms"].sum()) == 0
     assert set(r["fault_class"]) == {"none"}
     assert np.all(r["td_within_limits"] == 1)
+
+
+@pytest.mark.slow  # 5 flights
+def test_weak_engine_detection_is_not_a_false_alarm(sim_exe, repo_root, tmp_path):
+    """Review 2026-11-22: a TRUE engine 10 % weak (below the 0.92 threshold) is correctly
+    detected without an injected fault; it is counted apart from false alarms."""
+    base = (repo_root / "config/scenarios/guided_landing.toml").read_text()
+    base = base.replace('vehicle_file = "../vehicles/h1.toml"',
+                        f'vehicle_file = "{(repo_root / "config/vehicles/h1.toml").as_posix()}"')
+    if "[truth_dispersion]" in base:
+        base = base.replace("[truth_dispersion]", "[truth_dispersion]\nisp_scale = 0.9", 1)
+    else:
+        base += "\n[truth_dispersion]\nisp_scale = 0.9\n"
+    scen = tmp_path / "weak.toml"
+    scen.write_text(base)
+    subprocess.run([str(sim_exe), str(scen), "--monte-carlo", "5", "--out", str(tmp_path / "o")],
+                   check=True, capture_output=True, text=True)
+    r = np.genfromtxt(tmp_path / "o" / "runs.csv", delimiter=",", names=True, dtype=None, encoding=None)
+    assert int(r["false_alarms"].sum()) == 0
+    assert np.all(r["dispersion_detections"] >= 1)

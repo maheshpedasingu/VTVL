@@ -423,7 +423,8 @@ TEST(Phase8cFaults, PacketLossIsBridged) {
     for (const auto& e : r.events) {
         EXPECT_FALSE(e.t_s > 25.0 + 1e-9 && e.t_s < 26.0 - 1e-9 && e.name.rfind("guidance", 0) == 0);
     }
-    EXPECT_TRUE(has_event(r, "fault_detected: data_gap"));
+    EXPECT_TRUE(has_event(r, "fault_detected: link_loss: 100 sensor packets lost"));  // Phase 9a (FM-07)
+    EXPECT_FALSE(has_event(r, "fault_detected: data_gap"));  // explained by the link check
     EXPECT_TRUE(has_event(r, "bridged"));
     EXPECT_TRUE(r.touchdown.within_limits);
 }
@@ -443,4 +444,18 @@ TEST(Phase8cFaults, FaultSummary) {
     EXPECT_NEAR(s.latency_s(), 0.52, 1e-12);
     EXPECT_TRUE(s.classification == "dropout: no gnss sample");
     EXPECT_TRUE(s.responses.size() == 1);
+}
+
+// Decision review 2026-11-22: an engine detection with no injected fault is correct when
+// the TRUE engine is dispersed below the monitor threshold, and is not a false alarm.
+TEST(Phase8cFaults, DispersedEngineDetectionIsNotAFalseAlarm) {
+    const vtvl::sim::FaultSpec none{};
+    const std::vector<vtvl::sim::SimEvent> ev{{"fault_detected: engine_underperformance: thrust 0.900", 12.0},
+                                               {"fault_detected: dropout: no gnss sample", 20.0}};
+    const auto weak = vtvl::sim::summarize_faults(none, ev, 0.90, 0.92);
+    EXPECT_TRUE(weak.dispersion_detections == 1);
+    EXPECT_TRUE(weak.false_alarms == 1);  // the dropout is still a false alarm
+    const auto nominal = vtvl::sim::summarize_faults(none, ev, 1.0, 0.92);
+    EXPECT_TRUE(nominal.dispersion_detections == 0);
+    EXPECT_TRUE(nominal.false_alarms == 2);
 }

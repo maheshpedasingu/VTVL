@@ -51,6 +51,9 @@ struct FaultMonitorConfig {
     double stale_factor{3.0};
     // Innovation-gate rejections in a row that declare a sensor inconsistent.
     int gnss_reject_streak{3}, baro_reject_streak{5}, altimeter_reject_streak{5};
+    // Link (Phase 9a, FM-07): cycles in a row with the actuators' applied command at
+    // least one command behind before command latency is declared.
+    int command_latency_cycles{3};
     // Engine.
     double mass_flow_max_kg_s{0.0}, isp_vacuum_s{0.0}, nozzle_exit_area_m2{0.0};
     double throttle_time_constant_s{0.0}, throttle_slew_rate_per_s{0.0}, ignition_delay_s{0.0};

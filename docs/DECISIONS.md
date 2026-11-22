@@ -231,3 +231,77 @@ the optimiser and the closed-loop comparison; C++ 6-DoF for the terminal-phase c
 | P8-13 | Terminal descent (for the user to choose) | (a) keep 5 m at 0.8 m/s; (b) 3 m at 0.8 m/s: +28 kg left at touchdown; (c) 3 m at 1.2 m/s: +41 kg | 2 m at 1.5 m/s (vertical touchdown up to 1.9 m/s of the 2.0 limit: too little margin) | The terminal phase is a quarter of the landing propellant. (b) and (c) landed within limits in every C++ flight run (30 still air, 20 at 6 m/s each), horizontal margin smaller (0.37 / 0.55 m/s of 1.0). Needs a fuller campaign before adoption; it changes accepted P8-03 values |
 | P8-14 | Offline optimal-landing tool | `vtvl.pdg` (LP with a polyhedral thrust cone, SciPy HiGHS) kept as a research and mission-design tool, with its tests | Add a second-order cone solver (e.g. as a Python dependency) | No new dependency; the approximation error (0.07 % thrust) is far below the effects studied. A cone solver can replace the LP if the tool goes beyond research |
 
+
+## 2026-11-22 - Decision review before Phase 9 (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-22 ("Approve all as written"; license: MIT), on the
+decision review "VTVL decision review: closing Phase 8 before Phase 9" (Claude Docs). **Recorded
+by:** Claude (AI assistant). This entry supersedes the status of the entries listed below; their
+original text above is kept unchanged. Numbers come from the model, with placeholder vehicle data.
+
+### Status
+
+| IDs | New status | Conditions or amendments |
+| --- | --- | --- |
+| P8-05 | Approved | Requirement FM-10 (event when the cosine floor is active) |
+| P8-06 | Approved | Keep the leg and nozzle geometry; clearance criteria CG-1, CG-2 below; landing-mass envelope added to P7-03 |
+| P8-07 to P8-11 | Approved | Phase 9 requirements FM-01 to FM-12 below are conditions of approval |
+| P8-12 | Approved | No convex guidance or MPC in the flight software; revisit for large diverts (Phase 11+) |
+| P8-13 | Approved: option (a) | Keep 5 m at 0.8 m/s through Phase 9. (c) and (d) rejected. (b) to be revisited after Phase 9 against criterion TD-1 below. The P8-13 row's statement that (b) and (c) always landed within limits is **corrected**: over 90 flights (c) landed 72/90 and (d) 70/90 (research note section 5.3, correction) |
+| P8-14 | Approved | - |
+| P5-07 | Approved | FSW-01 now reads: the flight software outputs actuator commands and a one-way telemetry message that the simulation logs and never feeds back |
+| P6-06 to P6-12, P6-14 | Approved | P6-06: re-check gyro scale terms when a manoeuvring mission appears |
+| P6-13 | Approved, amended | The landing reserve is a scenario value (1200 kg in the hop scenarios, 900 kg in the landing scenarios), enforced at ascent cutoff |
+| P7-01, P7-02, P7-04, P7-05, P7-07 | Approved | - |
+| P7-03 | Approved, amended | Touchdown limits apply within a landing-mass envelope of at most 1400 kg usable propellant at touchdown (the limit corner bottoms out the legs from about 1600 kg); a landing verdict also requires engine cutoff (FM-06) |
+| P7-06 | Superseded in part | By P8-03 (design throttle 0.70, 5 m terminal phase, half bandwidth near the ground) and P8-11 (deceleration floor, tilt re-cap) |
+| P7-08 | Approved, amended | A switch closing in flight is handled (P8-09); a switch that never closes is not yet handled: FM-06 |
+| P1-05 | Approved: MIT | `LICENSE` added, copyright Mahesh Pedasingu |
+
+### Phase 9 fault-management requirements (conditions of P8-07 to P8-11)
+
+| ID | Requirement | Verification |
+| --- | --- | --- |
+| FM-01 | The fault monitor runs inside the flight software and uses only interface messages (sensor packets, its own commands, actuator readback) and design data; never truth or the fault configuration | Isolation test (as V-14) extended to the monitor |
+| FM-02 | Detection classes and criteria as P8-08, with measured latencies as the bound: dropout within 3 sample periods + one FSW period (0.04 s IMU, 0.13 to 0.14 s baro and altimeter, 0.52 s GNSS); numerical at once; engine underperformance within 0.75 s of a settled burn | Fault campaign in SIL: latency per case within 10 % of the Phase 8c values |
+| FM-03 | Responses as P8-09; no abort in flight on any detection | Same campaign: outcome per case identical to Phase 8c |
+| FM-04 | Every detection, response and clearance is a timestamped event in the one-way telemetry (P5-07) | Events present in telemetry; run.json fault record reproduces |
+| FM-05 | No false alarm in fault-free flights: at least 110 flights covering still air, 6 and 9 m/s wind, engine +/-5 %, drag x1.3. A truly weak engine (10 %) is a correct detection and is recorded as such | Campaign; the fault record compares detections with truth (`dispersion_detections`, below) |
+| FM-06 | Touchdown when the leg switches never close (failed open): detect it (descent arrested near the ground, no switch) and cut off; a run must not report "landed" while the engine runs | New fault case; the run verdict requires engine cutoff |
+| FM-07 | Sensor packets and commands carry timestamps and sequence numbers; the flight software detects lost, late and out-of-order packets; the actuator side reports which command it applied, so command latency is classified as latency | Packet loss and command delay cases classified correctly |
+| FM-08 | If no valid command arrives within one FSW period plus a set margin, the simulator records `flight_software_failed` and holds the last valid command (P6-01) | A killed or hung flight-software process gives that event and outcome |
+| FM-09 | The flight software never terminates on bad input: non-finite values are screened before navigation | NaN cases with the monitor on: no failure event |
+| FM-10 | Guidance reports an event when a floor or limit that hides a model error is active (design-deceleration floor, P8-05 cosine floor) | Unit tests |
+| FM-11 | Fault injection inside the flight software only through a test-mode message, refused and logged when test mode is off, excluded from a flight build | Test with test mode off: message refused, no effect |
+| FM-12 | Same seeds give bit-identical monitor decisions in-process and in SIL | Comparison test across both executions |
+
+### Acceptance criteria
+
+- **CG-1** Every nominal campaign: structure clearance at least 0.10 m in every flight.
+- **CG-2** Each touchdown-limit corner within the mass envelope: no bottoming, and structure clearance
+  at least 0.05 m after subtracting the 0.019 m gimbal allowance.
+- **TD-1** (for adopting P8-13 (b) later): the 90-flight campaign at 90/90; the fault campaign
+  outcomes no worse than with (a); worst horizontal speed at most 0.8 m/s; CG-1 and CG-2.
+
+### Record fix made with this approval
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P9-00 | Fault record: dispersed engine | A detection before any injected fault is counted in `dispersion_detections`, not `false_alarms`, when it is an engine-underperformance detection and the TRUE thrust ratio (true / design vacuum Isp) is below the monitor threshold. New field in run.json `fault` and new last column in runs.csv | Keep one count | The 8d/review campaigns counted 20 correct detections of a 10 % weak engine as false alarms. Scoring only: the flight software never sees the truth ratio. Covered by `DispersedEngineDetectionIsNotAFalseAlarm` and `test_weak_engine_detection_is_not_a_false_alarm` |
+
+## 2026-11-22 - Phase 9a decisions: messages and link checks (Proposed, need review)
+
+Phase 9 (software in the loop) in three steps: **9a** this entry (byte format, numbering, link
+checks, all still in one process); **9b** the flight software as a separate process behind the
+same messages, with the command deadline (FM-08), the telemetry downlink (FM-04) and the
+in-process/SIL comparison (FM-12); **9c** the remaining requirements (FM-06 failed-open leg switch,
+FM-09 to FM-11) and the fault campaign in SIL (FM-02, FM-03, FM-05). Results:
+MATHEMATICAL_MODEL.md section 21.
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P9-01 | Message format | Own fixed binary frame (`src/interfaces/wire.hpp`): magic, version, type, length, fields in declaration order little-endian, doubles as IEEE-754 bits, CRC-32. Header-only, no dependency | Protocol Buffers or FlatBuffers; text (JSON) | Bit-exact doubles (FM-12) with no dependency and a layout fixed by a test. Text loses or bloats doubles; a schema library adds a dependency and a generator for two small messages. Revisit if messages multiply |
+| P9-02 | Loopback before the process split | Every in-process exchange is encoded and decoded; a failed round trip is a simulator error (exception) | Keep direct calls until 9b | Proves the format loses nothing before a process boundary can hide a difference: five reference scenarios byte-identical to Phase 8 |
+| P9-03 | Link data | Sensor packets and commands numbered from 1; a lost packet keeps its number; commands carry the packet they answer; the actuator side reports the last command applied. Duplicate or out-of-order packets discarded, last command repeated | Timestamps only; acknowledge every command | Numbers make loss, reordering and latency measurable (FM-07) instead of inferred; one number in each direction is enough in a lock-step simulation |
+| P9-04 | Command latency check | Declared when the applied command is at least one behind for 3 cycles; cleared when up to date. The engine and gimbal checks are held while it is declared | Compare the response with the command actually applied (from a history of sent commands) | Simplest correct classification; the held checks stop late commands from being reported as an engine or gimbal fault (200 ms case: guidance's engine model was wrongly rescaled to 0.84). Limitation: an engine or gimbal fault during latency is missed; the alternative removes it and is proposed for 9c |
+| P9-05 | Fault classes | New: `link_loss`, `link_order`, `command_latency` (with `fault_cleared`). `data_gap` remains for a gap the link does not explain | Keep data_gap and actuator_degraded | The record should name the cause. Changes the expected classes of four campaign cases; outcomes unchanged |

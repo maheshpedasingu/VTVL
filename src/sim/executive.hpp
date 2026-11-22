@@ -106,8 +106,11 @@ struct RunResult {
 
 // Phase 8c: what the run tells about the injected fault (record required by
 // directive section 15: initiation, detection time, classification, response,
-// outcome). Built from the run's events; "detections" before the fault starts (or
-// in a run without a fault) are false alarms.
+// outcome). Built from the run's events. A detection before the fault starts (or in
+// a run without a fault) is a false alarm, except an engine-underperformance
+// detection when the TRUE engine is dispersed below the monitor's threshold: that
+// detection is correct and is counted in dispersion_detections (review of
+// 2026-11-22). The truth ratio is used for scoring only, never by the flight software.
 struct FaultSummary {
     bool injected{false};
     std::string type;
@@ -118,9 +121,20 @@ struct FaultSummary {
     std::string classification;   // first detection after the start: "<class>: <detail>"
     std::vector<std::string> responses;
     int false_alarms{0};
+    int dispersion_detections{0};
     [[nodiscard]] double latency_s() const { return detected ? detection_t_s - start_s : -1.0; }
 };
-[[nodiscard]] FaultSummary summarize_faults(const FaultSpec& fault, const std::vector<SimEvent>& events);
+// true_engine_ratio: true thrust / design thrust from [truth_dispersion] (1 if none);
+// engine_threshold: the monitor's engine_ratio_threshold.
+[[nodiscard]] FaultSummary summarize_faults(const FaultSpec& fault, const std::vector<SimEvent>& events,
+                                            double true_engine_ratio = 1.0, double engine_threshold = 0.92);
+// The same for a loaded scenario: the truth ratio is the true vacuum Isp over the
+// design value the monitor was given (thrust is proportional to Isp at a given flow).
+[[nodiscard]] inline FaultSummary summarize_faults(const Scenario& sc, const std::vector<SimEvent>& events) {
+    const double design = sc.monitor.isp_vacuum_s;
+    const double ratio = design > 0.0 ? sc.vehicle.engine.isp_vacuum_s / design : 1.0;
+    return summarize_faults(sc.fault, events, ratio, sc.monitor.engine_ratio_threshold);
+}
 
 class Clock {
 public:

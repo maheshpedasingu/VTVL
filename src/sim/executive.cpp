@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <stdexcept>
 #include <limits>
 #include <string>
 #include <numbers>
@@ -14,6 +15,7 @@
 #include "fsw/command_validation.hpp"
 #include "fsw/flight_software.hpp"
 #include "fsw/open_loop_hop.hpp"
+#include "interfaces/wire.hpp"
 #include "sensors/ideal_sensor.hpp"
 #include "sensors/sensor_suite.hpp"
 #include "sim/toml_subset.hpp"
@@ -229,7 +231,12 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     // A command reaching the actuators: engine command events, then the RCS firing,
     // whole ticks from now; a request shorter than the valve's minimum on-time does
     // not open it.
+    // Link (Phase 9a): every exchange goes through the wire format (encode, then
+    // decode, as a separate flight computer would receive it), with sequence numbers.
+    std::uint64_t sensor_seq = 0;
+    std::uint64_t applied_command_seq = 0;  // reported back to the flight software (FM-07)
     const auto apply_command = [&](const interfaces::ActuatorCommand& c, std::int64_t tick, double t) {
+        applied_command_seq = c.seq;
         if (cmd.throttle <= 0.0 && c.throttle > 0.0) {
             event("ignition_command", t);
         } else if (cmd.throttle > 0.0 && c.throttle <= 0.0) {
@@ -311,6 +318,9 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
         // "packet_loss" fault the flight computer receives nothing and does not run;
         // the actuators hold the last command.
         const bool fsw_cycle = tick % sc.fsw_period_ticks == 0;
+        if (fsw_cycle && !fsw_failed) {
+            ++sensor_seq;  // a lost packet still uses its number: the receiver sees the gap
+        }
         if (fsw_cycle && !fsw_failed && !(fault_on && fault.type == FaultType::PacketLoss)) {
             interfaces::SensorPacket packet =
                 realistic ? sensor_suite.packet(tick, t)
@@ -324,12 +334,25 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             }
             // A flight-software exception is a crashed flight computer: logged, and from
             // then on nothing runs; the actuators hold the last command (Phase 8c).
+            packet.seq = sensor_seq;
+            packet.applied_command_seq = applied_command_seq;
+            const auto uplink = interfaces::decode_sensor(interfaces::encode(packet));
+            if (!uplink.ok) {
+                throw std::logic_error("sensor packet failed its own wire round trip: " + uplink.error);
+            }
             fsw::FswOutput out;
             try {
-                out = flight_software.step(packet);
+                out = flight_software.step(uplink.value);
             } catch (const std::exception& ex) {
                 fsw_failed = true;
                 event(std::string("flight_software_failed: ") + ex.what(), t);
+            }
+            if (!fsw_failed) {
+                const auto downlink = interfaces::decode_command(interfaces::encode(out.command));
+                if (!downlink.ok) {
+                    throw std::logic_error("command failed its own wire round trip: " + downlink.error);
+                }
+                out.command = downlink.value;
             }
             if (!fsw_failed) {
                 if (navigation != nullptr && out.nav.valid) {
@@ -628,7 +651,8 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     }
 }
 
-FaultSummary summarize_faults(const FaultSpec& fault, const std::vector<SimEvent>& events) {
+FaultSummary summarize_faults(const FaultSpec& fault, const std::vector<SimEvent>& events, double true_engine_ratio,
+                              double engine_threshold) {
     FaultSummary f;
     f.injected = fault.type != FaultType::None;
     f.type = fault.type_name;
@@ -639,7 +663,12 @@ FaultSummary summarize_faults(const FaultSpec& fault, const std::vector<SimEvent
     for (const SimEvent& e : events) {
         if (e.name.rfind(det, 0) == 0) {
             if (!f.injected || e.t_s < fault.start_s - 1e-9) {
-                ++f.false_alarms;
+                const bool engine = e.name.compare(det.size(), 23, "engine_underperformance") == 0;
+                if (engine && true_engine_ratio < engine_threshold) {
+                    ++f.dispersion_detections;
+                } else {
+                    ++f.false_alarms;
+                }
             } else if (!f.detected) {
                 f.detected = true;
                 f.detection_t_s = e.t_s;
