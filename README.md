@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.8-dev, Phase 8a)
+## Status (v0.8-dev, Phase 8b)
 
 | Area | Status |
 | --- | --- |
@@ -21,11 +21,12 @@ no parameter is taken from any real vehicle.
 | Hop guidance: state machine with logged guards (GDN-01), vertical rise and pitch program, cutoff on an onboard apogee prediction | Implemented, unit-tested; GDN-02: true apogee within +0.13 to +0.34 % of target over 30 realistic runs, within 1 % with C_A and Isp errors in the true vehicle |
 | Landing legs and ground contact (spring-damper legs, friction, bottoming, tip-over); touchdown report and verdict in every run; ground at z = 0 | Implemented, unit-tested; drop test matches an independent solution to 5 um |
 | Landing guidance: landing-burn ignition from a predicted required deceleration, profile tracking with integral, return to the pad, slow terminal descent, cutoff on leg touchdown switches | Implemented, unit-tested; 30/30 realistic Monte Carlo landings within the touchdown limits (miss <= 1.2 m), and with +/-30 % drag and +/-10 % Isp errors |
-| Wind: sheared mean wind, turbulence, gusts; cross-flow drag; engine kept lit in flight so the gimbal keeps authority | Implemented, unit-tested; lands within limits in 6 m/s wind with turbulence and a gust (20/20), 9 m/s 19/20 |
+| Wind: sheared mean wind, turbulence, gusts; cross-flow drag; engine kept lit in flight so the gimbal keeps authority | Implemented, unit-tested (accepted with conditions, P8-01 to P8-04); lands within limits in 6 m/s wind with turbulence and a gust (20/20, also with the cross-flow coefficient 0.5x to 2x), 9 m/s 20/20 at the placeholder coefficient only. **Software-tested, not physically validated:** the cross-flow coefficient is a placeholder; no engine thermal model |
+| Collision geometry: feet, engine/nozzle and body; structure contact is a crash | Implemented, unit-tested (C4.1). Placeholder shapes |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
-Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
-not survived. See `docs/DECISIONS.md` for every decision and `docs/MATHEMATICAL_MODEL.md` for
+Software tests and physical-model validation are separate: every result here is from the model,
+whose vehicle data are placeholders (`docs/MATHEMATICAL_MODEL.md` section 18). See `docs/DECISIONS.md` for every decision and `docs/MATHEMATICAL_MODEL.md` for
 every equation and result.
 
 ## Build and test on Windows (PowerShell)

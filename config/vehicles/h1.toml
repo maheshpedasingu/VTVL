@@ -68,10 +68,15 @@ cd = [0.75, 0.80, 1.00, 1.20, 1.05, 0.85, 0.80]
 # nose-first and tail-first flight. Replace before any claim that depends on them.
 normal_force_slope_per_rad = 2.0
 center_of_pressure_x_m = 5.0
-# PLACEHOLDER cross-flow drag coefficient (Phase 8a), on the planform area 2 R L =
-# 12 m^2: a circular cylinder side-on has about 1.2 (subcritical Reynolds number);
-# the finite length of the vehicle reduces it (ends, about 0.65 of that), hence 0.8.
-# NOT SOURCED for this vehicle. It sets how hard wind pushes on a hovering vehicle.
+# PROVISIONAL PLACEHOLDER cross-flow drag coefficient (Phase 8a; condition C1.1),
+# NOT a validated aerodynamic coefficient. Reference area (C1.2): the planform area
+# A_p = 2 R L = 2 * 0.6 * 10 = 12 m^2, the side projection of the body cylinder,
+# computed from [geometry] (not the cross-section pi R^2 used by cd and the normal
+# force). The value: a circular cylinder side-on has about 1.2 (subcritical Reynolds
+# number); the finite length reduces it (about 0.65 of that), hence 0.8. NOT SOURCED
+# for this vehicle. It sets how hard wind pushes on a hovering vehicle. Sensitivity
+# (C1.3): the 6 m/s wind landing holds from 0.5x to 2x; the 9 m/s one does not
+# (see docs/DECISIONS.md). Scale it for tests with [truth_dispersion] crossflow_scale.
 crossflow_drag_coefficient = 0.8
 
 # ---- Sensors (Phase 5, models M-10 and M-11) -------------------------------------
@@ -199,6 +204,20 @@ damping_ramp_m = 0.005          # damping grows from 0 over the first 5 mm (cont
 friction_coefficient = 0.6
 friction_velocity_m_s = 0.2     # regularised Coulomb friction (see M-15)
 bump_stop_factor = 100.0        # stiffness multiplier past the stroke
+
+# Collision geometry (Phase 8, condition C4.1). PLACEHOLDER shapes for the
+# hypothetical vehicle: coaxial frusta along the body axis, stations as above.
+#   1: engine and nozzle, from the nozzle exit (x = -0.8, radius sqrt(0.06/pi) =
+#      0.138 m) to the base of the body shell (x = 0.5, the engine radius 0.2 m)
+#   2: body, the outer cylinder from x = 0.5 to the nose (x = 10, radius 0.6 m)
+# The feet are the only parts allowed to touch the ground; any other point is a crash.
+# NOTE: the nozzle exit is 0.2 m above the feet, less than the 0.35 m leg stroke, so a
+# landing that compresses a leg by more than about 0.2 m strikes the nozzle first.
+[collision]
+segment_x_start_m = [-0.8, 0.5]
+segment_radius_start_m = [0.138, 0.6]
+segment_x_end_m = [0.5, 10.0]
+segment_radius_end_m = [0.2, 0.6]
 
 # Leg touchdown switches (Phase 7b): close when a leg is compressed 1 cm; latched.
 [leg_switches]

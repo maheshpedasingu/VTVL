@@ -6,7 +6,9 @@
    turbulence, 3 m/s gust during the landing burn, engine kept lit): all 20 flights land
    within the touchdown limits, within 5 m of the pad, apogee within 5 % (GDN-02).
 3. The envelope edge: 9 m/s with turbulence 1.45 m/s and a 4.5 m/s gust; at least 90 % of
-   20 flights within limits (19/20 measured). 12 m/s is beyond the envelope (1/20).
+   20 flights within limits (20/20 measured after the Phase 8b turbulence fix). 12 m/s is
+   beyond the envelope (0/20). The 9 m/s margin depends on the placeholder C_dc (see
+   test_phase8_conditions.py and DECISIONS.md, condition C1.3).
 """
 
 from __future__ import annotations

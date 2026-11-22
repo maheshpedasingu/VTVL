@@ -293,15 +293,23 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
                 st["mode"], y[14] = "off", 0.0
         events.setdefault(name, t)
 
+    col = veh["collision"]
+    rims = [(x, r) for xa, ra, xb, rb in zip(col["segment_x_start_m"], col["segment_radius_start_m"],
+                                             col["segment_x_end_m"], col["segment_radius_end_m"])
+            for x, r in ((xa, ra), (xb, rb))]
+
     def ground(tt, yy):
-        """Height of the lowest foot, or of the nose tip if lower (the run ends at z = 0)."""
+        """Height of the lowest point of the collision geometry: feet, and the rims of
+        the structure frusta (M-15, C4.1). The run ends at z = 0."""
         x_cm = vehicle_h1.mass_properties(veh, yy[13] - m_dry).x_cm_m
         rot = quaternion_ref.rotation_matrix(yy[6:10] / np.linalg.norm(yy[6:10]))
         r = legs["footprint_radius_m"]
         feet = min((rot @ np.array([legs["foot_x_m"] - x_cm, r * math.cos(a), r * math.sin(a)]))[2]
                    for a in foot_angles)
-        nose = (rot @ np.array([veh["geometry"]["length_m"] - x_cm, 0.0, 0.0]))[2]
-        return yy[2] + min(feet, nose)
+        ez = rot[2, 0]
+        s = math.sqrt(max(0.0, 1.0 - ez * ez))
+        structure = min((x - x_cm) * ez - rr * s for x, rr in rims)
+        return yy[2] + min(feet, structure)
 
     ground.terminal, ground.direction = True, -1
 

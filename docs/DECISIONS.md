@@ -145,11 +145,51 @@ Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMa
 | P7-07 | Attitude control for large errors | Rate-loop form of the Phase 6b law with the commanded rate limited to sqrt(2 beta alpha_max |e|), beta = 0.25; gimbal authority kept through the engine tail-off | Lower gains; gain scheduling on error | Without it a 45 deg error oscillated to 110 deg. Small errors are unchanged, so the Phase 6b margins and step test still hold. |
 | P7-08 | Leg touchdown switches | New sensor: latching switch at 1 cm of leg compression, 10 ms delay, in both sensor modes | Detect touchdown from navigation or the accelerometer | Navigation height near the ground is good to decimetres, not centimetres; cutting off 0.3 m up at 0.8 m/s would land at 2.6 m/s. Switches are what landers use. A failed switch is not handled yet. |
 
-## 2026-11-22 - Phase 8a implementation decisions (Proposed, need review)
+## 2026-11-22 - Phase 8a decisions (ACCEPTED by the user on 2026-11-22, with conditions)
+
+Reviewed and approved by the user, subject to the conditions below. Software tests and
+physical-model validation are separate acceptance criteria. Passing the software tests shows the
+code does what the model says. It does NOT validate the model against real aerodynamics or a
+real engine; for that this project has no data (hypothetical vehicle, placeholder coefficients).
 
 | ID | Decision | Choice made | Alternatives | Why |
 | --- | --- | --- | --- | --- |
 | P8-01 | Wind model | Power-law mean profile, temporal Gauss-Markov turbulence (own random stream), 1 - cosine discrete gust; cross-flow drag added to the aerodynamics (C_dc 0.8 placeholder) | Dryden or von Karman spatial spectra; logarithmic profile | The spatial spectra assume frozen turbulence swept past a fast vehicle; a lander hovers. The temporal model gives the right intensity and time scale and is exactly reproducible. Without cross-flow drag the wind had almost no effect on an upright vehicle. |
-| P8-02 | Flying in wind | Mission option `keep_engine_lit`: minimum throttle instead of shutdown; steering toward the site through the climb (gentle) and fall (full), holding the vertical thrust constant so the apogee predictor stays right | Pitch/yaw RCS; shorter hop | Without it the vehicle tumbled in a 6 m/s crosswind. Pitch/yaw RCS of the size this vehicle could carry gives about the same moment as the wind, which is not enough. Cost: about 125 kg more propellant per hop. Off by default (the still-air scenarios keep the Phase 7b profile). |
+| P8-02 | Flying in wind | Mission option `keep_engine_lit`: minimum throttle instead of shutdown; steering toward the site through the climb (gentle) and fall (full), holding the vertical thrust constant so the apogee predictor stays right | Pitch/yaw RCS; shorter hop | Without it the vehicle tumbled in a 6 m/s crosswind. Pitch/yaw RCS of the size this vehicle could carry gives about the same moment as the wind, which is not enough. Cost: about 125 kg more propellant per hop (to be verified independently, condition C2.6). Off by default (the still-air scenarios keep the Phase 7b profile). |
 | P8-03 | Landing re-tune | Design throttle 0.70, terminal height 5 m, terminal horizontal loop at half bandwidth; no horizontal integral | Keep 7b values; add an integral | The cross-flow term cost the 7b tuning its margin. The half-bandwidth terminal loop removed a nav-in-the-loop attitude oscillation. The integral destabilised the 9 m/s case. |
 | P8-04 | Nose-first impact | The lowest point of feet and nose decides ground contact; nose first ends the run as "crashed" | Feet only | A tumbling vehicle can hit nose first; before this the CoM could go underground with the feet still in the air (found by the Phase 4 validation). |
+
+### Conditions of acceptance (user, 2026-11-22)
+
+| ID | Condition | Status |
+| --- | --- | --- |
+| C1.1 | C_dc = 0.8 is a PROVISIONAL PLACEHOLDER, not a validated aerodynamic coefficient; say so wherever it is used | Done: stated in `h1.toml`, `aero.hpp`, M-6 and MATHEMATICAL_MODEL.md section 18 (physical validation table) |
+| C1.2 | Document the reference area of C_dc | Done: A_p = 2 R L = 12 m^2, the side projection of the body cylinder, computed from `[geometry]`; documented in `h1.toml`, `aero.hpp`, M-6 |
+| C1.3 | Coefficient sensitivity testing of C_dc | Done (software): `[truth_dispersion] crossflow_scale`; 6 m/s holds from 0.5x to 2x (20/20); 9 m/s does not (20/20 at 1x, 13/20 at 1.5x, 0/20 at 2x). The 9 m/s result depends on the placeholder. Test: `test_phase8_conditions.py` |
+| C2.1 | `keep_engine_lit` is optional and disabled by default | Done: default false; only `guided_landing_wind.toml` sets it. Test: `KeepEngineLitIsOffByDefault` |
+| C2.2 | Validate the minimum engine throttle in flight | Done (software): throttle_actual >= 0.4000 from liftoff to the leg switches (3 seeds) |
+| C2.3 | Validate propellant consumption | Done (software): propellant recomputed from thrust and pressure matches the logged mass change within 0.5 kg (lit) and 1.1 kg (shutdown). Not validated against a real engine |
+| C2.4 | Validate the remaining landing reserve | Done (software): 904.6-906.9 kg usable at touchdown in still air with the engine lit (reserve 900 kg); 895-899 kg at the end of the wind campaigns. Note: the reserve is enforced at the ascent cutoff only; the landing burn is not limited by it |
+| C2.5 | Validate thermal limits | **Outstanding: not modelled, cannot be validated here.** Proxies: burn time 51.5-51.7 s per lit hop (32.2 s shutdown), 27.3-27.6 s of it at minimum throttle. Needs an engine thermal model or a qualified duty cycle |
+| C2.6 | Validate the vertical thrust compensation during tilt | Done (software), with a change: sizing the throttle on the commanded tilt left the vertical thrust 2.2 % short after cutoff; now sized on the estimated tilt (P8-05, proposed): within 0.9926-1.0088 of the minimum-throttle thrust once settled |
+| C2.7 | Verify the reported 125 kg of additional propellant independently | Done (software): 122.9 kg more on average than the shutdown profile, same seeds, still air (Phase 8a reported 125 kg) |
+| C3.1 | Integral control (horizontal) stays disabled until a stability analysis shows a genuine need | Done (not in the code; no change) |
+| C4.1 | Ground contact uses the actual lowest point of the vehicle collision geometry; nose first is a crash | Done (software): feet + engine/nozzle and body frusta (`[collision]`, placeholder shapes); structure contact is a crash in flight and on the legs. Finding: nozzle clearance 0.2 m < leg stroke 0.35 m (see P8-06) |
+| G1 | Before Phase 8 is complete: still-air regression, 6 and 9 m/s crosswind cases, gust reproducibility, fuel-budget verification, collision tests | Done: still air 30/30; 6 m/s 20/20; 9 m/s 20/20; 12 m/s 0/20; reproducibility, fuel-budget and collision tests pass (MATHEMATICAL_MODEL.md section 18). Phase 8 is complete in software; physical validation is not done (G2) |
+| G2 | Do not claim aerodynamic validation from software tests; keep physical-model validation and software testing as separate acceptance criteria | Done: MATHEMATICAL_MODEL.md section 18 has separate "software tests" and "physical-model validation" acceptance tables |
+
+### Defect found while checking the conditions (2026-11-22)
+
+The Phase 8a executive advanced the turbulence only in the flameout branch of its event loop, so in
+every 8a flight the turbulence stayed at its first random value: each run had a constant random
+wind offset, not turbulence. Found while writing the gust reproducibility tests; fixed (once per
+tick) and covered by `test_turbulence_advances_every_tick`. All wind results above are from the
+fixed code. With real turbulence: 9 m/s 20/20 (8a: 19/20), 12 m/s 0/20 (8a: 1/20).
+
+## 2026-11-22 - Phase 8b decisions (Proposed, need review)
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P8-05 | Lit-coast throttle | Raise the minimum throttle by 1/cos of the ESTIMATED tilt of the body axis (navigation attitude; cosine floored at the 15 deg landing tilt limit) instead of the commanded tilt | Keep the commanded tilt; command the attitude more slowly | C2.6 check: right after the ascent cutoff the vehicle turns toward the new reference for a few seconds, and sizing on the command left the vertical thrust 2.2 % short (apogee about 1.3 m lower). Now within 1 %; overshoots up to 0.9 % because the estimate leads the thrust response |
+| P8-06 | Collision geometry | Feet + two coaxial frusta (engine/nozzle, body), PLACEHOLDER shapes in `[collision]`; any structure contact is a crash | Keep feet + nose tip; a detailed mesh | Required by C4.1. The frusta give the exact lowest point in closed form. **Open design question:** the nozzle exit is 0.2 m above the feet but the leg stroke is 0.35 m, so a hard landing hits the nozzle before the legs bottom out. Options: longer legs (feet lower), a shorter stroke, or accept it as a crash criterion |
+

@@ -137,15 +137,14 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     const auto switch_delay_ticks = static_cast<std::int64_t>(std::llround(sc.vehicle.leg_switch_delay_s / h));
     std::int64_t settled_ticks = 0;    // consecutive ticks at rest on all legs
     constexpr double kTipOverRad = 45.0 * std::numbers::pi / 180.0;
-    // A foot or the nose can be no farther from the CoM than `reach` (1 m margin on the CoM's
-    // travel), so above that height the (costly) foot geometry is not needed.
+    // No collision point is farther from the CoM than `reach` (1 m margin on the CoM's
+    // travel), so above that height the (costly) geometry is not needed.
     double reach = 0.0;
     if (has_legs) {
         const double x_full = world::mass_properties(sc.vehicle.mass_model, sc.vehicle.propellant_capacity_kg).x_cm_m;
         const double x_empty = world::mass_properties(sc.vehicle.mass_model, 0.0).x_cm_m;
-        const double dx = std::max({std::abs(x_full - sc.vehicle.legs.foot_x_m), std::abs(x_empty - sc.vehicle.legs.foot_x_m),
-                                    std::abs(sc.vehicle.legs.nose_x_m - x_full), std::abs(sc.vehicle.legs.nose_x_m - x_empty)});
-        reach = std::hypot(dx + 1.0, sc.vehicle.legs.footprint_radius_m);
+        reach = std::max(world::geometry_reach(sc.vehicle.legs, x_full), world::geometry_reach(sc.vehicle.legs, x_empty)) +
+                1.0;
     }
     const auto foot_z = [&](const world::VehicleState& s) {
         if (!has_legs) {
@@ -155,6 +154,13 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             return s.r_L.z - reach;  // a lower bound, and positive: nothing is near the ground
         }
         return world::lowest_point_z(sc.vehicle.legs, s.r_L, s.q_LB, world::vehicle_mass_properties(s, ctx).x_cm_m);
+    };
+
+    const auto structure_z = [&](const world::VehicleState& s) {
+        if (s.r_L.z > reach) {
+            return s.r_L.z - reach;
+        }
+        return world::lowest_structure_z(sc.vehicle.legs, s.r_L, s.q_LB, world::vehicle_mass_properties(s, ctx).x_cm_m);
     };
 
     RunResult res;
@@ -343,11 +349,15 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             const auto ground = [&](const world::VehicleState& s) {
                 return !ctx.on_pad && !on_legs && !touched && foot_z(s) < 0.0;
             };
+            // C4.1: on the legs, the structure (engine, body) must not reach the ground.
+            const auto strike = [&](const world::VehicleState& s) {
+                return ctx.contact_enabled && (touched || on_legs) && structure_z(s) < 0.0;
+            };
             const auto empty = [&ctx, m_empty](const world::VehicleState& s) {
                 return ctx.propellant_available && s.m_kg < m_empty;
             };
             const world::VehicleState y1 = rk4(y, ctx, remaining);
-            if (!ground(y1) && !empty(y1)) {
+            if (!ground(y1) && !empty(y1) && !strike(y1)) {
                 y = y1;
                 t_local += remaining;
                 remaining = 0.0;
@@ -358,13 +368,27 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             while (hi - lo > sc.event_time_tolerance_s) {
                 const double mid = 0.5 * (lo + hi);
                 const world::VehicleState ym = rk4(y, ctx, mid);
-                if (ground(ym) || empty(ym)) {
+                if (ground(ym) || empty(ym) || strike(ym)) {
                     hi = mid;
                 } else {
                     lo = mid;
                 }
             }
             world::VehicleState ye = rk4(y, ctx, hi);
+            if (strike(ye)) {
+                auto& td = res.touchdown;
+                td.outcome = "crashed";
+                td.within_limits = false;
+                res.termination = "crashed";
+                res.t_end_s = t_local + hi;
+                res.ticks = tick;
+                res.final_state = ye;
+                event("structure_strike", res.t_end_s);
+                if (sink != nullptr) {
+                    sink->row(make_row(tick, res.t_end_s, ye, true));
+                }
+                return res;
+            }
             if (ground(ye)) {
                 auto& td = res.touchdown;
                 td.occurred = true;
@@ -377,11 +401,12 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
                 if (sc.guidance.landing.enabled) {  // miss distance from the landing site
                     td.site_L = {sc.guidance.landing.site_x_m, sc.guidance.landing.site_y_m, 0.0};
                 }
+                // The structure (engine, body, nose) reached the ground before any foot.
                 const bool nose_first =
-                    has_legs && world::lowest_foot_z(sc.vehicle.legs, ye.r_L, ye.q_LB,
-                                                     world::vehicle_mass_properties(ye, ctx).x_cm_m) > 1e-6;
+                    has_legs && world::lowest_structure_z(sc.vehicle.legs, ye.r_L, ye.q_LB,
+                                                          world::vehicle_mass_properties(ye, ctx).x_cm_m) <= 1e-6;
                 if (nose_first) {
-                    td.outcome = "crashed";  // the nose reached the ground before any foot
+                    td.outcome = "crashed";
                 }
                 if (ctx.contact_enabled && !nose_first) {
                     // The legs take over: continue the step from the contact instant.
@@ -415,9 +440,9 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             remaining -= hi;
             event("flameout", t_local);
             res.apogee_m = std::max(res.apogee_m, y.r_L.z);
-        turbulence.step(h);
         }
         res.apogee_m = std::max(res.apogee_m, y.r_L.z);
+        turbulence.step(h);  // once per tick (the value is held over the next tick)
 
         // Standing on the legs before liftoff: airborne once no leg touches.
         if (on_legs) {

@@ -1008,6 +1008,28 @@ The contact force is part of the force the accelerometer senses (at rest on the 
 +g along the body axis, like on the pad). Leg and foot dynamics, and a sloped or soft ground, are
 not modelled. The pad keeps its rigid hold until liftoff (P2-07); the legs only act after it.
 
+### Collision geometry (Phase 8b, condition C4.1)
+
+Ground contact uses the lowest point of the whole collision geometry, not just the feet. Besides the
+feet, the structure is a chain of coaxial frusta (`[collision]` in the vehicle file, PLACEHOLDER
+shapes): engine and nozzle from the nozzle exit (x = -0.8 m, radius 0.138 m) to x = 0.5 m (radius
+0.2 m), and the body cylinder from x = 0.5 m to the nose (x = 10 m, radius 0.6 m). With
+e = R_LB (1, 0, 0) the body axis in local axes, the lowest point of the rim at station x, radius r is
+
+```
+z_rim = r_z + (x - x_cm) e_z - r sqrt(1 - e_z^2)
+```
+
+This is linear in (x, r) along a frustum, so the lowest point of each frustum is on one of its
+end rims (checked against 180 000 sampled surface points per attitude). Any structure point
+reaching the ground is a crash: in flight, if the structure touches before a foot; on the legs, if
+the legs compress far enough for the structure to reach the ground (event `structure_strike`).
+Nozzle gimbal deflection is ignored (6 deg moves the exit 0.08 m sideways).
+
+**Design finding:** the nozzle exit is 0.2 m above the feet, less than the 0.35 m leg stroke. A
+landing that compresses a leg by more than 0.2 m now strikes the nozzle before the leg bottoms
+out (a 10 m/s drop does). The normal landings compress the legs about 0.07 m.
+
 ### How a run ends (decision P7-04)
 
 `[simulation] landing_contact = false` (the default): the first foot to reach the ground ends the run
@@ -1157,7 +1179,10 @@ The power law with alpha about 1/7 is the usual form for open, neutral condition
 is a scenario parameter. The turbulence is temporal, not the spatial Dryden or von Karman spectra:
 those assume the vehicle flies through frozen turbulence much faster than the gusts, which a
 hovering lander does not (P8-01). It has its own random stream (id 100), so a seed reproduces
-it. Turbulence and gust are held over each 1 ms tick; the mean profile is evaluated at every RK4
+it. Turbulence and gust are held over each 1 ms tick (**defect fixed in Phase 8b:** the 8a code
+advanced the turbulence only in the flameout branch of the event loop, so in every 8a flight it
+stayed at its first random value; the 8a wind results were with a constant random offset, not
+turbulence); the mean profile is evaluated at every RK4
 stage. The wind at the CoM is logged (`wind_x_m_s` and so on). The flight software is not told
 about the wind.
 
@@ -1177,8 +1202,9 @@ is halved, so it is RK4 error.
 
 ### Nose-first impact
 
-A tumbling vehicle can reach the ground nose first. The ground check now uses the lowest of the
-feet and the nose tip. With the contact model on, a nose-first impact ends the run as "crashed".
+A tumbling vehicle can reach the ground nose first. In Phase 8a the ground check used the lowest of
+the feet and the nose tip; Phase 8b replaces that with the full collision geometry (section 15).
+With the contact model on, any structure contact ends the run as "crashed".
 
 ### Why the engine must stay lit in wind (P8-02)
 
@@ -1192,13 +1218,17 @@ the aerodynamic moment turned the vehicle over (tilt 115 deg, then 170 deg). New
 - the apogee predictor uses that thrust (vertical, minimum throttle) after the cutoff;
 - guidance keeps steering toward the site through the climb and the fall. It holds the
   **vertical** thrust at its minimum-throttle value and tilts by raising the throttle (by
-  1/cos(tilt) at most), so the predictor stays right. While climbing it uses a gentle loop
+  1/cos(tilt) at most), so the predictor stays right. Phase 8b: the 1/cos uses the
+  ESTIMATED tilt of the body axis, not the commanded one (P8-05, proposed). Sizing on the command
+  left the vertical thrust up to 2.2 % short for a few seconds after the cutoff, while the
+  vehicle turned to the new reference; While climbing it uses a gentle loop
   (half bandwidth, 8 deg): the full loop overshot at minimum thrust (tilt 22 deg, apogee 6 %
   low);
 - the landing-burn lead time is only the throttle-up from 0.4 (0.6 s), and the minimum thrust
   is counted during it.
 
-The cost is propellant: 601 kg used instead of 477 kg for the same hop.
+The cost is propellant: about 600 kg used instead of 477 kg for the same hop (Phase 8b check,
+section 18: 122.9 kg more on average, still air, three seeds).
 
 ### Landing re-tuning (P8-03)
 
@@ -1225,9 +1255,10 @@ horizontal position was tried, to remove the steady wind offset; it made the 9 m
 | Still air, engine shut down (`guided_landing`), 30 runs | as Phase 7b | 30/30; see the update note in section 16 |
 | Earlier phases | everything | 127/127 C++, 104/104 Python (--runslow) |
 
-**Demonstrated wind limit:** 6 m/s mean at 10 m with moderate turbulence and a gust half the mean
-wind: every flight lands within the touchdown limits. At 9 m/s the landing holds on 95 % of
-flights, but misses grow to 15 m. At 12 m/s it fails.
+**Demonstrated wind limit (8a numbers, superseded by section 18):** 6 m/s mean at 10 m with
+moderate turbulence and a gust half the mean wind: every flight lands within the touchdown limits.
+At 9 m/s the landing held on 95 % of flights, but misses grew to 15 m. At 12 m/s it failed. These
+runs had the frozen-turbulence defect.
 
 Mutations: aerodynamics from the ground velocity; cross-flow sign; Gauss-Markov decay factor;
 gust shape; apogee predictor ignoring the lit engine. **All five detected.**
@@ -1235,3 +1266,92 @@ gust shape; apogee predictor ignoring the lit engine. **All five detected.**
 **Not covered:** wind-aware guidance (the flight software could estimate the wind from the
 accelerometer and lean into it); stronger winds; the effect of wind on the plume and legs at
 touchdown; a placeholder C_dc.
+
+## 18. Phase 8b: conditions of acceptance of P8-01 to P8-04
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, FMA build; 2026-11-22).
+*Verified* once CI passes on the Phase 8b commit. The conditions are in `docs/DECISIONS.md`.
+
+Two acceptance criteria are kept apart (condition G2):
+
+- **Software tests** show that the code computes what the model in this document says, that it
+  is reproducible, and that the guidance does what it is meant to on the model.
+- **Physical-model validation** would show that the model matches a real vehicle and real air.
+  It has **not** been done and cannot be with this project's data: the vehicle is hypothetical
+  and its aerodynamic, engine, leg and geometry values are placeholders. Passing the software
+  tests says nothing about it.
+
+### Changes in Phase 8b
+
+| Change | Why |
+| --- | --- |
+| Turbulence advanced once per tick | Defect: it was advanced only after a flameout (section 17) |
+| Collision geometry: feet + engine/nozzle and body frusta; structure contact = crash, also on the legs | C4.1 (section 15) |
+| `[truth_dispersion] crossflow_scale` (truth only) | C1.3 sensitivity runs |
+| Lit-coast throttle sized on the estimated tilt (P8-05, proposed) | C2.6 found the vertical thrust 2.2 % short after cutoff |
+| `python/vtvl/flight_budget.py` | C2.2-C2.7: engine and propellant checks from telemetry |
+
+### Acceptance 1: software tests (results)
+
+| Test | Criterion | Result |
+| --- | --- | --- |
+| Collision geometry (C++) | closed form = sampled surface to 1e-5 m (6 attitudes x 2 azimuths); reach bounds every point | Pass |
+| Nose-low impact (C++) | crash at the instant the nose RIM reaches the ground (the axis tip is 0.52 m up) | Pass |
+| Nozzle strike on the legs (C++, Python) | 10 m/s drop: "crashed", event `structure_strike`, feet compressed 0.2 m (to 1e-6) | Pass |
+| keep_engine_lit default (C++) | off in the config default and in every scenario but `guided_landing_wind` | Pass |
+| Reproducibility (C++) | same seed: bit-identical flight and events in wind; another seed: another flight | Pass |
+| Turbulence stream and gust (C++, Python) | same seed same sequence; ideal and realistic sensors see the same turbulence; gust a function of time only | Pass |
+| Turbulence stepping (Python) | 1 ms increments sigma sqrt(1 - e^-0.001) = 0.0316 m/s, within 3 % | Pass |
+| `crossflow_scale` (C++) | scales C_dc only; A_p = 12 m^2; axial drag unchanged | Pass |
+| Propellant bookkeeping (Python, C2.3) | integral of (T + p A_e)/(Isp g0) = logged mass change within 1.5 kg | Pass (0.5 kg lit, 1.1 kg shutdown) |
+| Throttle floor (C2.2) | throttle_actual >= 0.4 from liftoff to the leg switches, engine lit | Pass (minimum 0.4000) |
+| Vertical thrust in the lit coast (C2.6) | T e_z / T_min(p) within 1 % once the throttle has settled | Pass (0.9926 to 1.0088) |
+| Landing reserve (C2.4) | usable propellant at touchdown >= the 900 kg reserve, still air, engine lit | Pass (904.6 to 906.9 kg) |
+| Extra propellant (C2.7) | lit minus shutdown, same seeds, still air | 122.9 kg (8a reported 125 kg) |
+| Mutations | turbulence on flameout only; strike check off; rim radius ignored; throttle on the reference tilt; crossflow_scale ignored; geometry not parsed | **All six detected** |
+
+Campaigns (realistic sensors, 20 runs each unless noted; after the turbulence fix):
+
+| Case | Within limits | Miss max | Other maxima | Apogee |
+| --- | --- | --- | --- | --- |
+| Still air, engine shut down (`guided_landing`), 30 runs | 30/30 | 1.14 m | horizontal 0.17 m/s, tilt 0.41 deg | 501.9-503.2 m |
+| Still air, engine lit (wind 0, sigma 0.1 m/s) | 20/20 | 0.65 m | horizontal 0.09 m/s | 492.0-498.7 m |
+| 6 m/s (`guided_landing_wind`) | 20/20 | 2.11 m | horizontal 0.24 m/s, tilt 1.3 deg | 495.0-501.7 m |
+| 9 m/s, sigma 1.45, gust 4.5 | 20/20 | 4.35 m | horizontal 0.49 m/s, tilt 2.8 deg | 495.9-501.8 m |
+| 12 m/s, sigma 2.0, gust 6 | 0/20 (all tipped over) | 105 m | | 498.0-503.8 m |
+
+C_dc sensitivity (C1.3), `crossflow_scale` on the truth only:
+
+| C_dc scale | 6 m/s | 9 m/s |
+| --- | --- | --- |
+| 0.5 (C_dc 0.4) | 20/20, miss 1.5 m | 20/20, miss 2.6 m |
+| 1.0 (0.8) | 20/20, miss 2.1 m | 20/20, miss 4.4 m |
+| 1.5 (1.2) | 20/20, miss 2.8 m | 13/20 (2 tipped over), miss up to 21 m |
+| 2.0 (1.6) | 20/20, miss 3.9 m | 0/20 (16 tipped over) |
+
+The wind force scales with C_dc W^2, so these tables measure one quantity: the landing holds up to
+about C_dc W^2 = 65 (m/s)^2 and fails beyond about 100. **The 6 m/s result does not depend on the
+placeholder within a factor of 2; the 9 m/s result does,** and should not be quoted as a capability
+of the design without a sourced C_dc.
+
+### Acceptance 2: physical-model validation (status)
+
+| Model element | Status | What would validate it |
+| --- | --- | --- |
+| Wind profile, turbulence, gust (M-17) | Not validated. Standard forms; parameters are scenario inputs | Site wind data for the intended pad |
+| Cross-flow drag C_dc = 0.8 on A_p = 12 m^2 | **Not validated (placeholder, C1.1)**. Sensitivity above | Wind-tunnel or CFD data for the vehicle shape, or published data for finite cylinders at the right Reynolds number |
+| Axial and normal aerodynamics (M-6) | Not validated (placeholders since Phase 3/4) | As above |
+| Engine at minimum throttle: Isp, mass flow, stability, response | Not validated: one Isp at all throttles; no combustion-stability model | Engine test data at 40 % throttle |
+| Engine thermal limits (C2.5) | **Not modelled and not validatable here.** Proxies reported: burn time 51.5-51.7 s per lit hop (32.2 s shutdown), of which 27.3-27.6 s at minimum throttle | An engine thermal model or a qualified duty cycle |
+| Legs and ground (M-15) | Not validated (placeholders) | Drop tests of the real legs |
+| Collision geometry | Placeholder shapes (C4.1 implemented in the software only) | The vehicle's drawings |
+
+### Outstanding
+
+- C2.5 thermal limits: no engine thermal model; the proxies above are the only evidence.
+- The nozzle clearance (0.2 m) is less than the leg stroke (0.35 m): a design question for the
+  hypothetical vehicle (section 15).
+- P8-05 (throttle on the estimated tilt) needs the user's review.
+- The lit-engine apogee is 0.3-1.6 % below the 500 m target in still air (the shutdown profile
+  is 0.4-0.6 % above). Within GDN-02's 5 %, not explained in detail.
+

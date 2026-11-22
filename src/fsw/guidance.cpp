@@ -416,15 +416,21 @@ void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) 
     const core::Vec3 f{ax, ay, f_z};
     const double fn = core::norm(f);
     const double p_amb = atm_.at(std::max(0.0, in.r_L.z)).pressure_pa;
-    const double eta = (mass * fn + p_amb * m.nozzle_exit_area_m2) / (m.mass_flow_max_kg_s * m.isp_vacuum_s * kG0);
-    out.throttle = std::clamp(eta, L.throttle_min, L.throttle_max);
-    throttle_saturated_ = out.throttle != eta;
+    double thrust_accel = fn;
     if (lit_coast) {
         // The vertical thrust stays at the minimum-throttle value (what the apogee
-        // predictor assumes); tilting for the horizontal command raises the throttle
-        // just enough, by 1/cos(tilt) at most.
-        throttle_saturated_ = false;
+        // predictor assumes). The throttle is raised by 1/cos of the ESTIMATED tilt of
+        // the body axis, not of the commanded one: after the ascent cutoff the vehicle
+        // takes a few seconds to turn to the new reference, and sizing the throttle on
+        // the reference left the vertical thrust up to 2.2 % short (condition C2.6).
+        // The cosine is floored at the 15 deg landing tilt limit.
+        const double c = std::max(core::rotate(in.q_LB, core::Vec3{1.0, 0.0, 0.0}).z, std::cos(L.max_tilt_rad));
+        thrust_accel = std::max(fn, f_z / c);
     }
+    const double eta =
+        (mass * thrust_accel + p_amb * m.nozzle_exit_area_m2) / (m.mass_flow_max_kg_s * m.isp_vacuum_s * kG0);
+    out.throttle = std::clamp(eta, L.throttle_min, L.throttle_max);
+    throttle_saturated_ = !lit_coast && out.throttle != eta;
 
     // Point body x along f: the smallest rotation from upright (no roll commanded).
     const core::Vec3 fhat = (1.0 / fn) * f;

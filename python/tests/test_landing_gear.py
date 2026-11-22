@@ -165,9 +165,18 @@ def test_drop_convergence_with_step(sim_exe, repo_root, tmp_path):
     assert errs[1] < 0.4 * errs[0]
 
 
-def test_hard_drop_bottoms_out(sim_exe, repo_root, tmp_path):
+def test_hard_drop_strikes_the_nozzle(sim_exe, repo_root, tmp_path):
+    """C4.1: a 10 m/s drop compresses the legs past the 0.2 m nozzle clearance (the
+    nozzle exit is 0.2 m above the feet; the stroke is 0.35 m), so the nozzle strikes
+    the pad before a leg bottoms out: a crash."""
     path = _variant(repo_root, tmp_path, {"velocity_m_s = [0.0, 0.0, -1.5]": "velocity_m_s = [0.0, 0.0, -10.0]"})
-    meta, _ = _run(sim_exe, path, tmp_path / "out")
+    meta, d = _run(sim_exe, path, tmp_path / "out")
     td = meta["touchdown"]
-    assert td["bottomed_out"] and td["max_leg_compression_m"] > 0.35
+    assert meta["termination"] == "crashed" and td["outcome"] == "crashed"
     assert not td["within_limits"]
+    # At the strike the CoM has come down by the nozzle clearance relative to the
+    # uncompressed stance (upright, so the feet are compressed by exactly 0.2 m).
+    cfg = vehicle_h1.load()
+    x_cm = vehicle_h1.mass_properties(cfg, 1300.0).x_cm_m
+    stance = x_cm - cfg["legs"]["foot_x_m"]
+    assert abs((stance - float(d["z_m"][-1])) - 0.2) < 1e-6

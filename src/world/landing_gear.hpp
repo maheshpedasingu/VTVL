@@ -23,6 +23,16 @@
 // (yaw, feet at radius R) stays well inside RK4's stability limit at 1 ms.
 // Forces act at the feet; the moment about the CoM is sum p_i x (R_LB^T F_i).
 // Leg masses are part of the vehicle (M-7); leg and foot dynamics are not modelled.
+//
+// Collision geometry (Phase 8, condition C4.1): besides the feet, the structure is
+// a chain of coaxial frusta (engine/nozzle, body), each from station x_a, radius r_a
+// to station x_b, radius r_b. With the body axis e = R_LB (1,0,0) in local axes, the
+// lowest point of the rim circle at station x, radius r is
+//   z = r_z + (R_LB (x - x_cm, 0, 0))_z - r sqrt(1 - e_z^2)
+// which is linear in (x, r) along a frustum, so the lowest point of a frustum is on
+// one of its two end circles. The ground touching any structure point (not a foot)
+// is a crash. Nozzle gimbal deflection is ignored (6 deg moves the 0.8 m nozzle exit
+// 0.08 m sideways). The geometry is a PLACEHOLDER for the hypothetical vehicle.
 // All parameter values are PLACEHOLDERS for the hypothetical vehicle.
 #pragma once
 
@@ -37,6 +47,14 @@
 namespace vtvl::world {
 
 inline constexpr int kMaxLegs = 8;
+inline constexpr int kMaxSegments = 4;
+
+struct CollisionSegment {  // coaxial frustum, structural stations
+    double x_a_m{0.0};
+    double r_a_m{0.0};
+    double x_b_m{0.0};
+    double r_b_m{0.0};
+};
 
 struct LegParams {
     int count{0};  // 0: no legs (the ground is the plane the CoM must stay above)
@@ -49,7 +67,8 @@ struct LegParams {
     double friction_coefficient{0.0};
     double friction_velocity_m_s{0.2};
     double bump_stop_factor{100.0};
-    double nose_x_m{0.0};  // structural station of the nose tip (the geometry length)
+    std::array<CollisionSegment, kMaxSegments> structure{};  // collision frusta (C4.1)
+    int structure_count{0};
 };
 
 [[nodiscard]] inline core::Vec3 foot_position_B(const LegParams& p, int i, double x_cm_m) {
@@ -67,12 +86,34 @@ struct LegParams {
     return low;
 }
 
-// Lowest point of the vehicle: the feet, or the nose tip if the vehicle is upside
-// down (Phase 8a: a tumbling vehicle can reach the ground nose first).
+// Height of the lowest point of the structure (everything but the feet).
+[[nodiscard]] inline double lowest_structure_z(const LegParams& p, const core::Vec3& r_L, const core::Quaternion& q_LB,
+                                               double x_cm_m) {
+    const core::Vec3 e = core::rotate(q_LB, core::Vec3{1.0, 0.0, 0.0});
+    const double s = std::sqrt(std::max(0.0, 1.0 - e.z * e.z));
+    double low = 1e300;
+    for (int i = 0; i < p.structure_count; ++i) {
+        const CollisionSegment& c = p.structure[static_cast<std::size_t>(i)];
+        low = std::min({low, r_L.z + (c.x_a_m - x_cm_m) * e.z - c.r_a_m * s,
+                        r_L.z + (c.x_b_m - x_cm_m) * e.z - c.r_b_m * s});
+    }
+    return low;
+}
+
+// Lowest point of the whole collision geometry: feet and structure.
 [[nodiscard]] inline double lowest_point_z(const LegParams& p, const core::Vec3& r_L, const core::Quaternion& q_LB,
                                            double x_cm_m) {
-    const double nose = r_L.z + core::rotate(q_LB, core::Vec3{p.nose_x_m - x_cm_m, 0.0, 0.0}).z;
-    return std::min(lowest_foot_z(p, r_L, q_LB, x_cm_m), nose);
+    return std::min(lowest_foot_z(p, r_L, q_LB, x_cm_m), lowest_structure_z(p, r_L, q_LB, x_cm_m));
+}
+
+// Largest distance from the CoM (at x_cm_m) to any collision point.
+[[nodiscard]] inline double geometry_reach(const LegParams& p, double x_cm_m) {
+    double reach = std::hypot(p.foot_x_m - x_cm_m, p.footprint_radius_m);
+    for (int i = 0; i < p.structure_count; ++i) {
+        const CollisionSegment& c = p.structure[static_cast<std::size_t>(i)];
+        reach = std::max({reach, std::hypot(c.x_a_m - x_cm_m, c.r_a_m), std::hypot(c.x_b_m - x_cm_m, c.r_b_m)});
+    }
+    return reach;
 }
 
 struct ContactReport {

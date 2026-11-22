@@ -9,7 +9,9 @@
 //   normal force  |F_n| = q S C_Na sin alpha_t, opposing the cross-flow;
 //   cross-flow drag (Phase 8a): the viscous drag of the cylinder seen side-on,
 //                 1/2 rho V_c^2 C_dc A_p with V_c = V sin alpha_t the cross-flow speed
-//                 and A_p = 2 R L the planform area. The classical slender-body
+//                 and A_p = 2 R L the planform area (REFERENCE AREA of C_dc: the side
+//                 projection of the body cylinder, outer radius R, length L; 12 m^2 for
+//                 VTVL-H1; NOT the cross-section S of C_A and C_Na). The classical slender-body
 //                 form: linear in alpha for small angles, dominated by the
 //                 cross-flow term near 90 deg. Without it, a 5 m/s breeze on the
 //                 upright vehicle pushed with 34 N; with it, about 200 N.
@@ -22,8 +24,9 @@
 // DATA STATUS: C_A(M), C_Na and x_cp for VTVL-H1 are labelled PLACEHOLDERS in
 // config/vehicles/h1.toml (research gap: no sourced coefficients for this
 // shape). A single C_Na and x_cp are used for every Mach number and for
-// nose-first and tail-first flight; real vehicles differ in both. Results that
-// depend on aerodynamics inherit this limitation.
+// nose-first and tail-first flight; real vehicles differ in both. C_dc = 0.8 is a
+// PROVISIONAL PLACEHOLDER too, not a validated coefficient (condition C1.1). Results
+// that depend on aerodynamics inherit this limitation.
 #pragma once
 
 #include <cmath>

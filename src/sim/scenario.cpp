@@ -263,7 +263,19 @@ VehicleParams load_vehicle(const TomlDocument& v) {
         l.friction_coefficient = v.number("legs.friction_coefficient");
         l.friction_velocity_m_s = v.number("legs.friction_velocity_m_s");
         l.bump_stop_factor = v.number("legs.bump_stop_factor");
-        l.nose_x_m = v.number("geometry.length_m");
+        // Collision geometry (C4.1): coaxial frusta, see M-15.
+        const auto xa = v.number_array("collision.segment_x_start_m");
+        const auto xb = v.number_array("collision.segment_x_end_m", xa.size());
+        const auto ra = v.number_array("collision.segment_radius_start_m", xa.size());
+        const auto rb = v.number_array("collision.segment_radius_end_m", xa.size());
+        check(xa.size() <= static_cast<std::size_t>(world::kMaxSegments), v, "collision.segment_x_start_m",
+              "at most 4 segments");
+        l.structure_count = static_cast<int>(xa.size());
+        for (std::size_t i = 0; i < xa.size(); ++i) {
+            check(xb[i] > xa[i], v, "collision.segment_x_end_m", "each segment must end above its start");
+            check(ra[i] >= 0.0 && rb[i] >= 0.0, v, "collision.segment_radius_*", "must be >= 0");
+            l.structure[i] = {xa[i], ra[i], xb[i], rb[i]};
+        }
         check(l.count >= 3 && l.count <= world::kMaxLegs && v.number("legs.count") == l.count, v, "legs.count",
               "must be a whole number from 3 to 8");
         for (const double x : {l.footprint_radius_m, l.stroke_m, l.stiffness_n_m, l.damping_n_s_m, l.damping_ramp_m,
@@ -638,6 +650,11 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         for (double& c : s.vehicle.aero.cd) {
             c *= k;
         }
+    }
+    if (doc.has("truth_dispersion.crossflow_scale")) {  // C_dc sensitivity (condition C1.3)
+        const double k = doc.number("truth_dispersion.crossflow_scale");
+        check(k >= 0.0 && k < 5.0, doc, "truth_dispersion.crossflow_scale", "must be in [0, 5)");
+        s.vehicle.aero.crossflow_drag_coefficient *= k;
     }
     if (doc.has("truth_dispersion.isp_scale")) {
         const double k = doc.number("truth_dispersion.isp_scale");
