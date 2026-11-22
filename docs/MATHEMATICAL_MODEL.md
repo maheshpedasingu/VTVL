@@ -1513,7 +1513,8 @@ loop (0.05 m, 0.05 m/s), and by 7 mutations.
 
 **Results:** from the same apogee state the current guidance uses 290.8 kg; the optimum 176.8 kg
 (-39 %); with the same 5 m terminal descent 248.3 kg (-15 %); with feedback margins 271.6 kg (-7 %).
-A shrinking-horizon MPC built on it saves 2.8 % in closed loop (3-DoF) and fails with an unknown 10-20 %
-thrust loss that the current law tolerates. A lower or faster terminal phase (3 m at 0.8 or 1.2 m/s)
+A shrinking-horizon MPC built on it gives -2.8 % (Linux) to +4 % (Windows) propellant in closed loop
+(3-DoF; the spread comes from the LP solver's numerics) and fails with an unknown 10-20 % thrust loss
+that the current law tolerates. A lower or faster terminal phase (3 m at 0.8 or 1.2 m/s)
 saves 28-42 kg (10-15 %) in the C++ 6-DoF simulation with every flight within limits.
 

@@ -38,8 +38,9 @@ finding); the optimiser agrees to 0.1 %. Its plans, flown by a separate integrat
 - Turning the optimum into a flight controller (re-solving it every 0.5 s: MPC) was hard. It first
   crashed in every way an MPC can: it ignored the engine's start-up, planned at the thrust limits so
   feedback had nothing left, and made its problem impossible to solve near the end. After fixing
-  each, it saved only **2.8 %**, and it **crashed** when the engine was 10 % weaker than it thought,
-  where our simple guidance landed every time.
+  each, it saved only **2.8 %** on one computer and **cost 4 % more** on another (the solver's
+  round-off differs, and re-planning amplifies it), and it **crashed** when the engine was 10 % weaker
+  than it thought, where our simple guidance landed every time.
 - The bigger, cheaper win was hiding in plain sight: a shorter, slightly faster final descent
   (3 m instead of 5 m) saves **10-15 %**, and the full 6-DoF simulation lands within limits in every
   run.
@@ -48,7 +49,9 @@ finding); the optimiser agrees to 0.1 %. Its plans, flown by a separate integrat
 
 - Optimal is not robust. An optimum uses every limit; real systems need margins for feedback.
 - Measure before building: a few days of research avoided adding an embedded solver to the flight
-  software for a 3 % gain.
+  software for a gain that was not even reliable.
+- Run the tests on every platform: the Windows run is what showed the MPC's result was not
+  reproducible across machines.
 - Check the simple knobs first (here, the terminal phase).
 
 ## 6. Try it

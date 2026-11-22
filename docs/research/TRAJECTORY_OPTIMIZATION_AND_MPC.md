@@ -114,7 +114,7 @@ miss), propellant. "Unknown": the guidance law is not told.
 
 | Case | Current law | MPC |
 | --- | --- | --- |
-| nominal | within (0.78 / 0.09 m/s, 0.22 m), 282.2 kg | within (0.61 / 0.02 m/s, 0.18 m), 274.3 kg |
+| nominal | within (0.78 / 0.09 m/s, 0.22 m), 282.2 kg | within (0.61 / 0.02 m/s, 0.18 m), 274.3 kg (Linux); 293.6 kg on Windows (see below) |
 | engine 90 % (unknown) | within (0.74 / 0.05 m/s, 0.13 m), 320.4 kg | **FAIL** (6.03 / 2.55 m/s, 1.04 m), 226.6 kg |
 | engine 80 % (unknown) | within (0.82 / 0.14 m/s, 0.48 m), 326.5 kg | **FAIL** (2.27 / 0.63 m/s, 1.58 m), 319.3 kg |
 | wind 6 m/s | within (0.79 / 0.13 m/s, 0.77 m), 282.0 kg | within (0.64 / 0.12 m/s, 0.40 m), 279.2 kg |
@@ -123,7 +123,13 @@ miss), propellant. "Unknown": the guidance law is not told.
 | falling 5 m/s faster at apogee | within (0.78 / 0.09 m/s, 0.20 m), 282.4 kg | within (0.79 / 0.11 m/s, 1.02 m), 285.5 kg |
 | 20 m farther downrange at apogee | within (0.79 / 0.15 m/s, 0.35 m), 282.4 kg | within (0.81 / 0.12 m/s, 1.12 m), 301.6 kg |
 
-- The MPC saves **2.8 %** in the nominal case, far less than the 7-15 % the optimiser promises. Four
+- The MPC's nominal propellant **depends on the platform**: 274.3 kg on Linux (SciPy 1.18.1), 293.6 kg
+  on the user's Windows machine (found by the Phase 8d test there), against 282.2 kg for the current
+  law on both (identical to 0.01 kg). The LP solver's numerics differ slightly between builds; the
+  re-planning loop amplifies that into a different flight. So the MPC ranges from **saving 2.8 % to
+  costing 4 %**: no reliable gain, far from the 7-15 % the optimiser promises, and a guidance law
+  whose result depends on solver round-off would itself be a verification problem in flight.
+  (The robustness table below is from Linux.) Four
   design problems had to be solved to get it to land at all, each a known MPC issue: the engine's
   start (delay and slew) must be in the plan; the plan must not use the actuator limits the tracking
   loop needs (top **and** bottom: a plan that sits on minimum thrust cannot be followed downward); a
@@ -149,7 +155,7 @@ The terminal phase costs 67 kg. With the current law and a lower or faster termi
 | 3 m at 1.2 m/s | 240.5 / 282.1 / 240.2 kg, all within | 30/30, 20/20 within; **+41.7 kg / +39.8 kg**; max horizontal 0.55 m/s, vertical 1.20 m/s |
 | 2 m at 1.5 m/s | 227.7 / 269.0 / 227.4 kg, all within (vertical up to 1.91 m/s: little margin) | not run |
 
-This saves **10-15 % of the landing propellant**, 4-5 times what the MPC saves, without new software,
+This saves **10-15 % of the landing propellant**, more than the MPC ever saved, without new software,
 at the price of smaller touchdown margins (horizontal 0.37-0.55 m/s against the 1.0 limit, from 0.17).
 The 5 m was chosen (P8-03) to stop a navigation-in-the-loop attitude oscillation near hover; the C++
 runs above show none at 3 m, but the change needs the user's decision and a fuller campaign
