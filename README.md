@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.6-dev, Phase 6c)
+## Status (v0.7-dev, Phase 7a)
 
 | Area | Status |
 | --- | --- |
@@ -19,7 +19,8 @@ no parameter is taken from any real vehicle.
 | Gimbal actuator (lag, rate limit) and RCS roll thrusters (minimum impulse bit, gas supply); command validation with rate checks (V-16) | Implemented, unit-tested |
 | Attitude control (quaternion-error PD, gimbal and RCS allocation with direction-preserving saturation) | Implemented, unit-tested; margins >= 21 dB and 43 deg at five flight conditions (CTL-02); closed-loop step matches an independent Python model. No pitch/yaw authority without thrust |
 | Hop guidance: state machine with logged guards (GDN-01), vertical rise and pitch program, cutoff on an onboard apogee prediction | Implemented, unit-tested; GDN-02: true apogee within +0.13 to +0.34 % of target over 30 realistic runs, within 1 % with C_A and Isp errors in the true vehicle |
-| Landing (landing burn, legs, touchdown) | Not started (Phase 7) |
+| Landing legs and ground contact (spring-damper legs, friction, bottoming, tip-over); touchdown report and verdict in every run; ground at z = 0 | Implemented, unit-tested; drop test matches an independent solution to 5 um |
+| Landing guidance (landing burn, return to the pad) | Not started (Phase 7b) |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
@@ -65,6 +66,9 @@ python python\scripts\control_margins.py --out runs\margins   # margin table, Bo
 # Guided hop (Phase 6c): transitions and guards are listed in runs\guided\run.json
 .\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_hop.toml --out runs\guided
 .\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_hop.toml --monte-carlo 30 --out runs\guided_mc   # runs.csv: apogee per run
+
+# Landing legs (Phase 7a): drop the vehicle onto its legs; see "touchdown" in run.json
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\drop_test.toml --out runs\drop
 ```
 
 Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the
@@ -78,7 +82,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r python\requirements.txt
 cd python
-python -m pytest                  # finds the C++ programs in build\windows-msvc\Release
+python -m pytest                  # quick: skips the long statistical campaigns (finds build\windows-msvc\Release)
+python -m pytest --runslow        # everything, as CI runs it (several minutes on a laptop)
 ```
 
 ## Layout

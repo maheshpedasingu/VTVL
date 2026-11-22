@@ -245,6 +245,11 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
     w0 = init.get("body_rates_rad_s", [0.0, 0.0, 0.0])
     y = np.array([*init["position_m"], *init["velocity_m_s"], *q0, *w0, m_dry + init["propellant_kg"], 0.0, 0.0, 0.0],
                  dtype=float)
+    # P7-01: z = 0 is the pad surface; a vehicle on the pad stands on its feet.
+    legs = veh["legs"]
+    if st["on_pad"]:
+        y[2] = vehicle_h1.mass_properties(veh, init["propellant_kg"]).x_cm_m - legs["foot_x_m"]
+    foot_angles = [math.pi / 4 + 2 * math.pi * i / legs["count"] for i in range(int(legs["count"]))]
     t = 0.0
     segments: list[tuple[float, float, Callable]] = []
     events: dict[str, float] = {}
@@ -285,7 +290,12 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
         events.setdefault(name, t)
 
     def ground(tt, yy):
-        return yy[2]
+        """Height of the lowest foot (the run ends when the first foot reaches z = 0)."""
+        x_cm = vehicle_h1.mass_properties(veh, yy[13] - m_dry).x_cm_m
+        rot = quaternion_ref.rotation_matrix(yy[6:10] / np.linalg.norm(yy[6:10]))
+        r = legs["footprint_radius_m"]
+        return yy[2] + min((rot @ np.array([legs["foot_x_m"] - x_cm, r * math.cos(a), r * math.sin(a)]))[2]
+                           for a in foot_angles)
 
     ground.terminal, ground.direction = True, -1
 

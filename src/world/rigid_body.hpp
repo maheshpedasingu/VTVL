@@ -57,6 +57,7 @@
 #include "world/aero.hpp"
 #include "world/atmosphere.hpp"
 #include "world/engine.hpp"
+#include "world/landing_gear.hpp"
 #include "world/gravity.hpp"
 #include "world/mass_properties.hpp"
 
@@ -115,6 +116,8 @@ struct DynamicsContext {
     int rcs_firing{0};             // -1, 0, +1: roll thrusters firing this tick
     bool propellant_available{true};
     bool on_pad{false};
+    const LegParams* legs{nullptr};  // Phase 7a: leg/ground contact (M-15)
+    bool contact_enabled{false};     // legs push on the ground (off: the ground ends the run)
 };
 
 [[nodiscard]] inline core::Vec3 nozzle_axis_B(double pitch_rad, double yaw_rad) {
@@ -129,15 +132,16 @@ struct ForceReport {
     AeroResult aero;
     MassProperties mass;
     core::Vec3 thrust_B{};
-    core::Vec3 force_B{};   // thrust + aerodynamic force, body axes
-    core::Vec3 moment_B{};  // about the CoM, body axes (engine, aero, RCS)
+    core::Vec3 force_B{};   // thrust + aerodynamic + ground contact force, body axes
+    core::Vec3 moment_B{};  // about the CoM, body axes (engine, aero, RCS, contact)
+    ContactReport contact;
     double rcs_torque_n_m{0.0};
     double rcs_mass_flow_kg_s{0.0};
     core::Vec3 gravity_accel_L{};
 };
 
-[[nodiscard]] inline ForceReport evaluate_forces(const VehicleState& y, const DynamicsContext& c) {
-    ForceReport f;
+// Mass properties at a state (M-7).
+[[nodiscard]] inline MassProperties vehicle_mass_properties(const VehicleState& y, const DynamicsContext& c) {
     // Propellant = total - dry (which holds a FULL RCS load) + RCS gas already used.
     // Without an RCS model the gas never changes and the dry mass is the answer.
     double gas_fraction = 1.0;
@@ -146,7 +150,12 @@ struct ForceReport {
         gas_fraction = y.rcs_gas_kg / c.rcs->nominal_gas_kg;
         gas_used = c.rcs->nominal_gas_kg - y.rcs_gas_kg;
     }
-    f.mass = mass_properties(*c.mass_model, std::max(0.0, y.m_kg - c.dry_mass_kg + gas_used), gas_fraction);
+    return mass_properties(*c.mass_model, std::max(0.0, y.m_kg - c.dry_mass_kg + gas_used), gas_fraction);
+}
+
+[[nodiscard]] inline ForceReport evaluate_forces(const VehicleState& y, const DynamicsContext& c) {
+    ForceReport f;
+    f.mass = vehicle_mass_properties(y, c);
     f.atmosphere = atmosphere(*c.atmosphere, y.r_L.z);
     const double eta = std::clamp(y.eta, 0.0, 1.0);
     f.engine = engine_output(*c.engine, eta, f.atmosphere.pressure_pa, c.propellant_available);
@@ -163,6 +172,11 @@ struct ForceReport {
         f.rcs_torque_n_m = static_cast<double>(c.rcs_firing) * 2.0 * c.rcs->thrust_n * c.rcs->arm_m;
         f.rcs_mass_flow_kg_s = 2.0 * c.rcs->thrust_n / (c.rcs->isp_s * core::kStandardGravity);
         f.moment_B.x += f.rcs_torque_n_m;
+    }
+    if (c.contact_enabled && !c.on_pad && c.legs != nullptr && c.legs->count > 0) {
+        f.contact = ground_contact(*c.legs, y.r_L, y.v_L, y.q_LB, y.w_B, f.mass.x_cm_m);
+        f.force_B = f.force_B + f.contact.force_B;
+        f.moment_B = f.moment_B + f.contact.moment_B;
     }
     f.gravity_accel_L = gravity_L(*c.gravity, y.r_L);
     return f;

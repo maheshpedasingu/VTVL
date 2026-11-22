@@ -178,11 +178,29 @@ thrusters_per_roll_direction = 2
 isp_s = 70.0
 min_on_time_s = 0.005
 
+# ---- Landing legs and ground contact (Phase 7a, model M-15) -------------------------
+# Feet at 45, 135, 225, 315 deg about the body axis. Each leg: a spring-damper along
+# the ground normal, with a bump stop past its stroke; friction at the foot. PLACEHOLDER
+# values: k gives 7 cm of static compression at a 2900 kg landing mass; c gives about
+# 0.7 of critical damping for that mass (decision P7-02).
 [legs]
 count = 4
 footprint_radius_m = 2.5
-foot_x_m = -1.0
+foot_x_m = -1.0                 # structural station of the feet (below the nozzle exit)
 stroke_m = 0.35
+stiffness_n_m = 100000.0        # per leg
+damping_n_s_m = 12000.0         # per leg
+damping_ramp_m = 0.005          # damping grows from 0 over the first 5 mm (continuous force)
+friction_coefficient = 0.6
+friction_velocity_m_s = 0.2     # regularised Coulomb friction (see M-15)
+bump_stop_factor = 100.0        # stiffness multiplier past the stroke
+
+# Touchdown limits (LND-01). PROPOSED, hypothetical vehicle (decision P7-03).
+[touchdown_limits]
+max_vertical_speed_m_s = 2.0
+max_horizontal_speed_m_s = 1.0
+max_tilt_deg = 5.0
+max_body_rate_deg_s = 5.0
 
 [environment]
 # Standard gravity is a defined constant (3rd CGPM, 1901); sea-level pressure is the

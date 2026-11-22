@@ -1,0 +1,44 @@
+# Leg and ground-contact drop test (Phase 7a, model M-15). No engine burn, no air:
+# the vehicle (1200 kg of usable propellant, a typical landing mass) starts upright
+# with its feet 0.05 m above the pad, descending at 1.5 m/s (1.8 m/s at contact),
+# and lands on its legs.
+# The vertical motion is compared with an independent one-degree-of-freedom solution
+# in python/tests/test_landing_gear.py; variants (sideways speed, tilt, harder drops)
+# are built from this file by the tests. Truth access is flagged (ideal sensor).
+schema_version = 1
+name = "drop_test"
+vehicle_file = "../vehicles/h1.toml"   # relative to this file
+seed = 0
+
+[simulation]
+tick_us = 1000
+max_time_s = 10.0
+fsw_period_ticks = 10
+telemetry_period_ticks = 1      # every tick, to compare with the reference
+event_time_tolerance_s = 1e-9
+truth_access = true
+landing_contact = true          # the legs meet the ground; the run ends landed or tipped over
+
+[sensors]
+mode = "ideal"
+
+[environment]
+gravity_model = "inverse_square"
+atmosphere_model = "none"        # vacuum: the reference solution has no drag
+earth_radius_m = 6356766.0
+
+[engine_model]
+dynamics = "first_order"
+
+[initial_state]
+position_m = [0.0, 0.0, 0.0]     # z = 0: the CoM height comes from foot_height_m
+foot_height_m = 0.05
+velocity_m_s = [0.0, 0.0, -1.5]
+propellant_kg = 1300.0
+on_pad = false
+
+[flight_program]
+type = "open_loop_hop"
+ignition_time_s = 1000.0         # never: the engine stays off
+burn_duration_s = 0.0
+throttle = 1.0

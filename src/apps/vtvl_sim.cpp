@@ -208,6 +208,18 @@ int main(int argc, char** argv) {
         std::printf("final tilt    %.2f deg; horizontal position (%.2f, %.2f) m\n",
                     vtvl::core::tilt_from_vertical(result.final_state.q_LB) * 180.0 / std::numbers::pi,
                     result.final_state.r_L.x, result.final_state.r_L.y);
+        if (result.touchdown.occurred) {
+            const auto& td = result.touchdown;
+            std::printf("touchdown     t %.3f s: descent %.2f m/s, horizontal %.2f m/s, tilt %.2f deg, rate %.2f deg/s, "
+                        "miss %.2f m\n",
+                        td.t_s, td.vertical_speed_m_s, td.horizontal_speed_m_s, td.tilt_rad * 180.0 / std::numbers::pi,
+                        td.body_rate_rad_s * 180.0 / std::numbers::pi, std::hypot(td.position_L.x, td.position_L.y));
+            if (!td.outcome.empty()) {
+                std::printf("landing       %s; max leg compression %.3f m%s; %s\n", td.outcome.c_str(),
+                            td.max_compression_m, td.bottomed_out ? " (BOTTOMED OUT)" : "",
+                            td.within_limits ? "within touchdown limits" : "OUTSIDE touchdown limits");
+            }
+        }
         std::printf("events        ");
         for (const auto& e : result.events) {
             std::printf("%s@%.3fs  ", e.name.c_str(), e.t_s);

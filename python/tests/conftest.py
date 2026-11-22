@@ -9,6 +9,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 ROOT = Path(__file__).resolve().parents[2]
 
+
+# Long statistical campaigns are marked `slow`. A plain `python -m pytest` skips them
+# (quick local runs); `--runslow` (as in CI) or VTVL_RUN_SLOW=1 runs everything.
+def pytest_addoption(parser):
+    parser.addoption("--runslow", action="store_true", default=False, help="also run tests marked slow")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "slow: long statistical campaign (skipped unless --runslow)")
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--runslow") or os.environ.get("VTVL_RUN_SLOW") == "1":
+        return
+    skip = pytest.mark.skip(reason="slow campaign: run with --runslow (CI always does)")
+    for item in items:
+        if "slow" in item.keywords:
+            item.add_marker(skip)
+
 # Where CMake puts executables for each preset (Visual Studio uses Release/).
 _BUILD_DIRS = [
     ROOT / "build/windows-msvc/Release",

@@ -43,6 +43,8 @@ import numpy as np
 import pytest
 from scipy.stats import chi2
 
+pytestmark = pytest.mark.slow  # 100 full flights
+
 N_RUNS = 100
 N_STATS = 12
 ALPHA = 1.0 - 0.95 ** (1.0 / N_STATS)

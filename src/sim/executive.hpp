@@ -71,14 +71,31 @@ struct SimEvent {
     double t_s{0.0};
 };
 
+// Touchdown (Phase 7a, LND-01): the state when the first foot reaches the ground,
+// and what happened afterwards. Filled only when the run reaches the ground.
+struct TouchdownReport {
+    bool occurred{false};
+    double t_s{0.0};
+    double vertical_speed_m_s{0.0};    // -v_z (positive: descending)
+    double horizontal_speed_m_s{0.0};
+    double tilt_rad{0.0};
+    double body_rate_rad_s{0.0};       // |w|
+    core::Vec3 position_L{};           // CoM at touchdown; its horizontal part is the miss
+    double max_compression_m{0.0};     // largest leg compression afterwards (contact runs)
+    bool bottomed_out{false};
+    std::string outcome;               // "landed", "tipped_over", "not_settled", or "" (no contact model)
+    bool within_limits{false};         // speeds, tilt, rate within limits, no bottoming, landed
+};
+
 struct RunResult {
-    std::string termination;  // "ground_contact" or "max_time"
+    std::string termination;  // "ground_contact", "landed", "tipped_over" or "max_time"
     double t_end_s{0.0};
     std::int64_t ticks{0};
     world::VehicleState final_state;
     double apogee_m{0.0};
     int rejected_commands{0};
     std::vector<SimEvent> events;
+    TouchdownReport touchdown;
 };
 
 class Clock {

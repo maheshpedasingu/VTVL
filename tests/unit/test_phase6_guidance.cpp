@@ -150,7 +150,7 @@ TEST(Phase6Guidance, NoLiftoffAbortsAndShutsTheEngineDown) {
         EXPECT_TRUE(e.name != "liftoff");
     }
     EXPECT_TRUE(cutoff);
-    EXPECT_NEAR(res.final_state.r_L.z, 0.0, 0.0);
+    EXPECT_NEAR(res.final_state.r_L.z, sc.initial.r_L.z, 0.0);  // still standing on the pad
 }
 
 TEST(Phase6Guidance, PropellantReserveCutsTheEngineFirst) {

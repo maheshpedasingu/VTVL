@@ -245,7 +245,34 @@ VehicleParams load_vehicle(const TomlDocument& v) {
         c.rcs_roll_moment_n_m = 2.0 * out.rcs.thrust_n * out.rcs.arm_m;
         c.rcs_min_on_time_s = out.rcs.min_on_time_s;
     }
-    // The vehicle file holds data for later phases (legs, RCS, geometry), so
+    // Legs and ground contact (Phase 7a, M-15).
+    {
+        auto& l = out.legs;
+        l.count = static_cast<int>(v.number("legs.count"));
+        l.footprint_radius_m = v.number("legs.footprint_radius_m");
+        l.foot_x_m = v.number("legs.foot_x_m");
+        l.stroke_m = v.number("legs.stroke_m");
+        l.stiffness_n_m = v.number("legs.stiffness_n_m");
+        l.damping_n_s_m = v.number("legs.damping_n_s_m");
+        l.damping_ramp_m = v.number("legs.damping_ramp_m");
+        l.friction_coefficient = v.number("legs.friction_coefficient");
+        l.friction_velocity_m_s = v.number("legs.friction_velocity_m_s");
+        l.bump_stop_factor = v.number("legs.bump_stop_factor");
+        check(l.count >= 3 && l.count <= world::kMaxLegs && v.number("legs.count") == l.count, v, "legs.count",
+              "must be a whole number from 3 to 8");
+        for (const double x : {l.footprint_radius_m, l.stroke_m, l.stiffness_n_m, l.damping_n_s_m, l.damping_ramp_m,
+                               l.friction_velocity_m_s, l.bump_stop_factor}) {
+            check(x > 0.0 && std::isfinite(x), v, "legs.*", "radius, stroke, stiffness, damping, ramp, friction "
+                                                             "velocity and bump-stop factor must be > 0");
+        }
+        check(l.friction_coefficient >= 0.0, v, "legs.friction_coefficient", "must be >= 0");
+        const double deg = std::numbers::pi / 180.0;
+        out.td_max_vertical_speed_m_s = v.number("touchdown_limits.max_vertical_speed_m_s");
+        out.td_max_horizontal_speed_m_s = v.number("touchdown_limits.max_horizontal_speed_m_s");
+        out.td_max_tilt_rad = v.number("touchdown_limits.max_tilt_deg") * deg;
+        out.td_max_rate_rad_s = v.number("touchdown_limits.max_body_rate_deg_s") * deg;
+    }
+    // The vehicle file holds data for later phases (geometry), so
     // unread keys are expected there. Only the scenario file is strict.
     return out;
 }
@@ -410,11 +437,33 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         s.initial.w_B = vec3(doc, "initial_state.body_rates_rad_s");
     }
     s.initial_on_pad = doc.boolean("initial_state.on_pad");
+    if (doc.has("simulation.landing_contact")) {
+        s.landing_contact = doc.boolean("simulation.landing_contact");
+    }
     s.vehicle.navigation.earth_radius_m = s.gravity.earth_radius_m;
     check(!s.initial_on_pad || (s.initial.r_L.z == 0.0 && core::norm(s.initial.v_L) == 0.0 &&
                                 core::norm(s.initial.w_B) == 0.0 && core::tilt_from_vertical(s.initial.q_LB) < 1e-12),
           doc, "initial_state.on_pad", "requires position z = 0, zero velocity, zero body rates and upright attitude");
     check(s.initial.r_L.z >= 0.0, doc, "initial_state.position_m", "z must not be below the ground (z >= 0)");
+    // P7-01: z = 0 is the pad surface. A vehicle on the pad stands on its feet, so
+    // its CoM is at x_cm - x_foot above the ground (upright, legs unloaded: the pad
+    // holds it rigidly until liftoff, P2-07). Otherwise position_m is the CoM.
+    {
+        const double prop = s.initial.m_kg - s.vehicle.dry_mass_kg;
+        const double x_cm = world::mass_properties(s.vehicle.mass_model, prop).x_cm_m;
+        if (s.initial_on_pad) {
+            s.initial.r_L.z = x_cm - s.vehicle.legs.foot_x_m;
+        } else if (doc.has("initial_state.foot_height_m")) {
+            // Drop tests: place the CoM so that the lowest foot is this high.
+            const double hf = doc.number("initial_state.foot_height_m");
+            check(hf >= 0.0 && s.initial.r_L.z == 0.0, doc, "initial_state.foot_height_m",
+                  "must be >= 0, with position z = 0 (the CoM height is then computed)");
+            s.initial.r_L.z = hf - world::lowest_foot_z(s.vehicle.legs, s.initial.r_L, s.initial.q_LB, x_cm);
+        } else {
+            check(world::lowest_foot_z(s.vehicle.legs, s.initial.r_L, s.initial.q_LB, x_cm) >= 0.0, doc,
+                  "initial_state.position_m", "the feet must not start below the ground");
+        }
+    }
 
     // [flight_program]
     const std::string program_type = doc.string("flight_program.type");

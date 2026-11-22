@@ -34,7 +34,7 @@ jobs:
         run: ctest --preset linux-${{ matrix.compiler }}
       - name: Python tests (includes C++ cross-checks and validation)
         working-directory: python
-        run: python -m pytest -rs
+        run: python -m pytest -rs --runslow
       - name: Example run
         run: ./build/linux-${{ matrix.compiler }}/vtvl_sim config/scenarios/hop_open_loop.toml --out runs/ci
 
@@ -77,4 +77,4 @@ jobs:
         env:
           VTVL_SIM_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_sim.exe
           VTVL_CROSSCHECK_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_core_crosscheck.exe
-        run: python -m pytest -rs
+        run: python -m pytest -rs --runslow

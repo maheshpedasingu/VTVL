@@ -28,6 +28,12 @@ struct VehicleParams {
     world::AeroParams aero;  // C_A(Mach) table, C_Na, centre of pressure, reference area
     world::MassModel mass_model;
     world::RcsParams rcs;
+    world::LegParams legs;  // [legs] (Phase 7a, M-15)
+    // Touchdown limits ([touchdown_limits], LND-01; PROPOSED values, P7-03).
+    double td_max_vertical_speed_m_s{0.0};
+    double td_max_horizontal_speed_m_s{0.0};
+    double td_max_tilt_rad{0.0};
+    double td_max_rate_rad_s{0.0};
     // Sensor specifications. period_ticks and delay_ticks are filled in by
     // load_scenario from the rates and delays below, once tick_us is known.
     sensors::SensorParams sensors;
@@ -58,6 +64,10 @@ struct Scenario {
     std::int64_t telemetry_period_ticks{20};
     double event_time_tolerance_s{1e-9};
     bool truth_access{false};
+    // Phase 7a: true = the legs meet the ground and the run continues until the
+    // vehicle has settled ("landed") or tipped over; false = the first foot
+    // reaching the ground ends the run ("ground_contact").
+    bool landing_contact{false};
 
     // [sensors]
     SensorMode sensor_mode{SensorMode::Ideal};

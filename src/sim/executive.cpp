@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <numbers>
 #include <utility>
 
 #include "core/rk4.hpp"
@@ -112,7 +113,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     cmd.throttle = 0.0;
 
     sensors::SensorSuite sensor_suite(sc.vehicle.sensors, static_cast<std::uint64_t>(sc.seed));
-    constexpr double kGroundZ = 0.0;  // flat ground at the pad (D2)
+    constexpr double kGroundZ = 0.0;  // flat ground: the pad surface (D2, P7-01)
 
     world::DynamicsContext ctx;
     ctx.gravity = &sc.gravity;
@@ -123,6 +124,30 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     ctx.dry_mass_kg = sc.vehicle.dry_mass_kg;
     ctx.engine = &sc.vehicle.engine;
     ctx.engine_dynamics = sc.engine_dynamics;
+    ctx.legs = &sc.vehicle.legs;
+    const bool has_legs = sc.vehicle.legs.count > 0;
+    ctx.contact_enabled = sc.landing_contact && has_legs;
+    bool touched = false;              // a foot has reached the ground
+    std::int64_t settled_ticks = 0;    // consecutive ticks at rest on all legs
+    constexpr double kTipOverRad = 45.0 * std::numbers::pi / 180.0;
+    // A foot can be no farther from the CoM than `reach` (1 m margin on the CoM's
+    // travel), so above that height the (costly) foot geometry is not needed.
+    double reach = 0.0;
+    if (has_legs) {
+        const double x_full = world::mass_properties(sc.vehicle.mass_model, sc.vehicle.propellant_capacity_kg).x_cm_m;
+        const double x_empty = world::mass_properties(sc.vehicle.mass_model, 0.0).x_cm_m;
+        const double dx = std::max(std::abs(x_full - sc.vehicle.legs.foot_x_m), std::abs(x_empty - sc.vehicle.legs.foot_x_m));
+        reach = std::hypot(dx + 1.0, sc.vehicle.legs.footprint_radius_m);
+    }
+    const auto foot_z = [&](const world::VehicleState& s) {
+        if (!has_legs) {
+            return s.r_L.z;  // no legs: the CoM itself must stay above the ground
+        }
+        if (s.r_L.z > reach) {
+            return s.r_L.z - reach;  // a lower bound, and positive: no foot is near the ground
+        }
+        return world::lowest_foot_z(sc.vehicle.legs, s.r_L, s.q_LB, world::vehicle_mass_properties(s, ctx).x_cm_m);
+    };
 
     RunResult res;
     res.apogee_m = y.r_L.z;
@@ -150,6 +175,9 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
         const double t = clock.time(tick);
 
         if (tick >= max_ticks) {
+            if (touched) {
+                res.touchdown.outcome = "not_settled";
+            }
             res.termination = "max_time";
             res.t_end_s = t;
             res.ticks = tick;
@@ -298,7 +326,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
         double remaining = h;
         double t_local = t;
         while (remaining > 0.0) {
-            const auto ground = [&ctx](const world::VehicleState& s) { return !ctx.on_pad && s.r_L.z < 0.0; };
+            const auto ground = [&](const world::VehicleState& s) { return !ctx.on_pad && !touched && foot_z(s) < 0.0; };
             const auto empty = [&ctx, m_empty](const world::VehicleState& s) {
                 return ctx.propellant_available && s.m_kg < m_empty;
             };
@@ -322,6 +350,23 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             }
             world::VehicleState ye = rk4(y, ctx, hi);
             if (ground(ye)) {
+                auto& td = res.touchdown;
+                td.occurred = true;
+                td.t_s = t_local + hi;
+                td.vertical_speed_m_s = -ye.v_L.z;
+                td.horizontal_speed_m_s = std::hypot(ye.v_L.x, ye.v_L.y);
+                td.tilt_rad = core::tilt_from_vertical(ye.q_LB);
+                td.body_rate_rad_s = core::norm(ye.w_B);
+                td.position_L = ye.r_L;
+                if (ctx.contact_enabled) {
+                    // The legs take over: continue the step from the contact instant.
+                    touched = true;
+                    event("touchdown", td.t_s);
+                    y = ye;
+                    t_local += hi;
+                    remaining -= hi;
+                    continue;
+                }
                 res.termination = "ground_contact";
                 res.t_end_s = t_local + hi;
                 res.ticks = tick;
@@ -347,6 +392,38 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             res.apogee_m = std::max(res.apogee_m, y.r_L.z);
         }
         res.apogee_m = std::max(res.apogee_m, y.r_L.z);
+
+        // Phase 7a: after touchdown, watch the legs and decide how the landing ends.
+        if (touched) {
+            const auto c = world::ground_contact(sc.vehicle.legs, y.r_L, y.v_L, y.q_LB, y.w_B,
+                                                 world::vehicle_mass_properties(y, ctx).x_cm_m);
+            auto& td = res.touchdown;
+            for (int i = 0; i < sc.vehicle.legs.count; ++i) {
+                td.max_compression_m = std::max(td.max_compression_m, c.compression_m[static_cast<std::size_t>(i)]);
+            }
+            td.bottomed_out = td.bottomed_out || c.bottomed;
+            const bool at_rest = c.legs_in_contact == sc.vehicle.legs.count && core::norm(y.v_L) < 0.05 &&
+                                 core::norm(y.w_B) < 0.02;
+            settled_ticks = at_rest ? settled_ticks + 1 : 0;
+            const bool tipped = core::tilt_from_vertical(y.q_LB) > kTipOverRad;
+            if (tipped || static_cast<double>(settled_ticks) * h >= 1.0) {
+                td.outcome = tipped ? "tipped_over" : "landed";
+                td.within_limits = !tipped && !td.bottomed_out &&
+                                   td.vertical_speed_m_s <= sc.vehicle.td_max_vertical_speed_m_s &&
+                                   td.horizontal_speed_m_s <= sc.vehicle.td_max_horizontal_speed_m_s &&
+                                   td.tilt_rad <= sc.vehicle.td_max_tilt_rad &&
+                                   td.body_rate_rad_s <= sc.vehicle.td_max_rate_rad_s;
+                res.termination = td.outcome;
+                res.t_end_s = clock.time(tick + 1);
+                res.ticks = tick + 1;
+                res.final_state = y;
+                event(td.outcome, res.t_end_s);
+                if (sink != nullptr) {
+                    sink->row(make_row(tick + 1, res.t_end_s, y, true));
+                }
+                return res;
+            }
+        }
 
         // The last RCS pulse may overdraw the gas by at most one tick's flow (0.15 g).
         y.rcs_gas_kg = std::max(0.0, y.rcs_gas_kg);

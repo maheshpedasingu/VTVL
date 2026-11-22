@@ -21,6 +21,7 @@ TARGET_M = 500.0
 N_RUNS = 30
 
 
+@pytest.mark.slow  # 30 full flights
 def test_campaign_apogee_within_five_percent(sim_exe, repo_root, tmp_path):
     out = tmp_path / "mc"
     subprocess.run([str(sim_exe), str(repo_root / "config/scenarios/guided_hop.toml"), "--monte-carlo",

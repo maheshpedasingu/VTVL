@@ -41,7 +41,7 @@ checked on 2026-11-21 (mutation check).
 
 | Frame | Symbol | Origin | Axes | Notes | Status |
 | --- | --- | --- | --- | --- | --- |
-| Local inertial | L | Pad centre at t = 0 | x East, y North, z Up (ENU), right-handed | Flat, non-rotating (D2). Treated as inertial for V1. | Specified |
+| Local inertial | L | Pad centre, on the pad surface (P7-01) | x East, y North, z Up (ENU), right-handed | Flat, non-rotating (D2). Treated as inertial for V1. The ground is z = 0. | Implemented |
 | Body | B | Vehicle centre of mass (moves as propellant drains) | x_b along the vehicle axis toward the nose; y_b, z_b complete a right-handed set | Upright on the pad: x_b = z_L | Implemented |
 | Structural | S | Engine gimbal pivot | Parallel to B | All vehicle geometry is given here (tanks, legs, sensors, nozzle). r_cm is in S. | Specified |
 | Engine | E | Gimbal pivot | Rotated from S by gimbal angles delta_y, delta_z | Thrust along +x_e | Specified |
@@ -962,3 +962,87 @@ detected.**
 **Not covered yet:** after cutoff the vehicle still has no pitch/yaw authority, and it tilts to
 about 14 deg by ground contact in these runs; Phase 7 (landing burn, legs, touchdown) must start
 its burn early enough to recover. `[truth_dispersion]` currently covers only C_A and Isp.
+
+## 15. Phase 7a: landing legs and ground contact (model M-15)
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, FMA build; 2026-11-22).
+*Verified* once CI passes on the Phase 7a commit. Landing guidance is Phase 7b.
+
+### Ground and origin (decision P7-01)
+
+The local frame's origin is now on the pad surface: the ground is the plane z = 0, and z is height
+above it. Before Phase 7a the CoM of a vehicle on the pad was at z = 0 (P2-07), which put its feet
+4.4 m underground. Now a vehicle on the pad stands on its feet: the loader sets its CoM at
+`x_cm - x_foot` (4.36 m with a full load), and the lowest foot is at z = 0 to 1e-12 m. All
+trajectories move up by that height; altitudes, apogees and the altimeter now refer to the ground.
+The Python reference (`reference_6dof.py`) applies the same rule, and its ground event is the lowest
+foot reaching z = 0, so the Phase 4 validation compares like with like (17/17 still pass).
+Outside the pad, `position_m` is the CoM; `foot_height_m` places the lowest foot instead (drop tests).
+
+### Leg model
+
+Feet on a circle of radius 2.5 m at structural station x_foot = -1.0 m, at 45, 135, 225 and 315 deg
+about the body axis. Relative to the CoM, `p_i = (x_foot - x_cm, R cos th_i, R sin th_i)`.
+
+```
+foot position   r_i = r + R_LB p_i        velocity  v_i = v + R_LB (w x p_i)
+compression     d_i = max(0, -r_i,z)
+normal force    N_i = k d_i + c min(1, d_i / 5 mm) (-v_i,z) + 100 k max(0, d_i - stroke),   N_i >= 0
+friction        F_t,i = -mu N_i u_i / sqrt(|u_i|^2 + v_eps^2)      (u_i: horizontal foot velocity)
+moment          M = sum p_i x (R_LB^T F_i)
+```
+
+| Parameter | Value (PLACEHOLDER, P7-02) | Reason |
+| --- | --- | --- |
+| k | 100 kN/m per leg | 7 cm static compression at a 2900 kg landing mass |
+| c | 12 kN s/m per leg | about 0.7 of critical damping at that mass |
+| stroke | 0.35 m | vehicle file |
+| damping ramp | 5 mm | the force is continuous at first contact (20 N at 1 um, 2 m/s) |
+| mu, v_eps | 0.6, 0.2 m/s | regularised Coulomb friction; v_eps keeps the stiffest friction mode (yaw, feet at 2.5 m) within RK4's stability limit at 1 ms |
+| bump stop | 100 k past the stroke | the leg bottoms out; reported as a failure |
+
+The contact force is part of the force the accelerometer senses (at rest on the legs it reads
++g along the body axis, like on the pad). Leg and foot dynamics, and a sloped or soft ground, are
+not modelled. The pad keeps its rigid hold until liftoff (P2-07); the legs only act after it.
+
+### How a run ends (decision P7-04)
+
+`[simulation] landing_contact = false` (the default): the first foot to reach the ground ends the run
+("ground_contact"), located by bisection to 1 ns, as before. `true`: the legs take over and the run
+continues until the vehicle has been at rest on all legs for 1 s (|v| < 0.05 m/s, |w| < 0.02 rad/s:
+"landed"), or tilts past 45 deg ("tipped_over"), or the time limit ("not_settled"). Either way the
+touchdown is recorded in `run.json`: time, descent and horizontal speed, tilt, body rate, position
+(the miss distance from the pad), largest leg compression, bottoming out, outcome, and the verdict.
+
+### Touchdown limits (LND-01, PROPOSED, decision P7-03)
+
+| Quantity at first contact | Limit |
+| --- | --- |
+| Descent speed | <= 2.0 m/s |
+| Horizontal speed | <= 1.0 m/s |
+| Tilt | <= 5 deg |
+| Body rate | <= 5 deg/s |
+| Afterwards | no leg bottoms out; the vehicle settles ("landed") |
+
+Hypothetical values for a hypothetical vehicle; they set the target for Phase 7b's guidance.
+
+### Results (2026-11-22)
+
+| Test | Criterion | Result |
+| --- | --- | --- |
+| Upright drop (`drop_test.toml`: 2820 kg, vacuum, feet 5 cm up at 1.5 m/s) vs an independent one-degree-of-freedom solution (SciPy DOP853, split at every change of the force law) | z within 1e-5 m, v_z within 3e-4 m/s | 5.1e-6 m, 1.3e-4 m/s |
+| Same, step halved | error falls (discretisation, not a model mismatch) | 5.1e-6 -> 1.3e-6 m. RK4 drops to about 2nd order at the kinks of the force law (first contact, end of the ramp, unloading) |
+| Same: touchdown speed | sqrt(1.5^2 + 2 g 0.05) within 1e-5 m/s | Pass (1.80 m/s); landed and within limits; peak 2.1 g, peak leg load 87 kN in total |
+| Same: rest | compression m g / (4 k) within 0.1 mm; no rotation or sideways motion (1e-12) | Pass |
+| Single foot in contact | force and moment p x F by hand | Pass (1e-9) |
+| Friction | opposite the sliding direction; below and within 3 % of mu N at 1.1 m/s; zero at rest | Pass |
+| 0.8 m/s sideways at touchdown | stops; slides less than v^2/(2 mu g) because impact loads exceed the weight | 1.9 cm, tilt 0.07 deg |
+| 4 deg tilt, 0.5 m/s drift | lands within limits | Pass |
+| 20 deg tilt, 3 m/s toward it | tips over | Pass |
+| 10 m/s drop; and a 1.8 m/s drop with a 5 cm stroke | bottoms out; outside limits | Pass (the second isolates the bottoming check) |
+| Earlier phases | all earlier tests still pass with the new origin | 112/112 C++, 94/94 Python |
+
+Mutations: friction sign; contact moment left out of the dynamics; damping ramp removed; the foot
+allowed to pull on the ground; bottoming ignored in the verdict. **All five detected** (the second
+by the Python tilted-touchdown tests). Run time is unchanged (the foot geometry is only evaluated
+within reach of the ground).
