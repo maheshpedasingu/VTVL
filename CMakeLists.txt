@@ -63,6 +63,15 @@ configure_file(src/sim/build_info.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/s
 add_library(vtvl_core INTERFACE)
 target_include_directories(vtvl_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(vtvl_core INTERFACE cxx_std_20)
+# Floating-point reproducibility (NUM-05): never fuse a*b + c into one FMA
+# instruction behind the code's back. Whether a compiler fuses depends on the CPU
+# it targets, so allowing it made results (and two exact tests) differ between
+# machines (CI, 2026-11-22). MSVC's default /fp:precise does not contract.
+if(MSVC)
+  target_compile_options(vtvl_core INTERFACE /fp:precise)
+else()
+  target_compile_options(vtvl_core INTERFACE -ffp-contract=off)
+endif()
 
 # Flight software: sees only interfaces/packets.hpp and core.
 add_library(vtvl_fsw STATIC src/fsw/open_loop_hop.cpp src/fsw/navigation.cpp)

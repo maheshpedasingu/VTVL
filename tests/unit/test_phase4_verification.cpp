@@ -254,7 +254,9 @@ TEST(Phase4, PadHoldsAttitudeUntilLiftoffThenGimbalRotatesTheVehicle) {
     ASSERT_GT(t_lift, 0.0);
     for (const auto& row : rows.rows) {
         if (row.t_s < t_lift) {
-            EXPECT_NEAR(vtvl::core::angle_between(row.state.q_LB, s.initial.q_LB), 0.0, 0.0);
+            // Held: rates exactly zero; attitude unchanged to rounding (the quaternion is
+            // renormalised every step, which may move its last bit).
+            EXPECT_NEAR(vtvl::core::angle_between(row.state.q_LB, s.initial.q_LB), 0.0, 1e-15);
             EXPECT_NEAR(vtvl::core::norm(row.state.w_B), 0.0, 0.0);
         }
     }

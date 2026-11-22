@@ -96,3 +96,9 @@ Local toolchain is Visual Studio Build Tools 2026 (MSVC 19.51), CMake 4.4.4; CMa
 | P5-09 | Delayed measurements | Stored nominal history with Psi = Phi^-1 (40 steps), history shifted after each correction | Ignore delays; full state augmentation | Exact for no process noise (unit test), cheap enough, no extra states. |
 | P5-10 | IMU scale factor and misalignment | Not estimated; the consistency gate runs with them off; full-error runs reported (filter overconfident, ANEES 104) | Estimate them now (+12 states); inflate Q | Recorded as a known limitation, to be resolved before a controller trusts the covariance (Phase 6-7). |
 | P5-11 | NAV-02 acceptance criterion | Time-mean ANEES (full, position, velocity, attitude), full ANEES per flight segment, mean NIS per sensor; 12 statistics at Sidak 99.57 % each | "95 % of time points inside 95 % bounds" | The time-point fraction swung between 70 % and 100 % across seed sets for the same filter (correlated samples). Chosen after that observation, disclosed, and checked on three seed sets. |
+
+## 2026-11-22 - CI fix: floating-point contraction (Proposed, needs review)
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P5-12 | Fused multiply-add | `-ffp-contract=off` (GCC, Clang) and `/fp:precise` (MSVC) on every target that uses the core | Leave it to the compiler | CI failed from Phase 4 to 5b: the CI machine fused a*b + c into FMA instructions, so `conj(q) q` was not exactly the identity and two exact tests saw 2.0e-17 rad. Reproduced locally with `-mfma -ffp-contract=fast`. Turning contraction off makes results independent of the CPU features a compiler targets (NUM-05). The two tests were also too strict: the pad test now allows 1e-15 rad of attitude change (rates must still be exactly zero), and the outlier test compares the filter states component by component. |

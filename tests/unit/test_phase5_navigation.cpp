@@ -291,9 +291,20 @@ TEST(NavGate, OutlierIsRejectedAndLeavesTheEstimateUntouched) {
     ASSERT_EQ(t.nis.size(), 1u);
     EXPECT_FALSE(t.nis[0].accepted);
     EXPECT_GT(t.nis[0].nis, vtvl::fsw::kGate6Dof);
-    const ErrorVector d = difference(b.nav.state(), a.nav.state());
-    for (const double e : d.a) {
-        EXPECT_NEAR(e, 0.0, 0.0);
+    // Untouched means bit-identical to the filter that never saw the outlier.
+    // (Compared component by component: a rotation-vector difference would add
+    // its own rounding.)
+    const NominalState& xa = a.nav.state();
+    const NominalState& xb = b.nav.state();
+    const double ca[] = {xa.r_L.x, xa.r_L.y, xa.r_L.z, xa.v_L.x, xa.v_L.y, xa.v_L.z, xa.q_LB.w, xa.q_LB.x,
+                         xa.q_LB.y, xa.q_LB.z, xa.b_a.x, xa.b_a.y, xa.b_a.z, xa.b_g.x, xa.b_g.y, xa.b_g.z, xa.b_p};
+    const double cb[] = {xb.r_L.x, xb.r_L.y, xb.r_L.z, xb.v_L.x, xb.v_L.y, xb.v_L.z, xb.q_LB.w, xb.q_LB.x,
+                         xb.q_LB.y, xb.q_LB.z, xb.b_a.x, xb.b_a.y, xb.b_a.z, xb.b_g.x, xb.b_g.y, xb.b_g.z, xb.b_p};
+    for (std::size_t i = 0; i < 17; ++i) {
+        EXPECT_NEAR(ca[i], cb[i], 0.0) << "component " << i;
+    }
+    for (std::size_t i = 0; i < vtvl::fsw::kN * vtvl::fsw::kN; ++i) {
+        EXPECT_NEAR(a.nav.covariance().a[i], b.nav.covariance().a[i], 0.0);
     }
 }
 
