@@ -1497,3 +1497,23 @@ kept; dropout threshold; GNSS velocity not checked; agreement by recency; landin
 tilt not re-capped; gaps not bridged; leg switch obeyed; reset keeps bias covariance; engine
 threshold; stuck called degraded; false alarms not counted). **All twelve detected.**
 
+## 20. Phase 8d: trajectory optimisation and MPC (research; model M-19)
+
+Status: **research and evaluation complete**, recommendations P8-12 to P8-14 proposed. No change to
+the flight software. Full note: `docs/research/TRAJECTORY_OPTIMIZATION_AND_MPC.md`.
+
+**M-19 (offline tool, `python/vtvl/pdg.py`):** 3-DoF minimum-propellant landing by lossless
+convexification (Açıkmeşe and Ploen 2007): z = ln m, u = T/m, slack sigma >= |u|, thrust bounds
+linearised about a reference mass, 15 deg pointing limit, thrust-rate limit from the throttle slew,
+first interval within that limit of the current thrust, hard or soft (minimum-landing-error)
+terminal condition; zero-order-hold transcription; solved as an LP (HiGHS) with the thrust cone
+approximated by facets (thrust excess <= 0.07 %); final time by golden-section search. Verified
+against the one-switch (minimum then maximum thrust) 1-D optimum to 0.1 %, by flying its plans open
+loop (0.05 m, 0.05 m/s), and by 7 mutations.
+
+**Results:** from the same apogee state the current guidance uses 290.8 kg; the optimum 176.8 kg
+(-39 %); with the same 5 m terminal descent 248.3 kg (-15 %); with feedback margins 271.6 kg (-7 %).
+A shrinking-horizon MPC built on it saves 2.8 % in closed loop (3-DoF) and fails with an unknown 10-20 %
+thrust loss that the current law tolerates. A lower or faster terminal phase (3 m at 0.8 or 1.2 m/s)
+saves 28-42 kg (10-15 %) in the C++ 6-DoF simulation with every flight within limits.
+
