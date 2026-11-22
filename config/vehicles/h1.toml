@@ -68,6 +68,11 @@ cd = [0.75, 0.80, 1.00, 1.20, 1.05, 0.85, 0.80]
 # nose-first and tail-first flight. Replace before any claim that depends on them.
 normal_force_slope_per_rad = 2.0
 center_of_pressure_x_m = 5.0
+# PLACEHOLDER cross-flow drag coefficient (Phase 8a), on the planform area 2 R L =
+# 12 m^2: a circular cylinder side-on has about 1.2 (subcritical Reynolds number);
+# the finite length of the vehicle reduces it (ends, about 0.65 of that), hence 0.8.
+# NOT SOURCED for this vehicle. It sets how hard wind pushes on a hovering vehicle.
+crossflow_drag_coefficient = 0.8
 
 # ---- Sensors (Phase 5, models M-10 and M-11) -------------------------------------
 # ASSUMED values, chosen to be in the range of a tactical-grade MEMS IMU and

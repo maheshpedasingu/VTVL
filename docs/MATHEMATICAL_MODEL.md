@@ -1127,7 +1127,111 @@ the Isp x0.90 cases); divert sign; tilt slew removed; large-error rate limit rem
 authority during tail-off removed; leg switches ignored. **All seven detected.** Run time:
 1.1e5 ticks/s for the realistic landing (43 s of flight in 0.4 s).
 
-**Not covered yet (Phase 8 candidates):** wind and gusts (no wind model); a failed leg switch
+**Updated in Phase 8a** (section 17): the cross-flow drag term changed the aerodynamics, so the
+landing was re-tuned (design throttle 0.70, terminal height 5 m, terminal-phase horizontal loop at
+half bandwidth). Current 30-run results: all within limits; maxima descent 0.79 m/s, horizontal
+0.17 m/s, tilt 0.41 deg, rate 0.31 deg/s, miss 1.14 m; 1022 kg of usable propellant left. The
+numbers in the table above are the Phase 7b ones.
+
+**Not covered yet (Phase 8 candidates):** wind and gusts (added in Phase 8a); a failed leg switch
 (guidance has no backup touchdown detection); engine-out or ignition failure on the landing
 burn; a landing site other than flat ground at z = 0; fuel-optimal guidance (D8: convex
 guidance is a later phase).
+
+## 17. Phase 8a: wind, cross-flow drag, and keeping the engine lit (model M-17)
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, FMA build; 2026-11-22).
+*Verified* once CI passes on the Phase 8a commit.
+
+### Wind model (M-17)
+
+```
+mean:        W(z) = W_ref (max(z, z_min) / z_ref)^alpha,   toward azimuth psi,  w_mean = W (cos psi, sin psi, 0)
+turbulence:  three first-order Gauss-Markov processes, x_{k+1} = phi x_k + sigma sqrt(1 - phi^2) n_k,
+             phi = exp(-h / tau), stationary start; sigma_h (x, y), sigma_v (z)
+gust:        w_g = A/2 (1 - cos(2 pi (t - t0) / T)) for t0 <= t <= t0 + T, toward azimuth psi_g
+aero:        forces from the air-relative velocity v - (w_mean(z) + turbulence + gust)
+```
+
+The power law with alpha about 1/7 is the usual form for open, neutral conditions; every value
+is a scenario parameter. The turbulence is temporal, not the spatial Dryden or von Karman spectra:
+those assume the vehicle flies through frozen turbulence much faster than the gusts, which a
+hovering lander does not (P8-01). It has its own random stream (id 100), so a seed reproduces
+it. Turbulence and gust are held over each 1 ms tick; the mean profile is evaluated at every RK4
+stage. The wind at the CoM is logged (`wind_x_m_s` and so on). The flight software is not told
+about the wind.
+
+### Cross-flow drag (M-6 extended)
+
+```
+F_B = -1/2 rho V S [C_A u, C_Na v, C_Na w] - 1/2 rho C_dc A_p V_c (0, v, w),   V_c = |(v, w)|,  A_p = 2 R L = 12 m^2
+```
+
+C_dc = 0.8 (PLACEHOLDER: about 1.2 for a cylinder side-on, times about 0.65 for its finite
+length). Without this term a 5 m/s breeze on the upright vehicle pushed with 34 N; with it,
+about 200 N. The Python reference (`reference_6dof.py`) has the same term; the Phase 4
+validation still passes. Its integrator tolerance was tightened (atol 1e-10 -> 1e-12,
+max_step 0.05 -> 0.01 s) after it turned out to be limiting the comparison. The tumbling
+case's body-rate tolerance is now 2e-7 rad/s (was 5e-8): the difference falls 4x when the tick
+is halved, so it is RK4 error.
+
+### Nose-first impact
+
+A tumbling vehicle can reach the ground nose first. The ground check now uses the lowest of the
+feet and the nose tip. With the contact model on, a nose-first impact ends the run as "crashed".
+
+### Why the engine must stay lit in wind (P8-02)
+
+The first flight in a 6 m/s wind tipped over 74 m from the pad. After engine cutoff the vehicle
+has no pitch or yaw control. Near apogee the air-relative velocity is mostly the crosswind, and
+the aerodynamic moment turned the vehicle over (tilt 115 deg, then 170 deg). New mission option
+`keep_engine_lit`:
+
+- at "cutoff" the throttle goes to its minimum (0.4) instead of zero, and stays there until
+  touchdown;
+- the apogee predictor uses that thrust (vertical, minimum throttle) after the cutoff;
+- guidance keeps steering toward the site through the climb and the fall. It holds the
+  **vertical** thrust at its minimum-throttle value and tilts by raising the throttle (by
+  1/cos(tilt) at most), so the predictor stays right. While climbing it uses a gentle loop
+  (half bandwidth, 8 deg): the full loop overshot at minimum thrust (tilt 22 deg, apogee 6 %
+  low);
+- the landing-burn lead time is only the throttle-up from 0.4 (0.6 s), and the minimum thrust
+  is counted during it.
+
+The cost is propellant: 601 kg used instead of 477 kg for the same hop.
+
+### Landing re-tuning (P8-03)
+
+With cross-flow drag the Phase 7b tuning lost margin (2 of 30 outside limits). Two changes fixed
+it. The landing burn now starts at design throttle 0.70 (was 0.75) and the terminal phase at 5 m
+(was 3 m). The horizontal loop runs at half bandwidth in the terminal phase (K_p/4, K_d/2): near
+hover thrust with navigation in the loop, the full gains drove a growing 4 rad/s attitude
+oscillation (touchdown rate 5.0 deg/s with a 10 % strong engine). An integral term on the
+horizontal position was tried, to remove the steady wind offset; it made the 9 m/s case worse
+(0/20) and was removed.
+
+### Results (2026-11-22)
+
+| Test | Criterion | Result |
+| --- | --- | --- |
+| Profile, gust, turbulence (unit) | power law and direction; 1 - cos shape; sigma and exp(-1) correlation at lag tau over 20 000 s | Pass (sigma within 3 %, correlation within 0.03) |
+| Cross-flow (unit) | side-on force = q (S C_Na + C_dc A_p); under 5 % of the linear force at 0.6 deg | Pass |
+| Air-relative aerodynamics (unit) | pushed downwind at rest; no force when drifting with the wind | Pass |
+| Logged wind (Python, independent) | mean profile to 1e-9 m/s; gust shape to 0.01 m/s | Pass |
+| Engine kept lit, still air, ideal sensor | apogee within 2 % of 500 m; no shutdown before the leg switches; landed within limits | Pass |
+| Nose-first drop | "crashed" | Pass |
+| **Landing in wind**, 20 realistic runs (6 m/s at 10 m toward +y, sigma 1.0 / 0.5 m/s, tau 2 s, 3 m/s gust across) | all within limits; miss < 5 m; apogee within 5 % | 20/20; maxima horizontal 0.25 m/s, tilt 1.3 deg, rate 0.19 deg/s, miss 2.5 m; apogee 497-502 m |
+| Wind envelope, 20 runs each (turbulence 0.15 W + 0.1, gust W/2) | reported; >= 18/20 gated at 9 m/s | 0 m/s 20/20 (miss 0.7 m); 6 m/s 20/20 (2.6 m); 9 m/s 19/20 (miss up to 15 m); 12 m/s 1/20 |
+| Still air, engine shut down (`guided_landing`), 30 runs | as Phase 7b | 30/30; see the update note in section 16 |
+| Earlier phases | everything | 127/127 C++, 104/104 Python (--runslow) |
+
+**Demonstrated wind limit:** 6 m/s mean at 10 m with moderate turbulence and a gust half the mean
+wind: every flight lands within the touchdown limits. At 9 m/s the landing holds on 95 % of
+flights, but misses grow to 15 m. At 12 m/s it fails.
+
+Mutations: aerodynamics from the ground velocity; cross-flow sign; Gauss-Markov decay factor;
+gust shape; apogee predictor ignoring the lit engine. **All five detected.**
+
+**Not covered:** wind-aware guidance (the flight software could estimate the wind from the
+accelerometer and lean into it); stronger winds; the effect of wind on the plume and legs at
+touchdown; a placeholder C_dc.

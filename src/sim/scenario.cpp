@@ -103,6 +103,9 @@ VehicleParams load_vehicle(const TomlDocument& v) {
     out.aero.cd = v.number_array("aero.cd");
     out.aero.normal_force_slope_per_rad = v.number("aero.normal_force_slope_per_rad");
     out.aero.center_of_pressure_x_m = v.number("aero.center_of_pressure_x_m");
+    out.aero.crossflow_drag_coefficient = v.number("aero.crossflow_drag_coefficient");
+    out.aero.planform_area_m2 = 2.0 * radius * v.number("geometry.length_m");
+    check(out.aero.crossflow_drag_coefficient >= 0.0, v, "aero.crossflow_drag_coefficient", "must be >= 0");
     // The vehicle file also records standard gravity for the Python tools; it
     // must equal the defined constant used by the C++ code.
     check(v.number("environment.standard_gravity_m_s2") == core::kStandardGravity, v,
@@ -260,6 +263,7 @@ VehicleParams load_vehicle(const TomlDocument& v) {
         l.friction_coefficient = v.number("legs.friction_coefficient");
         l.friction_velocity_m_s = v.number("legs.friction_velocity_m_s");
         l.bump_stop_factor = v.number("legs.bump_stop_factor");
+        l.nose_x_m = v.number("geometry.length_m");
         check(l.count >= 3 && l.count <= world::kMaxLegs && v.number("legs.count") == l.count, v, "legs.count",
               "must be a whole number from 3 to 8");
         for (const double x : {l.footprint_radius_m, l.stroke_m, l.stiffness_n_m, l.damping_n_s_m, l.damping_ramp_m,
@@ -521,6 +525,10 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         m.earth_radius_m = s.vehicle.navigation.earth_radius_m;
         m.gravity_m_s2 = s.vehicle.navigation.gravity_m_s2;
         gd.table = s.vehicle.control.table;
+        gd.throttle_min = s.vehicle.engine.throttle_min;
+        if (doc.has("flight_program.keep_engine_lit")) {
+            gd.keep_engine_lit = doc.boolean("flight_program.keep_engine_lit");
+        }
         // Landing (Phase 7b): enabled by landing_site_m.
         if (doc.has("flight_program.landing_site_m")) {
             auto& L = gd.landing;
@@ -591,6 +599,34 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         check(s.program.burn_duration_s >= 0.0, doc, "flight_program.burn_duration_s", "must be >= 0");
         check(s.program.throttle >= s.vehicle.engine.throttle_min && s.program.throttle <= s.vehicle.engine.throttle_max,
               doc, "flight_program.throttle", "must be inside the vehicle's throttle range");
+    }
+
+    // [wind] (optional, Phase 8a, M-17).
+    if (doc.has("wind.reference_speed_m_s")) {
+        auto& w = s.wind;
+        const double deg = std::numbers::pi / 180.0;
+        w.enabled = true;
+        w.reference_speed_m_s = doc.number("wind.reference_speed_m_s");
+        w.reference_height_m = doc.number("wind.reference_height_m");
+        w.shear_exponent = doc.number("wind.shear_exponent");
+        w.min_height_m = doc.number("wind.min_height_m");
+        w.direction_rad = doc.number("wind.direction_deg") * deg;
+        w.turbulence_sigma_horizontal_m_s = doc.number("wind.turbulence_sigma_horizontal_m_s");
+        w.turbulence_sigma_vertical_m_s = doc.number("wind.turbulence_sigma_vertical_m_s");
+        w.turbulence_time_s = doc.number("wind.turbulence_time_s");
+        w.gust_amplitude_m_s = doc.number("wind.gust_amplitude_m_s");
+        w.gust_start_s = doc.number("wind.gust_start_s");
+        w.gust_duration_s = doc.number("wind.gust_duration_s");
+        w.gust_direction_rad = doc.number("wind.gust_direction_deg") * deg;
+        check(w.reference_speed_m_s >= 0.0 && w.reference_speed_m_s <= 40.0, doc, "wind.reference_speed_m_s",
+              "must be from 0 to 40 m/s");
+        check(w.reference_height_m > 0.0 && w.min_height_m > 0.0, doc, "wind.*_height_m", "must be > 0");
+        check(w.shear_exponent >= 0.0 && w.shear_exponent <= 0.6, doc, "wind.shear_exponent", "must be from 0 to 0.6");
+        check(w.turbulence_sigma_horizontal_m_s >= 0.0 && w.turbulence_sigma_vertical_m_s >= 0.0, doc,
+              "wind.turbulence_sigma_*", "must be >= 0");
+        check(w.turbulence_time_s > 0.0, doc, "wind.turbulence_time_s", "must be > 0");
+        check(w.gust_duration_s > 0.0 || w.gust_amplitude_m_s == 0.0, doc, "wind.gust_duration_s",
+              "must be > 0 when there is a gust");
     }
 
     // [truth_dispersion] (optional, Phase 6c): the TRUE vehicle differs from the design

@@ -47,8 +47,8 @@ liftoff_timeout_s = 4.0            # abort if no liftoff this long after the ign
 propellant_reserve_kg = 900.0      # kept for the landing burn: cutoff if reached
 # Landing (Phase 7b, model M-16)
 landing_site_m = [0.0, 0.0]        # back to the pad
-landing_design_throttle = 0.75     # sets the design deceleration of the landing burn
-terminal_height_m = 3.0            # feet height where the slow constant-speed descent starts
+landing_design_throttle = 0.70     # sets the design deceleration of the landing burn (P8-03)
+terminal_height_m = 5.0            # feet height where the slow constant-speed descent starts (P8-03)
 terminal_speed_m_s = 0.8
 landing_max_tilt_deg = 15.0
 terminal_max_tilt_deg = 3.0

@@ -30,7 +30,8 @@ State y = [r(3), v(3), q(4), w(3), m, eta, delta_p, delta_y], q = q_LB = [w, x, 
 The flight program ramps delta_cmd toward its target by at most rate_g x T_fsw per
 flight-software cycle (Phase 6). No RCS firing occurs in the validation scenarios.
 with F_T = T d, d = (cos dy cos dp, sin dy cos dp, -sin dp), T = max(0, mdot c - p A_e),
-F_A = -1/2 rho |v_B| S (C_A(M) u, C_Na v, C_Na w),
+F_A = -1/2 rho |v_B| S (C_A(M) u, C_Na v, C_Na w) - 1/2 rho C_dc A_p V_c (0, v, w),  V_c = |(v, w)|
+      (cross-flow drag, Phase 8a; A_p = 2 R L),
 M = (-x_cm e1) x F_T + ((x_cp - x_cm) e1) x F_A,
 D = mdot (|r_e|^2 I - r_e r_e^T + R_e^2/4 (I + e1 e1^T)), r_e = -x_cm e1 + x_e d.
 """
@@ -136,6 +137,8 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
     area = math.pi * veh["geometry"]["outer_radius_m"] ** 2
     cd_mach, cd_tab = aero["cd_mach"], aero["cd"]
     cn_alpha, x_cp = aero["normal_force_slope_per_rad"], aero["center_of_pressure_x_m"]
+    cdc = aero["crossflow_drag_coefficient"]
+    planform = 2.0 * veh["geometry"]["outer_radius_m"] * veh["geometry"]["length_m"]
     e1 = np.array([1.0, 0.0, 0.0])
     tau_g = eng["gimbal_time_constant_s"]
     rate_g = math.radians(eng["gimbal_rate_limit_deg_s"])
@@ -190,6 +193,7 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
         if rho > 0.0 and speed > 0.0:
             ca = float(np.interp(speed / a, cd_mach, cd_tab))
             f_a = -0.5 * rho * speed * area * np.array([ca * v_b[0], cn_alpha * v_b[1], cn_alpha * v_b[2]])
+            f_a -= 0.5 * rho * cdc * planform * math.hypot(v_b[1], v_b[2]) * np.array([0.0, v_b[1], v_b[2]])
         x_cm, j, dj = mass_props(y[13])
         moment = np.cross(-x_cm * e1, f_t) + np.cross((x_cp - x_cm) * e1, f_a)
         return f_t + f_a, moment, mdot, x_cm, j, dj, rot, d
@@ -290,12 +294,14 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
         events.setdefault(name, t)
 
     def ground(tt, yy):
-        """Height of the lowest foot (the run ends when the first foot reaches z = 0)."""
+        """Height of the lowest foot, or of the nose tip if lower (the run ends at z = 0)."""
         x_cm = vehicle_h1.mass_properties(veh, yy[13] - m_dry).x_cm_m
         rot = quaternion_ref.rotation_matrix(yy[6:10] / np.linalg.norm(yy[6:10]))
         r = legs["footprint_radius_m"]
-        return yy[2] + min((rot @ np.array([legs["foot_x_m"] - x_cm, r * math.cos(a), r * math.sin(a)]))[2]
-                           for a in foot_angles)
+        feet = min((rot @ np.array([legs["foot_x_m"] - x_cm, r * math.cos(a), r * math.sin(a)]))[2]
+                   for a in foot_angles)
+        nose = (rot @ np.array([veh["geometry"]["length_m"] - x_cm, 0.0, 0.0]))[2]
+        return yy[2] + min(feet, nose)
 
     ground.terminal, ground.direction = True, -1
 
@@ -333,7 +339,7 @@ def simulate(scenario_path: str | Path) -> ReferenceResult:
         if st["mode"] == "shutting_down" and not any(s[1] == "engine_off" for s in schedule):
             ev.append(off), names.append("off")
 
-        sol = solve_ivp(rhs, (t, stop), y, method="DOP853", rtol=1e-12, atol=1e-10, dense_output=True, max_step=0.05,
+        sol = solve_ivp(rhs, (t, stop), y, method="DOP853", rtol=1e-13, atol=1e-12, dense_output=True, max_step=0.01,
                         events=ev or None)
         segments.append((t, sol.t[-1], sol.sol))
         t, y = float(sol.t[-1]), sol.y[:, -1].copy()

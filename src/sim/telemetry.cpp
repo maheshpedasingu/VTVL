@@ -69,7 +69,7 @@ CsvTelemetry::CsvTelemetry(std::ostream& out) : out_(out) {
             "qw,qx,qy,qz,wx_rad_s,wy_rad_s,wz_rad_s,tilt_deg,alpha_deg,gimbal_pitch_deg,gimbal_yaw_deg,"
             "x_cm_m,j_roll_kg_m2,j_transverse_kg_m2,mx_n_m,my_n_m,mz_n_m,"
             "gimbal_pitch_actual_deg,gimbal_yaw_actual_deg,rcs_torque_n_m,rcs_gas_kg,legs_in_contact,contact_normal_n,"
-            "max_leg_compression_m,on_pad,final\n";
+            "max_leg_compression_m,wind_x_m_s,wind_y_m_s,wind_z_m_s,on_pad,final\n";
 }
 
 void CsvTelemetry::row(const TelemetryRow& r) {
@@ -93,6 +93,7 @@ void CsvTelemetry::row(const TelemetryRow& r) {
          << num(r.forces.rcs_torque_n_m) << ',' << num(s.rcs_gas_kg) << ',' << r.forces.contact.legs_in_contact << ','
          << num(r.forces.contact.normal_total_n) << ','
          << num(*std::max_element(r.forces.contact.compression_m.begin(), r.forces.contact.compression_m.end()))
+         << ',' << num(r.forces.wind_L.x) << ',' << num(r.forces.wind_L.y) << ',' << num(r.forces.wind_L.z)
          << ',' << (r.on_pad ? 1 : 0) << ',' << (r.final_row ? 1 : 0) << '\n';
 }
 

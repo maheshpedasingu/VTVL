@@ -47,7 +47,7 @@ ApogeePrediction predict_apogee(const PredictorInput& in, const PredictorModel& 
     const double c_vac = m.isp_vacuum_s * kG0;
     const auto deriv = [&](const PState& s) {
         const StdAtmospherePoint a = atm.at(s.r.z);
-        const bool burning = s.eta > m.shutdown_complete_throttle;
+        const bool burning = in.eta_final > 0.0 || s.eta > m.shutdown_complete_throttle;
         const double eta = burning ? s.eta : 0.0;
         const double mdot = eta * m.mass_flow_max_kg_s;
         const double thrust = burning ? std::max(0.0, mdot * c_vac - a.pressure_pa * m.nozzle_exit_area_m2) : 0.0;
@@ -58,7 +58,7 @@ ApogeePrediction predict_apogee(const PredictorInput& in, const PredictorModel& 
         const core::Vec3 acc =
             (1.0 / s.m) * (thrust * in.thrust_dir_L - q_s * s.v) - core::Vec3{0.0, 0.0, m.gravity_m_s2 * rz * rz};
         const double eta_dot =
-            burning ? std::clamp(-s.eta / m.throttle_time_constant_s, -m.throttle_slew_rate_per_s,
+            burning ? std::clamp((in.eta_final - s.eta) / m.throttle_time_constant_s, -m.throttle_slew_rate_per_s,
                                  m.throttle_slew_rate_per_s)
                     : 0.0;
         return PState{s.v, acc, -mdot, eta_dot};
@@ -72,7 +72,9 @@ ApogeePrediction predict_apogee(const PredictorInput& in, const PredictorModel& 
         return out;
     }
     for (int k = 0; k < 100000; ++k) {
-        const double h = (s.eta > m.shutdown_complete_throttle) ? m.tailoff_step_s : m.coast_step_s;
+        const bool settling = in.eta_final > 0.0 ? std::abs(s.eta - in.eta_final) > 1e-3
+                                                 : s.eta > m.shutdown_complete_throttle;
+        const double h = settling ? m.tailoff_step_s : m.coast_step_s;
         const PState k1 = deriv(s);
         const PState k2 = deriv(add(s, k1, h / 2));
         const PState k3 = deriv(add(s, k2, h / 2));
@@ -82,7 +84,7 @@ ApogeePrediction predict_apogee(const PredictorInput& in, const PredictorModel& 
         n.v = s.v + (h / 6.0) * (k1.v + 2.0 * k2.v + 2.0 * k3.v + k4.v);
         n.m = s.m + (h / 6.0) * (k1.m + 2.0 * k2.m + 2.0 * k3.m + k4.m);
         n.eta = s.eta + (h / 6.0) * (k1.eta + 2.0 * k2.eta + 2.0 * k3.eta + k4.eta);
-        if (n.eta <= m.shutdown_complete_throttle) {
+        if (in.eta_final <= 0.0 && n.eta <= m.shutdown_complete_throttle) {
             n.eta = 0.0;
         }
         ++out.steps;
@@ -186,19 +188,30 @@ GuidanceOutput HopGuidance::step(const GuidanceInput& in) {
                out);
         } else {
             const double vz = std::max(0.0, in.v_L.z);
-            const double cheap = in.r_L.z + vz * vz / (2.0 * g);
+            // With the engine kept lit, the minimum thrust offsets part of gravity.
+            const double g_eff =
+                cfg_.keep_engine_lit
+                    ? std::max(0.1 * g, g - min_thrust_accel(cfg_.table.at(in.usable_propellant_kg).mass_kg))
+                    : g;
+            const double cheap = in.r_L.z + vz * vz / (2.0 * g_eff);
             if (cheap >= cfg_.predictor_gate_fraction * cfg_.target_apogee_m) {
                 PredictorInput pi;
                 pi.r_L = in.r_L;
                 pi.v_L = in.v_L;
-                pi.thrust_dir_L = core::rotate(in.q_LB, core::Vec3{1.0, 0.0, 0.0});
+                // Thrust along the body axis; with the engine kept lit, guidance holds the
+                // VERTICAL thrust at its minimum value through the coast (it tilts by
+                // raising the throttle), so the predictor uses a vertical thrust.
+                pi.thrust_dir_L = cfg_.keep_engine_lit ? core::Vec3{0.0, 0.0, 1.0}
+                                                       : core::rotate(in.q_LB, core::Vec3{1.0, 0.0, 0.0});
                 pi.mass_kg = cfg_.table.at(in.usable_propellant_kg).mass_kg;
                 pi.eta = cfg_.throttle;
+                pi.eta_final = cfg_.keep_engine_lit ? cfg_.throttle_min : 0.0;
                 out.predicted_apogee_m = predict_apogee(pi, cfg_.model, atm_).apogee_m;
                 if (out.predicted_apogee_m >= cfg_.target_apogee_m) {
                     go(FlightPhase::Coast,
-                       fmt("predicted apogee %.2f m >= target %.2f m (cutoff)", out.predicted_apogee_m,
-                           cfg_.target_apogee_m),
+                       fmt(cfg_.keep_engine_lit ? "predicted apogee %.2f m >= target %.2f m (throttle to minimum)"
+                                                : "predicted apogee %.2f m >= target %.2f m (cutoff)",
+                           out.predicted_apogee_m, cfg_.target_apogee_m),
                        out);
                 }
             }
@@ -216,19 +229,26 @@ GuidanceOutput HopGuidance::step(const GuidanceInput& in) {
         if (phase_ == FlightPhase::Descent) {
             // Free-fall the estimate over the start lead time, then ask whether the
             // design deceleration is now needed to stop at h_f with speed v_f.
+            // (Engine kept lit: the lead is only the throttle-up, and the minimum thrust
+            // keeps acting during it.)
+            const double mass = cfg_.table.at(in.usable_propellant_kg).mass_kg;
             const double tl = start_lead_time();
-            const double vz1 = in.v_L.z - g * tl;
-            const double h1 = h + in.v_L.z * tl - 0.5 * g * tl * tl;
-            const double a_d = design_deceleration(cfg_.table.at(in.usable_propellant_kg).mass_kg);
+            const double a0 = cfg_.keep_engine_lit ? min_thrust_accel(mass) - g : -g;
+            const double vz1 = in.v_L.z + a0 * tl;
+            const double h1 = h + in.v_L.z * tl + 0.5 * a0 * tl * tl;
+            const double a_d = design_deceleration(mass);
             const double span = h1 - L.terminal_height_m;
             const double v2 = vz1 * vz1 - L.terminal_speed_m_s * L.terminal_speed_m_s;
             const double a_req = span > 0.0 ? v2 / (2.0 * span) : 1e9;
             if (a_req >= a_d) {
                 go(FlightPhase::LandingBurn,
                    fmt("required deceleration %.3f m/s^2 >= design %.3f m/s^2 (ignition)", a_req, a_d), out);
-                // The horizontal command starts from zero (upright) and slews from there.
-                last_ax_ = last_ay_ = 0.0;
-                last_cmd_t_ = t;
+                // The horizontal command starts from zero (upright) and slews from there
+                // (engine kept lit: it carries on from the coast steering).
+                if (!cfg_.keep_engine_lit) {
+                    last_ax_ = last_ay_ = 0.0;
+                    last_cmd_t_ = t;
+                }
             }
         }
         if (phase_ == FlightPhase::LandingBurn && h <= L.terminal_height_m) {
@@ -251,6 +271,9 @@ GuidanceOutput HopGuidance::step(const GuidanceInput& in) {
                            phase_ == FlightPhase::PitchOver || phase_ == FlightPhase::PoweredAscent ||
                            phase_ == FlightPhase::LandingBurn || phase_ == FlightPhase::TerminalDescent;
     out.throttle = engine_on ? cfg_.throttle : 0.0;
+    if (cfg_.keep_engine_lit && (phase_ == FlightPhase::Coast || phase_ == FlightPhase::Descent)) {
+        out.throttle = cfg_.throttle_min;  // P8-02: never shut down in flight
+    }
     out.attitude_control = phase_ == FlightPhase::VerticalRise || phase_ == FlightPhase::PitchOver ||
                            phase_ == FlightPhase::PoweredAscent || phase_ == FlightPhase::Coast ||
                            phase_ == FlightPhase::Descent || phase_ == FlightPhase::LandingBurn ||
@@ -261,7 +284,10 @@ GuidanceOutput HopGuidance::step(const GuidanceInput& in) {
     if (phase_ == FlightPhase::PitchOver && phi < cfg_.pitch_angle_rad) {
         out.w_B_ref = cfg_.pitch_rate_rad_s * core::inverse_rotate(out.q_LB_ref, axis);
     }
-    if ((phase_ == FlightPhase::LandingBurn || phase_ == FlightPhase::TerminalDescent) && in.valid) {
+    // Engine kept lit (P8-02): steered toward the site through the coast and the fall.
+    const bool lit_coast_now = cfg_.keep_engine_lit && cfg_.landing.enabled &&
+                               (phase_ == FlightPhase::Coast || phase_ == FlightPhase::Descent);
+    if ((phase_ == FlightPhase::LandingBurn || phase_ == FlightPhase::TerminalDescent || lit_coast_now) && in.valid) {
         landing_command(in, out);
     }
     return out;
@@ -279,8 +305,18 @@ double HopGuidance::foot_height(double z, double usable_propellant_kg) const {
 }
 
 double HopGuidance::start_lead_time() const {
-    // Ignition delay, then the slew-limited ramp from 0 to the design throttle.
+    // Ignition delay, then the slew-limited ramp from 0 to the design throttle; with the
+    // engine kept lit, only the ramp from the minimum throttle.
+    if (cfg_.keep_engine_lit) {
+        return (cfg_.landing.design_throttle - cfg_.throttle_min) / cfg_.model.throttle_slew_rate_per_s;
+    }
     return cfg_.landing.ignition_delay_s + cfg_.landing.design_throttle / cfg_.model.throttle_slew_rate_per_s;
+}
+
+double HopGuidance::min_thrust_accel(double mass_kg) const {
+    const auto& m = cfg_.model;
+    return (cfg_.throttle_min * m.mass_flow_max_kg_s * m.isp_vacuum_s * kG0 -
+            atm_.at(0.0).pressure_pa * m.nozzle_exit_area_m2) / mass_kg;
 }
 
 void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) {
@@ -292,13 +328,19 @@ void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) 
     const double a_d = design_deceleration(mass);
     const double h = foot_height(in.r_L.z, in.usable_propellant_kg);
     const bool terminal = phase_ == FlightPhase::TerminalDescent;
+    // P8-02: engine kept lit through the coast and fall: the throttle stays at its
+    // minimum and only the thrust direction is steered (toward the site).
+    const bool lit_coast =
+        cfg_.keep_engine_lit && (phase_ == FlightPhase::Coast || phase_ == FlightPhase::Descent);
 
     // Vertical channel. The integral removes a steady error in the flight software's
     // thrust model (an engine a few percent weaker or stronger than its design data).
     const double dt_cmd = last_cmd_t_ >= 0.0 ? std::max(0.0, in.t_s - last_cmd_t_) : 0.0;
     double a_z = 0.0;
     double v_err = 0.0;
-    if (terminal) {
+    if (lit_coast) {
+        a_z = min_thrust_accel(mass) - g;
+    } else if (terminal) {
         v_err = -L.terminal_speed_m_s - in.v_L.z;
         a_z = L.vertical_gain_per_s * v_err;
     } else {
@@ -317,24 +359,35 @@ void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) 
 
     // Integrate only while the throttle is not saturated (anti-windup) and after the
     // engine's start lead time (before that the thrust is still coming up).
-    if (burn_start_t_ < 0.0) {
-        burn_start_t_ = in.t_s;
+    if (!lit_coast) {
+        if (burn_start_t_ < 0.0) {
+            burn_start_t_ = in.t_s;
+        }
+        if (!throttle_saturated_ && in.t_s - burn_start_t_ >= start_lead_time()) {
+            vz_integral_ = std::clamp(vz_integral_ + L.vertical_integral_per_s2 * v_err * dt_cmd,
+                                      -L.vertical_integral_limit_m_s2, L.vertical_integral_limit_m_s2);
+        }
+        a_z += vz_integral_;
     }
-    if (!throttle_saturated_ && in.t_s - burn_start_t_ >= start_lead_time()) {
-        vz_integral_ = std::clamp(vz_integral_ + L.vertical_integral_per_s2 * v_err * dt_cmd,
-                                  -L.vertical_integral_limit_m_s2, L.vertical_integral_limit_m_s2);
-    }
-    a_z += vz_integral_;
 
     // Horizontal channel: to the site with zero horizontal velocity. A PD law whose
     // bandwidth (0.5 rad/s) sits an order of magnitude below the attitude loop's
     // (about 6 rad/s), so the attitude loop can be treated as a fast actuator (P7-06).
     const double ex = in.r_L.x - L.site_x_m;
     const double ey = in.r_L.y - L.site_y_m;
-    double ax = -L.hold_kp_per_s2 * ex - L.hold_kd_per_s * in.v_L.x;
-    double ay = -L.hold_kp_per_s2 * ey - L.hold_kd_per_s * in.v_L.y;
+    // In the terminal phase the loop runs at half the bandwidth (K_p x 1/4, K_d x 1/2,
+    // same damping): near hover thrust, with navigation in the loop, the full gains
+    // drove a growing 4 rad/s attitude oscillation through the gimbal's sideways push
+    // (P8-03).
+    const bool climbing_lit = lit_coast && phase_ == FlightPhase::Coast;
+    const double sc = (terminal || climbing_lit) ? L.terminal_bandwidth_scale : 1.0;
+    double ax = -L.hold_kp_per_s2 * sc * sc * ex - L.hold_kd_per_s * sc * in.v_L.x;
+    double ay = -L.hold_kp_per_s2 * sc * sc * ey - L.hold_kd_per_s * sc * in.v_L.y;
     const double f_z = std::max(0.1 * g, a_z + g);  // never command thrust downward
-    const double tilt_max = terminal ? L.terminal_max_tilt_rad : L.max_tilt_rad;
+    // Climbing with the engine kept lit: a gentle loop (half bandwidth, 8 deg) that only
+    // has to hold off the wind drift; the full loop overshot at minimum thrust (P8-02).
+    const double tilt_max =
+        terminal ? L.terminal_max_tilt_rad : (climbing_lit ? L.coast_max_tilt_rad : L.max_tilt_rad);
     const double a_h_max = f_z * std::tan(tilt_max);
     const double a_h = std::hypot(ax, ay);
     if (a_h > a_h_max) {
@@ -366,6 +419,12 @@ void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) 
     const double eta = (mass * fn + p_amb * m.nozzle_exit_area_m2) / (m.mass_flow_max_kg_s * m.isp_vacuum_s * kG0);
     out.throttle = std::clamp(eta, L.throttle_min, L.throttle_max);
     throttle_saturated_ = out.throttle != eta;
+    if (lit_coast) {
+        // The vertical thrust stays at the minimum-throttle value (what the apogee
+        // predictor assumes); tilting for the horizontal command raises the throttle
+        // just enough, by 1/cos(tilt) at most.
+        throttle_saturated_ = false;
+    }
 
     // Point body x along f: the smallest rotation from upright (no roll commanded).
     const core::Vec3 fhat = (1.0 / fn) * f;

@@ -58,6 +58,7 @@
 #include "world/atmosphere.hpp"
 #include "world/engine.hpp"
 #include "world/landing_gear.hpp"
+#include "world/wind.hpp"
 #include "world/gravity.hpp"
 #include "world/mass_properties.hpp"
 
@@ -118,6 +119,8 @@ struct DynamicsContext {
     bool on_pad{false};
     const LegParams* legs{nullptr};  // Phase 7a: leg/ground contact (M-15)
     bool contact_enabled{false};     // legs push on the ground (off: the ground ends the run)
+    const WindParams* wind{nullptr};  // Phase 8a (M-17)
+    core::Vec3 wind_unsteady_L{};     // turbulence + gust, held over the tick
 };
 
 [[nodiscard]] inline core::Vec3 nozzle_axis_B(double pitch_rad, double yaw_rad) {
@@ -135,6 +138,7 @@ struct ForceReport {
     core::Vec3 force_B{};   // thrust + aerodynamic + ground contact force, body axes
     core::Vec3 moment_B{};  // about the CoM, body axes (engine, aero, RCS, contact)
     ContactReport contact;
+    core::Vec3 wind_L{};  // air velocity at the CoM (Phase 8a)
     double rcs_torque_n_m{0.0};
     double rcs_mass_flow_kg_s{0.0};
     core::Vec3 gravity_accel_L{};
@@ -163,7 +167,13 @@ struct ForceReport {
     f.thrust_B = f.engine.thrust_n * d_B;
     // Air-relative velocity in body axes (no wind yet: ENV-03, Phase 8). Body
     // rotation adds velocity at the CP; that damping term is not modelled.
-    f.aero = aero_force(*c.aero, f.atmosphere, core::inverse_rotate(y.q_LB, y.v_L));
+    // Air-relative velocity (Phase 8a): subtract the wind.
+    core::Vec3 v_air_L = y.v_L;
+    if (c.wind != nullptr && c.wind->enabled) {
+        f.wind_L = mean_wind_L(*c.wind, y.r_L.z) + c.wind_unsteady_L;
+        v_air_L = v_air_L - f.wind_L;
+    }
+    f.aero = aero_force(*c.aero, f.atmosphere, core::inverse_rotate(y.q_LB, v_air_L));
     f.force_B = f.thrust_B + f.aero.force_B;
     const core::Vec3 r_pivot{-f.mass.x_cm_m, 0.0, 0.0};
     const core::Vec3 r_cp{c.aero->center_of_pressure_x_m - f.mass.x_cm_m, 0.0, 0.0};

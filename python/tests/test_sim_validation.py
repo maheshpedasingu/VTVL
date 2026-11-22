@@ -74,7 +74,9 @@ def test_every_row_matches_reference(run):
     # Phase 4 (gimbal pulse, 112 deg of tumbling): 1.4e-8 rad and 6.6e-9 rad/s at
     # 1 ms, falling to 5.4e-10 rad and 3.9e-10 rad/s at 0.25 ms (same kink effect).
     assert worst_att < 1e-7, f"attitude differs by {worst_att} rad"
-    assert worst_rate < 5e-8, f"body rate differs by {worst_rate} rad/s"
+    # 2e-7 (was 5e-8 before Phase 8a): the cross-flow drag loads the tumbling vehicle
+    # harder; the difference falls 4x when the tick is halved (RK4 error, checked).
+    assert worst_rate < 2e-7, f"body rate differs by {worst_rate} rad/s"
     assert worst_gimbal < 1e-9, f"gimbal angle differs by {worst_gimbal} rad"
 
 

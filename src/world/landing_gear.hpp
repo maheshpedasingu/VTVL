@@ -49,6 +49,7 @@ struct LegParams {
     double friction_coefficient{0.0};
     double friction_velocity_m_s{0.2};
     double bump_stop_factor{100.0};
+    double nose_x_m{0.0};  // structural station of the nose tip (the geometry length)
 };
 
 [[nodiscard]] inline core::Vec3 foot_position_B(const LegParams& p, int i, double x_cm_m) {
@@ -64,6 +65,14 @@ struct LegParams {
         low = std::min(low, r_L.z + core::rotate(q_LB, foot_position_B(p, i, x_cm_m)).z);
     }
     return low;
+}
+
+// Lowest point of the vehicle: the feet, or the nose tip if the vehicle is upside
+// down (Phase 8a: a tumbling vehicle can reach the ground nose first).
+[[nodiscard]] inline double lowest_point_z(const LegParams& p, const core::Vec3& r_L, const core::Quaternion& q_LB,
+                                           double x_cm_m) {
+    const double nose = r_L.z + core::rotate(q_LB, core::Vec3{p.nose_x_m - x_cm_m, 0.0, 0.0}).z;
+    return std::min(lowest_foot_z(p, r_L, q_LB, x_cm_m), nose);
 }
 
 struct ContactReport {

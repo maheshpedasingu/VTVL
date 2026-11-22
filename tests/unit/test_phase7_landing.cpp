@@ -121,8 +121,8 @@ TEST(Phase7Landing, DesignDecelerationFromTheEngineModel) {
     const double thrust = cfg.landing.design_throttle * m.mass_flow_max_kg_s * m.isp_vacuum_s * 9.80665 -
                           101325.0 * m.nozzle_exit_area_m2;
     EXPECT_NEAR(g.design_deceleration(2800.0), thrust / 2800.0 - m.gravity_m_s2, 1e-6);
-    // Lead: 0.5 s ignition delay + 0.75 / (0.5 /s) of throttle ramp.
-    EXPECT_NEAR(g.start_lead_time(), 0.5 + 0.75 / 0.5, 1e-12);
+    // Lead: 0.5 s ignition delay + 0.70 / (0.5 /s) of throttle ramp.
+    EXPECT_NEAR(g.start_lead_time(), 0.5 + 0.70 / 0.5, 1e-12);
 }
 
 TEST(Phase7Landing, IgnitionWhenTheRequiredDecelerationReachesTheDesignValue) {

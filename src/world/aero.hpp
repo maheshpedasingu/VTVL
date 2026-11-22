@@ -3,10 +3,16 @@
 // With v_B = (u, v, w) the air-relative velocity in body axes, |v_B| = V,
 // q = 1/2 rho V^2 and alpha_t = angle between v_B and the body axis x_b:
 //
-//     F_B = -1/2 rho V S [ C_A(M) u x_b  +  C_Na (0, v, w) ]
+//     F_B = -1/2 rho V S [ C_A(M) u x_b  +  C_Na (0, v, w) ]  -  1/2 rho C_dc A_p V_c (0, v, w)
 //
 //   axial force   |F_x| = q S C_A(M) |cos alpha_t|, opposing the axial motion;
-//   normal force  |F_n| = q S C_Na sin alpha_t, opposing the cross-flow.
+//   normal force  |F_n| = q S C_Na sin alpha_t, opposing the cross-flow;
+//   cross-flow drag (Phase 8a): the viscous drag of the cylinder seen side-on,
+//                 1/2 rho V_c^2 C_dc A_p with V_c = V sin alpha_t the cross-flow speed
+//                 and A_p = 2 R L the planform area. The classical slender-body
+//                 form: linear in alpha for small angles, dominated by the
+//                 cross-flow term near 90 deg. Without it, a 5 m/s breeze on the
+//                 upright vehicle pushed with 34 N; with it, about 200 N.
 //
 // For flight along the axis (nose first or tail first) this is exactly the
 // Phase 3 drag, -1/2 rho V C_A S v. The force acts at the centre of pressure
@@ -35,6 +41,8 @@ struct AeroParams {
     std::vector<double> cd;    // axial coefficient C_A, same length as mach
     double normal_force_slope_per_rad{0.0};  // C_Na
     double center_of_pressure_x_m{0.0};      // x_cp, structural frame S
+    double crossflow_drag_coefficient{0.0};  // C_dc (Phase 8a)
+    double planform_area_m2{0.0};            // A_p = 2 R L
 };
 
 [[nodiscard]] inline double drag_coefficient(const AeroParams& d, double mach) {
@@ -77,7 +85,9 @@ struct AeroResult {
     const double k = -0.5 * atm.density_kg_m3 * speed * d.reference_area_m2;
     const double ca = drag_coefficient(d, r.mach);
     const double cn = d.normal_force_slope_per_rad;
-    r.force_B = {k * ca * v_rel_B.x, k * cn * v_rel_B.y, k * cn * v_rel_B.z};
+    const double vc = std::hypot(v_rel_B.y, v_rel_B.z);
+    const double kc = -0.5 * atm.density_kg_m3 * d.crossflow_drag_coefficient * d.planform_area_m2 * vc;
+    r.force_B = {k * ca * v_rel_B.x, (k * cn + kc) * v_rel_B.y, (k * cn + kc) * v_rel_B.z};
     return r;
 }
 

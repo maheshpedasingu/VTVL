@@ -72,6 +72,8 @@ struct Scenario {
     // vehicle has settled ("landed") or tipped over; false = the first foot
     // reaching the ground ends the run ("ground_contact").
     bool landing_contact{false};
+    // [wind] (Phase 8a, M-17): optional; absent means still air.
+    world::WindParams wind{};
 
     // [sensors]
     SensorMode sensor_mode{SensorMode::Ideal};

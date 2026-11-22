@@ -88,12 +88,13 @@ struct TouchdownReport {
     }
     double max_compression_m{0.0};     // largest leg compression afterwards (contact runs)
     bool bottomed_out{false};
-    std::string outcome;               // "landed", "tipped_over", "not_settled", or "" (no contact model)
+    std::string outcome;               // "landed", "tipped_over", "not_settled", "crashed" (nose first),
+                                       // or "" (no contact model)
     bool within_limits{false};         // speeds, tilt, rate within limits, no bottoming, landed
 };
 
 struct RunResult {
-    std::string termination;  // "ground_contact", "landed", "tipped_over" or "max_time"
+    std::string termination;  // "ground_contact", "landed", "tipped_over", "crashed" or "max_time"
     double t_end_s{0.0};
     std::int64_t ticks{0};
     world::VehicleState final_state;

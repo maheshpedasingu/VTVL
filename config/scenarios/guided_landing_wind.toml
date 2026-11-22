@@ -1,0 +1,73 @@
+# Guided hop and landing IN WIND on realistic sensors (Phase 8a; models M-16, M-17).
+# The mission of guided_landing.toml with a sheared mean wind (6 m/s at 10 m, blowing
+# toward +y, across the hop), Gauss-Markov turbulence (1 m/s horizontal, 0.5 m/s
+# vertical, 2 s correlation time; a new realisation for every seed) and a 3 m/s
+# "1 - cosine" gust along +x lasting 3 s, timed to hit during the landing burn. The
+# flight software knows nothing about the wind. python/tests/test_wind.py flies a
+# campaign and maps the largest wind the landing tolerates.
+schema_version = 1
+name = "guided_landing_wind"
+vehicle_file = "../vehicles/h1.toml"   # relative to this file
+seed = 1
+
+[simulation]
+tick_us = 1000
+max_time_s = 200.0
+fsw_period_ticks = 10           # flight software at 100 Hz
+telemetry_period_ticks = 20     # telemetry at 50 Hz
+event_time_tolerance_s = 1e-9
+landing_contact = true          # legs meet the ground; the run ends landed or tipped over
+truth_access = false            # realistic sensors: no truth access (FSW-02)
+
+[sensors]
+mode = "realistic"
+
+[environment]
+gravity_model = "inverse_square"   # "none" | "constant" | "inverse_square"
+atmosphere_model = "ussa1976"     # "none" | "ussa1976"
+earth_radius_m = 6356766.0         # USSA-1976 effective radius r0 (baseline reference R-03)
+
+[engine_model]
+dynamics = "first_order"        # "instant" (ideal, for verification) | "first_order" (lag, delay)
+
+[initial_state]
+position_m = [0.0, 0.0, 0.0]
+velocity_m_s = [0.0, 0.0, 0.0]
+propellant_kg = 1600.0
+on_pad = true
+
+[flight_program]
+type = "guided_hop"
+ignition_time_s = 1.0
+throttle = 1.0
+target_apogee_m = 500.0
+pitch_start_altitude_m = 30.0
+pitch_angle_deg = 5.0
+pitch_rate_deg_s = 1.0
+pitch_azimuth_deg = 0.0            # tilt toward local +x
+liftoff_speed_m_s = 0.5            # estimated vertical speed that counts as liftoff
+liftoff_timeout_s = 4.0            # abort if no liftoff this long after the ignition command
+propellant_reserve_kg = 900.0      # kept for the landing burn: cutoff if reached
+keep_engine_lit = true             # P8-02: minimum throttle instead of shutdown, so the gimbal keeps authority
+# Landing (Phase 7b, model M-16)
+landing_site_m = [0.0, 0.0]        # back to the pad
+landing_design_throttle = 0.70     # sets the design deceleration of the landing burn (P8-03)
+terminal_height_m = 5.0            # feet height where the slow constant-speed descent starts (P8-03)
+terminal_speed_m_s = 0.8
+landing_max_tilt_deg = 15.0
+terminal_max_tilt_deg = 3.0
+
+# Wind (Phase 8a, model M-17). Truth only: the flight software is not told.
+[wind]
+reference_speed_m_s = 6.0          # mean wind at the reference height
+reference_height_m = 10.0
+shear_exponent = 0.143             # power law, about 1/7 (open terrain, neutral air)
+min_height_m = 1.0                 # below this the speed of 1 m is used
+direction_deg = 90.0               # blows toward local +y (across the hop, which goes toward +x)
+turbulence_sigma_horizontal_m_s = 1.0
+turbulence_sigma_vertical_m_s = 0.5
+turbulence_time_s = 2.0
+gust_amplitude_m_s = 3.0
+gust_start_s = 32.0                # during the landing burn
+gust_duration_s = 3.0
+gust_direction_deg = 0.0           # toward +x

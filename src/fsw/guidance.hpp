@@ -28,6 +28,7 @@
 //              (feed-forward tapered to 0 over the last s_t metres before the gate)
 //   Horizontal (to the site, zero velocity): a_h = -K_p (r - r_s) - K_d v,
 //     K_p = 0.25 /s^2, K_d = 1.0 /s (0.5 rad/s, critically damped, P7-06),
+//     (terminal phase: half the bandwidth, K_p/4, K_d/2),
 //     |a_h| <= (a_z + g) tan(tilt_max)   (tilt_max smaller in the terminal phase),
 //     and the commanded tilt changes at most tilt_slew per second.
 //   Thrust: f = (a_h, a_z + g); throttle eta = (m |f| + p A_e) / (mdot_max c),
@@ -45,7 +46,8 @@
 //   dv/dt = (T(eta, p) d - 1/2 rho |v| v S C_A(Mach)) / m - g(z) e_z
 //   dm/dt = -eta mdot_max                          (until eta <= shutdown_complete)
 //   d eta/dt = clamp(-eta / tau, -slew, +slew)     (the engine's tail-off law)
-// starting from the navigation estimate, eta = commanded throttle, d = estimated
+// (with keep_engine_lit the throttle settles at its minimum instead of 0, and the
+// engine keeps burning) starting from the navigation estimate, eta = commanded throttle, d = estimated
 // body x axis (held), m from the table at the gauge reading. RK4, 0.02 s steps
 // while the engine is running down, 0.1 s afterwards; the apogee is located by
 // linear interpolation of v_z between steps. Neglected: lift and normal force,
@@ -93,6 +95,7 @@ struct PredictorInput {
     core::Vec3 thrust_dir_L{1.0, 0.0, 0.0};
     double mass_kg{0.0};
     double eta{0.0};  // engine throttle at cutoff
+    double eta_final{0.0};  // throttle the engine settles at (0: shut down; Phase 8a: minimum)
 };
 
 struct ApogeePrediction {
@@ -117,9 +120,11 @@ struct LandingConfig {
     double vertical_integral_limit_m_s2{3.0};
     double max_tilt_rad{0.26};         // during the burn
     double terminal_max_tilt_rad{0.05};
+    double coast_max_tilt_rad{0.14};   // 8 deg: climbing to apogee with the engine kept lit
     double tilt_slew_rad_s{0.26};      // reference tilt changes at most this fast (15 deg/s)
     double hold_kp_per_s2{0.25};       // horizontal PD (burn and terminal phase)
     double hold_kd_per_s{1.0};
+    double terminal_bandwidth_scale{0.5};  // terminal phase: horizontal loop at half bandwidth
     double foot_x_m{0.0};              // design data: structural station of the feet
     double ignition_delay_s{0.0};      // design data (engine)
     double throttle_min{0.4};
@@ -140,6 +145,11 @@ struct GuidanceConfig {
     // Run the full predictor only once the cheap vacuum estimate z + vz^2/(2g)
     // passes this fraction of the target (it costs about 0.1 ms per call).
     double predictor_gate_fraction{0.7};
+    // Phase 8a (P8-02): instead of shutting the engine down at "cutoff", hold it at its
+    // minimum throttle through the coast and the fall, so the gimbal keeps attitude
+    // authority (a crosswind otherwise turns the uncontrolled vehicle over).
+    bool keep_engine_lit{false};
+    double throttle_min{0.4};  // design data
     PredictorModel model;
     VehicleTable table;
     LandingConfig landing;
@@ -181,6 +191,7 @@ public:
     [[nodiscard]] double design_deceleration(double mass_kg) const;
     [[nodiscard]] double foot_height(double z, double usable_propellant_kg) const;
     [[nodiscard]] double start_lead_time() const;
+    [[nodiscard]] double min_thrust_accel(double mass_kg) const;  // minimum-throttle thrust / m
 
 private:
     void go(interfaces::FlightPhase to, const std::string& guard, GuidanceOutput& out);

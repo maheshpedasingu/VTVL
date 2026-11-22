@@ -16,6 +16,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase6_guidance.cpp
   unit/test_phase7_landing_gear.cpp
   unit/test_phase7_landing.cpp
+  unit/test_phase8_wind.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})
