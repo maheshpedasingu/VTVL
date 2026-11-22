@@ -104,6 +104,24 @@ struct RunResult {
     TouchdownReport touchdown;
 };
 
+// Phase 8c: what the run tells about the injected fault (record required by
+// directive section 15: initiation, detection time, classification, response,
+// outcome). Built from the run's events; "detections" before the fault starts (or
+// in a run without a fault) are false alarms.
+struct FaultSummary {
+    bool injected{false};
+    std::string type;
+    double start_s{-1.0};
+    double end_s{-1.0};           // -1: permanent
+    bool detected{false};
+    double detection_t_s{-1.0};
+    std::string classification;   // first detection after the start: "<class>: <detail>"
+    std::vector<std::string> responses;
+    int false_alarms{0};
+    [[nodiscard]] double latency_s() const { return detected ? detection_t_s - start_s : -1.0; }
+};
+[[nodiscard]] FaultSummary summarize_faults(const FaultSpec& fault, const std::vector<SimEvent>& events);
+
 class Clock {
 public:
     explicit Clock(std::int64_t tick_us) : tick_us_(tick_us) {}

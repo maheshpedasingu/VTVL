@@ -74,6 +74,11 @@ struct SensorPacket {
     // compressed past the switch threshold, after the switch delay. A real sensor:
     // present in both sensor modes.
     bool leg_contact{false};
+    // Gimbal position readback (Phase 8c): the actuators' own position sensors, as
+    // fitted to real gimbal actuators. Assumed exact (no noise model). Present in
+    // both sensor modes; the fault monitor compares it with the commands.
+    double gimbal_pitch_meas_rad{0.0};
+    double gimbal_yaw_meas_rad{0.0};
 
     // Ideal test-mode sensor ONLY (from_truth == true): ground truth copied in.
     // Requires the scenario flag truth_access = true (requirement FSW-02).
@@ -118,6 +123,7 @@ struct NisRecord {
     double nis{0.0};         // normalised innovation squared
     int dof{0};
     bool accepted{false};    // false: rejected by the innovation gate (NAV-03)
+    double nis_velocity{-1.0};  // gnss only (Phase 8c): NIS of the velocity part (3 dof)
 };
 
 struct NavTelemetry {

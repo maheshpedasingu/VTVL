@@ -5,7 +5,9 @@
 #include <numbers>
 #include <fstream>
 #include <sstream>
+#include <initializer_list>
 #include <string>
+#include <utility>
 
 #include "core/constants.hpp"
 #include "core/frames.hpp"
@@ -541,6 +543,29 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         if (doc.has("flight_program.keep_engine_lit")) {
             gd.keep_engine_lit = doc.boolean("flight_program.keep_engine_lit");
         }
+        // Fault monitor (Phase 8c): design data only, copied before any truth dispersion.
+        auto& mc = s.monitor;
+        mc.enabled = doc.has("fault_monitor.enabled") ? doc.boolean("fault_monitor.enabled") : true;
+        const double tick_s = static_cast<double>(s.tick_us) / 1.0e6;
+        const auto& sp = s.vehicle.sensors;
+        mc.fsw_period_s = static_cast<double>(s.fsw_period_ticks) * tick_s;
+        mc.imu_period_s = static_cast<double>(sp.imu.period_ticks) * tick_s;
+        mc.baro_period_s = static_cast<double>(sp.baro.period_ticks) * tick_s;
+        mc.altimeter_period_s = static_cast<double>(sp.altimeter.period_ticks) * tick_s;
+        mc.gnss_period_s = static_cast<double>(sp.gnss.period_ticks) * tick_s;
+        mc.mass_flow_max_kg_s = e.mass_flow_max_kg_s;
+        mc.isp_vacuum_s = e.isp_vacuum_s;
+        mc.nozzle_exit_area_m2 = e.nozzle_exit_area_m2;
+        const bool lagged = s.engine_dynamics == world::EngineDynamics::FirstOrder;
+        mc.throttle_time_constant_s = lagged ? e.throttle_time_constant_s : 0.0;
+        mc.throttle_slew_rate_per_s = e.throttle_slew_rate_per_s;
+        mc.ignition_delay_s = lagged ? e.ignition_delay_s : 0.0;
+        mc.reference_area_m2 = s.vehicle.aero.reference_area_m2;
+        mc.mach = s.vehicle.aero.mach;
+        mc.cd = s.vehicle.aero.cd;
+        mc.earth_radius_m = s.vehicle.navigation.earth_radius_m;
+        mc.gimbal_rate_limit_rad_s = e.gimbal_rate_limit_rad_s;
+        mc.gimbal_time_constant_s = lagged ? e.gimbal_time_constant_s : 0.0;
         // Landing (Phase 7b): enabled by landing_site_m.
         if (doc.has("flight_program.landing_site_m")) {
             auto& L = gd.landing;
@@ -651,6 +676,83 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
             c *= k;
         }
     }
+    // [fault] (optional, Phase 8c): one injected fault, see sim/faults.hpp.
+    if (doc.has("fault.type")) {
+        auto& f = s.fault;
+        f.type_name = doc.string("fault.type");
+        static const std::pair<const char*, FaultType> kTypes[] = {
+            {"sensor_dropout", FaultType::SensorDropout},
+            {"sensor_bias", FaultType::SensorBias},
+            {"sensor_nan", FaultType::SensorNan},
+            {"engine_underperformance", FaultType::EngineUnderperformance},
+            {"gimbal_stuck", FaultType::GimbalStuck},
+            {"gimbal_slow", FaultType::GimbalSlow},
+            {"command_delay", FaultType::CommandDelay},
+            {"packet_loss", FaultType::PacketLoss},
+            {"leg_switch_spurious", FaultType::LegSwitchSpurious},
+            {"nav_corruption", FaultType::NavCorruption},
+        };
+        for (const auto& [name, type] : kTypes) {
+            if (f.type_name == name) {
+                f.type = type;
+            }
+        }
+        check(f.type != FaultType::None, doc, "fault.type", "unknown fault type (see src/sim/faults.hpp)");
+        f.start_s = doc.number("fault.start_s");
+        f.duration_s = doc.has("fault.duration_s") ? doc.number("fault.duration_s") : 0.0;
+        check(f.start_s >= 0.0, doc, "fault.start_s", "must be >= 0");
+        if (doc.has("fault.sensor")) { f.sensor = doc.string("fault.sensor"); }
+        if (doc.has("fault.axis")) { f.axis = doc.string("fault.axis"); }
+        if (doc.has("fault.magnitude")) { f.magnitude = doc.number("fault.magnitude"); }
+        if (doc.has("fault.rate")) { f.rate = doc.number("fault.rate"); }
+        if (doc.has("fault.vector")) {
+            const auto v = doc.number_array("fault.vector", 3);
+            f.vector = {v[0], v[1], v[2]};
+        }
+        if (doc.has("fault.rate_vector")) {
+            const auto v = doc.number_array("fault.rate_vector", 3);
+            f.rate_vector = {v[0], v[1], v[2]};
+        }
+        const auto one_of = [&](const std::string& v, std::initializer_list<const char*> ok) {
+            for (const char* o : ok) {
+                if (v == o) { return true; }
+            }
+            return false;
+        };
+        switch (f.type) {
+            case FaultType::SensorDropout:
+                check(one_of(f.sensor, {"imu", "baro", "altimeter", "gnss"}), doc, "fault.sensor",
+                      "must be imu, baro, altimeter or gnss");
+                break;
+            case FaultType::SensorBias:
+                check(one_of(f.sensor, {"gnss", "baro", "altimeter", "imu_accel", "imu_gyro"}), doc, "fault.sensor",
+                      "must be gnss, baro, altimeter, imu_accel or imu_gyro");
+                break;
+            case FaultType::SensorNan:
+                check(one_of(f.sensor, {"imu", "baro", "altimeter", "gnss", "propellant"}), doc, "fault.sensor",
+                      "must be imu, baro, altimeter, gnss or propellant");
+                break;
+            case FaultType::EngineUnderperformance:
+                check(f.magnitude > 0.3 && f.magnitude <= 1.0, doc, "fault.magnitude", "must be in (0.3, 1]");
+                break;
+            case FaultType::GimbalStuck:
+            case FaultType::GimbalSlow:
+                check(one_of(f.axis, {"pitch", "yaw"}), doc, "fault.axis", "must be pitch or yaw");
+                check(f.type == FaultType::GimbalStuck || (f.magnitude > 0.0 && f.magnitude <= 1.0), doc,
+                      "fault.magnitude", "rate-limit factor must be in (0, 1]");
+                break;
+            case FaultType::CommandDelay:
+                check(f.magnitude > 0.0 && f.magnitude <= 1.0, doc, "fault.magnitude", "delay must be in (0, 1] s");
+                break;
+            case FaultType::NavCorruption:
+                check(s.program_type == fsw::ProgramType::GuidedHop && !s.truth_access, doc, "fault.type",
+                      "nav_corruption needs a guided hop with realistic sensors");
+                break;
+            default:
+                break;
+        }
+    }
+
     if (doc.has("truth_dispersion.crossflow_scale")) {  // C_dc sensitivity (condition C1.3)
         const double k = doc.number("truth_dispersion.crossflow_scale");
         check(k >= 0.0 && k < 5.0, doc, "truth_dispersion.crossflow_scale", "must be in [0, 5)");

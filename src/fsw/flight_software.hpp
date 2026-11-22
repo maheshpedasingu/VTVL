@@ -20,13 +20,17 @@
 //                     predicted apogee. Its transitions are returned as events.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <iterator>
 #include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "fsw/attitude_control.hpp"
+#include "fsw/fault_monitor.hpp"
 #include "fsw/guidance.hpp"
 #include "fsw/navigation.hpp"
 #include "fsw/open_loop_hop.hpp"
@@ -45,11 +49,24 @@ struct AttitudeStepParams {
     double end_s{0.0};
 };
 
+// TEST HOOK (Phase 8c fault injection "nav_corruption"): at t_s, add dr, dv to the
+// navigation estimate, as a software or memory fault would. Only set by a scenario
+// that declares this fault; recorded in run.json.
+struct NavCorruptionTest {
+    bool enabled{false};
+    double t_s{0.0};
+    core::Vec3 dr{};
+    core::Vec3 dv{};
+};
+
 struct FlightSoftwareOptions {
     ProgramType type{ProgramType::OpenLoopHop};
     AttitudeStepParams step{};
     AttitudeControlConfig control{};
     GuidanceConfig guidance{};
+    FaultMonitorConfig monitor{};  // Phase 8c (guided hop only)
+    NavCorruptionTest nav_corruption{};
+    double gnss_sigma_h_m{1.0}, gnss_sigma_v_m{2.0}, gnss_sigma_vel_m_s{0.1};  // reset after divergence
 };
 
 struct FswOutput {
@@ -65,12 +82,28 @@ class FlightSoftware {
 public:
     FlightSoftware(const OpenLoopHopParams& program, const NavConfig& nav, FlightSoftwareOptions options = {})
         : program_(without_test_pulses(program, options.type)), nav_(nav), options_(options),
-          controller_(options.control), guidance_(options.guidance) {}
+          controller_(options.control), guidance_(options.guidance), monitor_(options.monitor) {
+        monitoring_ = options_.type == ProgramType::GuidedHop && monitor_.enabled();
+        nav_.set_bridge_imu_gaps(monitoring_);
+    }
 
-    [[nodiscard]] FswOutput step(const interfaces::SensorPacket& packet) {
+    [[nodiscard]] FswOutput step(const interfaces::SensorPacket& packet_in) {
         FswOutput out;
+        interfaces::SensorPacket packet = packet_in;
+        if (monitoring_) {
+            monitor_.screen_packet(packet, out.events);
+        }
+        const auto& nc = options_.nav_corruption;
+        if (nc.enabled && !corrupted_ && nav_.initialised() && packet.t_s >= nc.t_s - 1e-9) {
+            corrupted_ = true;
+            nav_.corrupt_for_test(nc.dr, nc.dv);
+            out.events.emplace_back("fault_injection: navigation estimate corrupted (test hook)");
+        }
         if (!packet.from_truth) {
             nav_.step(packet);
+            if (monitoring_ && nav_.initialised()) {
+                respond_navigation(packet, out.events);
+            }
             out.nav = nav_.telemetry();
         }
         if (options_.type != ProgramType::GuidedHop) {
@@ -100,6 +133,21 @@ public:
             gi.t_s = packet.t_s;
             gi.usable_propellant_kg = packet.propellant_kg;
             gi.leg_contact = packet.leg_contact;
+            if (monitoring_) {
+                MonitorInputs li;
+                li.nav_valid = packet.from_truth ? packet.valid : out.nav.valid;
+                const double z = packet.from_truth ? packet.r_L.z : out.nav.r_L.z;
+                li.foot_height_m = guidance_.foot_height(z, packet.propellant_kg);
+                if (monitor_.check_leg_switch(packet.leg_contact, li, out.events)) {
+                    if (!leg_response_logged_) {
+                        leg_response_logged_ = true;
+                        out.events.emplace_back(
+                            "fault_response: leg switches ignored; touchdown from the arrested descent");
+                    }
+                    gi.leg_contact = false;
+                    gi.leg_switch_failed = true;
+                }
+            }
             if (packet.from_truth) {
                 gi.valid = packet.valid;
                 gi.r_L = packet.r_L;
@@ -120,7 +168,8 @@ public:
             sp.w_B_ref = g.w_B_ref;
             flying = g.attitude_control;
             out.predicted_apogee_m = g.predicted_apogee_m;
-            out.events = std::move(g.events);
+            out.events.insert(out.events.end(), std::make_move_iterator(g.events.begin()),
+                              std::make_move_iterator(g.events.end()));
         }
 
         // What control needs, from navigation (or from truth in test mode).
@@ -162,6 +211,41 @@ public:
         out.command.gimbal_yaw_rad = a.gimbal_yaw_rad;
         out.command.rcs_roll_on_time_s = a.rcs_roll_on_time_s;
         out.control = controller_.telemetry();
+
+        if (monitoring_) {
+            using interfaces::FlightPhase;
+            const FlightPhase ph = out.command.phase;
+            MonitorInputs mi;
+            mi.t_s = packet.t_s;
+            mi.airborne = ph == FlightPhase::VerticalRise || ph == FlightPhase::PitchOver ||
+                          ph == FlightPhase::PoweredAscent || ph == FlightPhase::Coast || ph == FlightPhase::Descent ||
+                          ph == FlightPhase::LandingBurn || ph == FlightPhase::TerminalDescent;
+            mi.nav_valid = packet.from_truth ? packet.valid : out.nav.valid;
+            mi.v_L = packet.from_truth ? packet.v_L : out.nav.v_L;
+            mi.q_LB = est.q_LB;
+            mi.altitude_m = packet.from_truth ? packet.r_L.z : out.nav.r_L.z;
+            mi.specific_force_x = est.specific_force_x_m_s2;
+            mi.have_specific_force = have_estimate;
+            mi.mass_kg = options_.guidance.table.at(packet.propellant_kg).mass_kg;
+            mi.throttle_cmd = out.command.throttle;
+            mi.gimbal_pitch_cmd_prev = last_gimbal_pitch_cmd_;
+            mi.gimbal_yaw_cmd_prev = last_gimbal_yaw_cmd_;
+            if (monitor_.check_engine(mi, out.events) == MonitorAction::ScaleThrust) {
+                const double k = std::clamp(monitor_.thrust_ratio(), 0.5, 1.0);
+                guidance_.set_thrust_scale(k);
+                if (!engine_response_logged_) {
+                    engine_response_logged_ = true;
+                    char buf[128];
+                    std::snprintf(buf, sizeof buf, "fault_response: guidance engine model scaled to %.3f", k);
+                    out.events.emplace_back(buf);
+                }
+            }
+            if (monitor_.check_gimbal(packet, mi, out.events) == MonitorAction::GimbalFault) {
+                out.events.emplace_back("fault_response: none available (no redundant gimbal actuator)");
+            }
+        }
+        last_gimbal_pitch_cmd_ = out.command.gimbal_pitch_rad;
+        last_gimbal_yaw_cmd_ = out.command.gimbal_yaw_rad;
         return out;
     }
 
@@ -176,11 +260,68 @@ private:
         return p;
     }
 
+    // Navigation-side fault responses (Phase 8c).
+    void respond_navigation(const interfaces::SensorPacket& packet, std::vector<std::string>& events) {
+        if (nav_.last_gap_s() > 0.0) {
+            char buf[128];
+            if (nav_.last_gap_s() > 1.5 * options_.monitor.imu_period_s) {
+                // Normally the dropout check has reported it already; a gap the flight
+                // computer could not see while it happened (it did not run) is reported now.
+                if (!monitor_.imu_lost_reported()) {
+                    std::snprintf(buf, sizeof buf, "fault_detected: data_gap: no imu data for %.3f s",
+                                  nav_.last_gap_s());
+                    events.emplace_back(buf);
+                }
+                monitor_.clear_imu_lost_reported();
+            }
+            std::snprintf(buf, sizeof buf, "fault_response: imu gap of %.3f s bridged with the last sample",
+                          nav_.last_gap_s());
+            events.emplace_back(buf);
+        }
+        if (monitor_.imu_lost() && !imu_response_logged_) {
+            imu_response_logged_ = true;
+            events.emplace_back(
+                "fault_response: navigation holds its last estimate until imu samples return (single IMU; the gap "
+                "is bridged on return)");
+        }
+        if (monitor_.imu_lost()) {
+            return;
+        }
+        imu_response_logged_ = false;  // the IMU is back: a later loss is logged again
+        const auto nis = nav_.telemetry().nis;
+        switch (monitor_.check_consistency(nis, packet.t_s, events)) {
+            case MonitorAction::IsolateGnss:
+                nav_.isolate(Navigator::Sensor::Gnss);
+                events.emplace_back("fault_response: gnss isolated (no longer used by navigation)");
+                break;
+            case MonitorAction::IsolateBaro:
+                nav_.isolate(Navigator::Sensor::Baro);
+                events.emplace_back("fault_response: barometer isolated (no longer used by navigation)");
+                break;
+            case MonitorAction::IsolateAltimeter:
+                nav_.isolate(Navigator::Sensor::Altimeter);
+                events.emplace_back("fault_response: altimeter isolated (no longer used by navigation)");
+                break;
+            case MonitorAction::ResetNavToGnss:
+                nav_.reset_position_velocity(packet.gnss.r_L, packet.gnss.v_L, options_.gnss_sigma_h_m,
+                                             options_.gnss_sigma_v_m, options_.gnss_sigma_vel_m_s);
+                events.emplace_back("fault_response: navigation position and velocity reset to the latest gnss fix");
+                break;
+            default:
+                break;
+        }
+    }
+
     OpenLoopHop program_;
     Navigator nav_;
     FlightSoftwareOptions options_;
     AttitudeController controller_;
     HopGuidance guidance_;
+    FaultMonitor monitor_;
+    bool monitoring_{false};
+    bool corrupted_{false};
+    bool leg_response_logged_{false}, engine_response_logged_{false}, imu_response_logged_{false};
+    double last_gimbal_pitch_cmd_{0.0}, last_gimbal_yaw_cmd_{0.0};
     double last_throttle_{0.0};
     double cutoff_t_{-1.0};
 };

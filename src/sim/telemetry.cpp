@@ -201,6 +201,21 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
             << ", \"bottomed_out\": " << (td.bottomed_out ? "true" : "false") << ", \"outcome\": \""
             << td.outcome << "\", \"within_limits\": " << (td.within_limits ? "true" : "false") << "},\n";
     }
+    {
+        const FaultSummary f = summarize_faults(sc.fault, res.events);
+        out << "  \"fault\": {\"injected\": " << (f.injected ? "true" : "false") << ", \"type\": \"" << json_escape(f.type)
+            << "\", \"sensor\": \"" << json_escape(sc.fault.sensor) << "\", \"axis\": \"" << json_escape(sc.fault.axis)
+            << "\", \"start_s\": " << num(f.start_s) << ", \"end_s\": " << num(f.end_s)
+            << ", \"test_hook\": " << (sc.fault.type == FaultType::NavCorruption ? "true" : "false")
+            << ", \"monitor_enabled\": " << (sc.monitor.enabled ? "true" : "false")
+            << ", \"detected\": " << (f.detected ? "true" : "false") << ", \"detection_t_s\": " << num(f.detection_t_s)
+            << ", \"detection_latency_s\": " << num(f.latency_s()) << ", \"classification\": \""
+            << json_escape(f.classification) << "\", \"responses\": [";
+        for (std::size_t i = 0; i < f.responses.size(); ++i) {
+            out << (i == 0 ? "" : ", ") << '"' << json_escape(f.responses[i]) << '"';
+        }
+        out << "], \"false_alarms\": " << f.false_alarms << ", \"outcome\": \"" << res.termination << "\"},\n";
+    }
     out << "  \"events\": [";
     for (std::size_t i = 0; i < res.events.size(); ++i) {
         out << (i == 0 ? "\n" : ",\n") << "    {\"name\": \"" << json_escape(res.events[i].name)

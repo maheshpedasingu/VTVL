@@ -18,6 +18,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase7_landing.cpp
   unit/test_phase8_wind.cpp
   unit/test_phase8_conditions.cpp
+  unit/test_phase8c_faults.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

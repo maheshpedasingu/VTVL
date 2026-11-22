@@ -41,6 +41,12 @@ std::string fmt(const char* f, double a, double b) {
     return buf;
 }
 
+std::string fmt(const char* f, double a, double b, double c) {
+    char buf[200];
+    std::snprintf(buf, sizeof buf, f, a, b, c);
+    return buf;
+}
+
 }  // namespace
 
 ApogeePrediction predict_apogee(const PredictorInput& in, const PredictorModel& m, const StdAtmosphere& atm) {
@@ -122,7 +128,11 @@ const char* phase_name(interfaces::FlightPhase p) {
     return "Unknown";
 }
 
-HopGuidance::HopGuidance(GuidanceConfig cfg) : cfg_(std::move(cfg)), atm_(cfg_.model.earth_radius_m) {}
+HopGuidance::HopGuidance(GuidanceConfig cfg)
+    : cfg_(std::move(cfg)),
+      isp_design_s_(cfg_.model.isp_vacuum_s),
+      design_throttle_(cfg_.landing.design_throttle),
+      atm_(cfg_.model.earth_radius_m) {}
 
 void HopGuidance::go(interfaces::FlightPhase to, const std::string& guard, GuidanceOutput& out) {
     out.events.push_back(std::string("guidance ") + phase_name(phase_) + " -> " + phase_name(to) + ": " + guard);
@@ -264,6 +274,18 @@ GuidanceOutput HopGuidance::step(const GuidanceInput& in) {
                foot_height(in.r_L.z, in.usable_propellant_kg), in.v_L.z),
            out);
     }
+    if (L.enabled && in.leg_switch_failed && phase_ == FlightPhase::TerminalDescent) {
+        const double hf = foot_height(in.r_L.z, in.usable_propellant_kg);
+        arrested_s_ = (hf < 0.5 && std::abs(in.v_L.z) < 0.25) ? arrested_s_ + (in.t_s - last_step_t_) : 0.0;
+        if (arrested_s_ >= 0.1 - 1e-9) {
+            go(FlightPhase::Landed,
+               fmt("descent arrested (leg switches failed): estimated foot height %.3f m, vertical speed %.3f m/s "
+                   "for %.2f s (cutoff)",
+                   hf, in.v_L.z, arrested_s_),
+               out);
+        }
+    }
+    last_step_t_ = in.t_s;
 
     // ---- Outputs of the current phase.
     out.phase = phase_;
@@ -297,7 +319,9 @@ double HopGuidance::design_deceleration(double mass_kg) const {
     const auto& m = cfg_.model;
     const double thrust = cfg_.landing.design_throttle * m.mass_flow_max_kg_s * m.isp_vacuum_s * kG0 -
                           atm_.at(0.0).pressure_pa * m.nozzle_exit_area_m2;
-    return thrust / mass_kg - m.gravity_m_s2;
+    // Floored at 0.2 m/s^2: the profile v_ref = -sqrt(v_f^2 + 2 a_d (h - h_f)) needs
+    // a_d > 0 (a NaN reference once turned into an 85 deg tilt command, Phase 8c).
+    return std::max(0.2, thrust / mass_kg - m.gravity_m_s2);
 }
 
 double HopGuidance::foot_height(double z, double usable_propellant_kg) const {
@@ -406,6 +430,13 @@ void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) 
             ax = last_ax_ + dx * max_step / step;
             ay = last_ay_ + dy * max_step / step;
         }
+    }
+    // The slew limit works on the previous command; if the vertical thrust has just
+    // dropped, that command can exceed the tilt limit: re-apply it (Phase 8c finding).
+    const double a_h_slewed = std::hypot(ax, ay);
+    if (a_h_slewed > a_h_max) {
+        ax *= a_h_max / a_h_slewed;
+        ay *= a_h_max / a_h_slewed;
     }
     last_ax_ = ax;
     last_ay_ = ay;

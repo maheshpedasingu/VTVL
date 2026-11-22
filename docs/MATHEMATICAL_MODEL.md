@@ -1355,3 +1355,145 @@ of the design without a sourced C_dc.
 - The lit-engine apogee is 0.3-1.6 % below the 500 m target in still air (the shutdown profile
   is 0.4-0.6 % above). Within GDN-02's 5 %, not explained in detail.
 
+## 19. Phase 8c: fault injection, detection and response (model M-18)
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, FMA build; 2026-11-22).
+*Verified* once CI passes on the Phase 8c commit. Directive section 15. Decisions P8-07 to P8-11
+(proposed).
+
+As in section 18, these are **software** results: they show that the faults are injected as
+specified, that the flight software detects, classifies and responds to them, and what happens to
+the mission **on this model**. They do not show how a real vehicle would fare: the fault sizes,
+thresholds and vehicle data are placeholders.
+
+### Injection (world side, `sim/faults.hpp`)
+
+One fault per scenario, from an optional `[fault]` table (type, start, duration, and the type's
+parameters). Everything except one type is injected outside the flight computer, on what it receives
+or on the hardware it commands:
+
+| Directive item | Fault type | Injected as |
+| --- | --- | --- |
+| Sensor faults, dropout | `sensor_dropout` | the sensor's samples are not delivered |
+| Sensor bias growth | `sensor_bias` | GNSS position offset, barometer offset + ramp, altimeter offset, accelerometer or gyro bias step |
+| Numerical failures | `sensor_nan` | NaN in a sensor's samples |
+| Engine underperformance | `engine_underperformance` | thrust per unit of propellant x k (effective exhaust velocity) |
+| Actuator malfunction | `gimbal_stuck`, `gimbal_slow` | one gimbal axis frozen, or its rate limit x k |
+| Delayed commands | `command_delay` | validated commands reach the actuators d seconds late |
+| Communication failure | `packet_loss` | the flight computer receives no packets and does not run; actuators hold the last command |
+| Software state errors | `leg_switch_spurious` | the leg touchdown switches read closed in flight |
+| Estimator divergence | `nav_corruption` | **test hook inside the flight software**: the estimate is moved by dr, dv once |
+
+A new sensor crosses the boundary: the gimbal actuators' position readback (assumed exact). The
+flight software never reads the fault configuration (except the flagged test hook).
+
+### Detection and classification (flight software, `fsw/fault_monitor.hpp`)
+
+| Check | Criterion | Class |
+| --- | --- | --- |
+| Numerical | a sample with a non-finite value; it is replaced by the last good one, marked not fresh | `numerical` |
+| Freshness | no fresh sample for 3 sample periods + 1 FSW period | `dropout` |
+| Data gap | on return, an IMU sample gap the flight computer could not see while it happened | `data_gap` |
+| Innovations | a sensor rejected by the 99.9 % innovation gate N times in a row (GNSS 3, barometer 5, altimeter 5) while another sensor has accepted since the streak began; GNSS only if its velocity part passed the 3-dof gate through the whole streak | `sensor_inconsistent` |
+| | GNSS and barometer both rejected N times, or GNSS velocity rejected | `estimator_divergence` |
+| Engine | thrust estimate T^ = m f_x + 1/2 rho V S C_A u (drag removed as modelled) over the expected thrust of the engine replica (ignition delay, slew, lag), 0.5 s low-pass, below 0.92 for 0.5 s, airborne and 1 s after ignition | `engine_underperformance` |
+| Gimbal | readback differs from the actuator replica (rate limit, lag) by more than 0.5 deg for 0.2 s | `actuator_stuck` (readback not moving) or `actuator_degraded` |
+| Leg switches | closed with the estimated feet more than 1 m above the ground | `leg_switch_implausible` |
+
+The engine replica in the monitor is
+
+```
+eta_k+1 = eta_k + clamp((u_k - eta_k) / tau, -s, +s) dt        (u = 0 until the ignition delay has passed)
+T_exp   = eta mdot_max Isp g0 - p(z) A_e
+```
+
+### Responses
+
+| Class | Response |
+| --- | --- |
+| `numerical` | the bad sample is discarded (replaced by the last good one) |
+| `dropout` (aiding sensor) | none needed: navigation continues on the others |
+| `dropout` (IMU), `data_gap` | navigation holds its estimate; when samples return, the gap is propagated with the last sample's specific force and rate |
+| `sensor_inconsistent` | the sensor is isolated for the rest of the flight |
+| `estimator_divergence` | position and velocity reset to the latest GNSS fix (its sigmas), all correlations dropped, attitude and IMU-bias uncertainty re-opened to their pad values (at most 3 resets) |
+| `engine_underperformance` | guidance's engine model x k (k = the filtered thrust ratio, kept updated), and the landing re-planned: design throttle eta_d / k (at most 0.9) |
+| `actuator_*` | **none available** (one gimbal actuator per axis) |
+| `leg_switch_implausible` | switches ignored; touchdown taken from the arrested descent (estimated feet < 0.5 m, \|v_z\| < 0.25 m/s for 0.1 s) |
+
+The executive also catches an exception thrown by the flight software (a crashed flight computer:
+event `flight_software_failed`, nothing runs afterwards, the actuators hold the last command), so a
+fault test without the monitor ends in a recorded outcome rather than aborting the simulation.
+
+### Record (`run.json` "fault", `runs.csv`)
+
+Injection time and end, whether and when it was detected, the latency, the classification, the
+responses, false alarms (detections before the fault, or in a run without one), and the outcome.
+
+### Guidance fixes found by the campaign (P8-11)
+
+- With a 20 % weak engine the design deceleration a_d of the landing profile went to about zero,
+  then negative; v_ref = -sqrt(v_f^2 + 2 a_d (h - h_f)) became NaN, and std::max(0.1 g, NaN)
+  silently returned 0.1 g: guidance commanded an 85 deg tilt. a_d is now floored at 0.2 m/s^2 (the
+  re-planning response keeps it from getting there).
+- **Phase 7b bug:** the tilt slew limit works on the previous horizontal command; when the vertical
+  thrust command drops suddenly, that command can exceed the tilt limit. The limit is now re-applied
+  after the slew.
+
+### Results (realistic sensors, still air, `guided_landing.toml`, 10 seeds per case)
+
+`python -m vtvl.fault_campaign <vtvl_sim> 10`. "Within limits" = landed within the touchdown limits.
+
+| Fault | Detected (latency) | Classification | Response | Within limits, monitor on | off |
+| --- | --- | --- | --- | --- | --- |
+| GNSS dropout 10 s (landing burn) | 10/10 (0.52 s) | dropout | none needed | 10/10 | 10/10 |
+| GNSS dropout, permanent | 10/10 (0.52 s) | dropout | none needed | 10/10 | 10/10 |
+| Barometer dropout, permanent | 10/10 (0.14 s) | dropout | none needed | 10/10 | 10/10 |
+| Altimeter dropout, permanent | 10/10 (0.13 s) | dropout | none needed | 10/10 | 10/10 |
+| IMU dropout 0.5 s | 10/10 (0.04 s) | dropout | hold, bridge the gap | **10/10** | 0/10 |
+| IMU dropout, permanent | 10/10 (0.04 s) | dropout | none (single IMU) | 0/10 (crashed) | 0/10 |
+| GNSS bias 20 m horizontal | 10/10 (0.50 s) | sensor_inconsistent | GNSS isolated | 10/10 | 10/10 |
+| GNSS bias 15 m vertical | 10/10 (0.50-1.90 s) | sensor_inconsistent | GNSS isolated | 10/10 | 10/10 |
+| Barometer bias ramp 50 Pa/s | 10/10 (0.52-0.72 s) | sensor_inconsistent | barometer isolated | 10/10 | 10/10 |
+| Altimeter bias +3 m | 10/10 (0.21-0.31 s) | sensor_inconsistent | altimeter isolated | 10/10 | 10/10 |
+| Accelerometer bias step 0.2 m/s^2 | 10/10 (1.3-2.7 s) | estimator_divergence | reset to GNSS | **10/10** | 0/10 |
+| Gyro bias step 0.1 deg/s | 10/10 (8.1-12.5 s) | estimator_divergence | reset to GNSS | **10/10** | 0/10 |
+| IMU NaN 0.2 s | 10/10 (0.00 s) | numerical | discard, bridge | **10/10** | 0/10 (flight software exception) |
+| Barometer NaN, permanent | 10/10 (0.02 s) | numerical | discard | 10/10 | 10/10 |
+| Propellant gauge NaN, permanent | 10/10 (0.00 s) | numerical | discard | **10/10** | 0/10 |
+| Engine 80 % from launch | 10/10 (4.8 s) | engine_underperformance | rescale, re-plan | 0/10 (lands; 1.2-1.3 m/s sideways > 1.0) | 0/10 (tipped over) |
+| Engine 80 % from the landing burn | 10/10 (0.70 s) | engine_underperformance | rescale, re-plan | 10/10 | 10/10 |
+| Engine 90 % from launch | 10/10 (4.6 s) | engine_underperformance | rescale, re-plan | 10/10 | 10/10 |
+| Gimbal pitch stuck (landing burn) | 10/10 (0.25-1.5 s) | actuator_stuck | none available | 0/10 | 0/10 |
+| Gimbal pitch at 25 % rate | 10/10 (17 s) | actuator_degraded | none available | 0/10 | 0/10 |
+| Commands 50 ms late | 10/10 (22 s) | actuator_degraded (latency, misnamed) | none available | 10/10 | 10/10 |
+| Commands 200 ms late | 10/10 (4.4-5.7 s) | actuator_degraded (latency, misnamed) | none available | 0/10 | 0/10 |
+| Sensor packets lost 0.2 s | 10/10 (0.20 s) | data_gap | bridge the gap | **10/10** | 7/10 |
+| Sensor packets lost 1 s | 10/10 (1.00 s) | data_gap | bridge the gap | **10/10** | 0/10 |
+| Leg switch closes in flight | 10/10 (0.00 s) | leg_switch_implausible | ignore, arrested descent | **10/10** | 0/10 |
+| Navigation corrupted 10 m (test hook) | 10/10 (0.50 s) | estimator_divergence | reset to GNSS | **10/10** | 0/10 |
+
+**False alarms:** none in the campaign (no detection before a fault), and none in 110 fault-free
+flights: 30 still air, 20 at 6 m/s and 20 at 9 m/s wind (section 18), 40 with the true engine 5 %
+weak or strong and 30 % more drag. With the true engine 10 % weak (a real underperformance) the
+monitor fires in every flight (ratio about 0.89 < 0.92) and all 20 still land within limits.
+
+**What the monitor does and does not do:**
+- The responses save every flight in 8 cases that are lost in every flight without them, and 3 of
+  10 in a ninth (packets lost 0.2 s); bold in the table.
+- Faults it detects but **cannot tolerate** on this vehicle: loss of the only IMU, a stuck or slow
+  gimbal (one actuator per axis), commands 200 ms late, and a 20 % weak engine from launch (it
+  lands, but the longer ascent carries it farther and the return is not finished at touchdown).
+- Command latency is detected only through the gimbal check and named "actuator_degraded": the
+  monitor cannot tell a slow actuator from late commands.
+- Horizontal estimator divergence with GNSS velocity still consistent looks like a GNSS position
+  fault: GNSS is the only absolute horizontal sensor, so the monitor cannot tell them apart (it
+  isolates GNSS).
+- A leg switch failing closed in the last metre is indistinguishable from touchdown.
+
+Tests: 14 C++ (`test_phase8c_faults.cpp`: each check and response, parsing, the fault record, end to
+end), 4 Python (`test_faults.py`: the campaign above at 3 seeds with the expected class and outcome
+per case; responses vs no responses; no false alarm in 30 flights). Mutations: twelve (bad samples
+kept; dropout threshold; GNSS velocity not checked; agreement by recency; landing not re-planned;
+tilt not re-capped; gaps not bridged; leg switch obeyed; reset keeps bias covariance; engine
+threshold; stuck called degraded; false alarms not counted). **All twelve detected.**
+

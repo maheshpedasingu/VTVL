@@ -10,6 +10,7 @@
 #include "fsw/navigation.hpp"
 #include "fsw/open_loop_hop.hpp"
 #include "sensors/sensor_suite.hpp"
+#include "sim/faults.hpp"
 #include "world/aero.hpp"
 #include "world/atmosphere.hpp"
 #include "world/engine.hpp"
@@ -95,9 +96,21 @@ struct Scenario {
     fsw::ProgramType program_type{fsw::ProgramType::OpenLoopHop};
     fsw::AttitudeStepParams attitude_step{};
     fsw::GuidanceConfig guidance{};  // guided_hop only (mission values + vehicle design data)
+    // Phase 8c: the flight software's fault monitor ([fault_monitor], on by default for
+    // guided hops) and the injected fault ([fault], optional).
+    fsw::FaultMonitorConfig monitor{};
+    FaultSpec fault{};
 
     [[nodiscard]] fsw::FlightSoftwareOptions fsw_options() const {
-        return {program_type, attitude_step, vehicle.control, guidance};
+        fsw::FlightSoftwareOptions o{program_type, attitude_step, vehicle.control, guidance};
+        o.monitor = monitor;
+        if (fault.type == FaultType::NavCorruption) {
+            o.nav_corruption = {true, fault.start_s, fault.vector, fault.rate_vector};
+        }
+        o.gnss_sigma_h_m = vehicle.navigation.gnss_horizontal_sigma_m;
+        o.gnss_sigma_v_m = vehicle.navigation.gnss_vertical_sigma_m;
+        o.gnss_sigma_vel_m_s = vehicle.navigation.gnss_velocity_sigma_m_s;
+        return o;
     }
 };
 

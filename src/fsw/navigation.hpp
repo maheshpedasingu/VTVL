@@ -128,6 +128,26 @@ public:
     [[nodiscard]] const StateMatrix& covariance() const { return p_; }
     [[nodiscard]] double time() const { return t_; }
 
+    // ---- Fault responses (Phase 8c, decided by the fault monitor) ----------------
+    enum class Sensor { Baro = 0, Altimeter = 1, Gnss = 2 };
+    // Stop using a sensor for the rest of the flight (it failed its consistency check).
+    void isolate(Sensor s) { isolated_[static_cast<std::size_t>(s)] = true; }
+    [[nodiscard]] bool isolated(Sensor s) const { return isolated_[static_cast<std::size_t>(s)]; }
+    // Estimator divergence: replace position and velocity by a GNSS fix, reset their
+    // covariance to the fix's and their correlations to zero, and drop the history
+    // (stored past states are no longer consistent with the new present).
+    void reset_position_velocity(const core::Vec3& r_L, const core::Vec3& v_L, double sigma_h_m, double sigma_v_m,
+                                 double sigma_vel_m_s);
+    // Bridge a gap in the IMU samples (lost packets, dropout) by propagating the gap
+    // with the last measured specific force and rate before the new sample.
+    void set_bridge_imu_gaps(bool on) { bridge_gaps_ = on; }
+    [[nodiscard]] double last_gap_s() const { return last_gap_s_; }  // > 0: a gap was bridged this cycle
+    // TEST HOOK (flagged in the scenario as a fault injection): corrupt the estimate.
+    void corrupt_for_test(const core::Vec3& dr, const core::Vec3& dv) {
+        x_.r_L += dr;
+        x_.v_L += dv;
+    }
+
 private:
     struct HistoryEntry {
         double t{0.0};
@@ -162,6 +182,11 @@ private:
     std::vector<Pending> pending_;
     double propellant_kg_{0.0};
     std::vector<interfaces::NisRecord> nis_;
+    bool isolated_[3]{false, false, false};
+    bool bridge_gaps_{false};
+    double last_gap_s_{0.0};
+    interfaces::ImuSample last_imu_{};
+    bool have_last_imu_{false};
 };
 
 }  // namespace vtvl::fsw

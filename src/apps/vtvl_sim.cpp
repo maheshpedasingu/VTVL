@@ -99,7 +99,8 @@ int main(int argc, char** argv) {
             std::ofstream runs_file(dir / "runs.csv", std::ios::binary);
             runs_file << "run,seed,termination,t_end_s,apogee_m,rejected_commands,cutoff_t_s,cutoff_reason,"
                          "td_vertical_m_s,td_horizontal_m_s,td_tilt_deg,td_rate_deg_s,td_miss_m,td_max_compression_m,"
-                         "td_bottomed,td_within_limits,usable_propellant_end_kg\n";
+                         "td_bottomed,td_within_limits,usable_propellant_end_kg,fault_detected,fault_latency_s,fault_class,"
+                         "false_alarms\n";
             const std::int64_t seed0 = sc.seed;
             for (int i = 0; i < n; ++i) {
                 sc.seed = seed0 + i;
@@ -118,13 +119,17 @@ int main(int argc, char** argv) {
                 const auto& td = res.touchdown;
                 const double deg = 180.0 / std::numbers::pi;
                 const double usable_end = res.final_state.m_kg - sc.vehicle.dry_mass_kg - sc.vehicle.propellant_residual_kg;
-                char line[512];
+                const auto fs = vtvl::sim::summarize_faults(sc.fault, res.events);
+                // The class only (before the first ':'), safe for CSV.
+                std::string fclass = fs.classification.substr(0, fs.classification.find(':'));
+                char line[640];
                 std::snprintf(line, sizeof line,
-                              "%d,%lld,%s,%.17g,%.17g,%d,%.17g,%s,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d,%d,%.9g\n", i,
+                              "%d,%lld,%s,%.17g,%.17g,%d,%.17g,%s,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d,%d,%.9g,%d,%.9g,%s,%d\n", i,
                               static_cast<long long>(sc.seed), res.termination.c_str(), res.t_end_s, res.apogee_m,
                               res.rejected_commands, cutoff_t, reason, td.vertical_speed_m_s, td.horizontal_speed_m_s,
                               td.tilt_rad * deg, td.body_rate_rad_s * deg, td.miss_distance_m(), td.max_compression_m,
-                              td.bottomed_out ? 1 : 0, td.within_limits ? 1 : 0, usable_end);
+                              td.bottomed_out ? 1 : 0, td.within_limits ? 1 : 0, usable_end, fs.detected ? 1 : 0,
+                              fs.latency_s(), fclass.empty() ? "none" : fclass.c_str(), fs.false_alarms);
                 runs_file << line;
                 const auto strip = [i](const std::string& text) {
                     return i == 0 ? text : text.substr(text.find('\n') + 1);

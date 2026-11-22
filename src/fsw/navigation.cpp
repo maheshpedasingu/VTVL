@@ -193,6 +193,18 @@ void Navigator::update(const char* sensor, double t_meas, const core::Matrix<M, 
     const double nis = core::mahalanobis_squared(s, innovation);
     const bool accept = std::isfinite(nis) && nis <= gate;
     nis_.push_back({sensor, t_meas, nis, static_cast<int>(M), accept});
+    if constexpr (M == 6) {
+        // GNSS: the velocity part on its own (rows 3..5), for the fault monitor.
+        core::Matrix<3, 3> sv;
+        core::Vector<3> yv;
+        for (std::size_t i = 0; i < 3; ++i) {
+            yv.a[i] = innovation.a[3 + i];
+            for (std::size_t j = 0; j < 3; ++j) {
+                sv(i, j) = s(3 + i, 3 + j);
+            }
+        }
+        nis_.back().nis_velocity = core::mahalanobis_squared(sv, yv);
+    }
     if (!accept) {
         return;
     }
@@ -274,19 +286,62 @@ void Navigator::step(const interfaces::SensorPacket& packet) {
         }
         return;
     }
+    last_gap_s_ = 0.0;
     if (packet.imu.fresh) {
+        // Gap before this sample (samples lost): bridge it with the last measured
+        // specific force and rate, so the velocity change over the gap is not lost.
+        const double gap = (packet.imu.t_meas_s - packet.imu.dt_s) - t_;
+        if (bridge_gaps_ && have_last_imu_ && gap > 0.5 * packet.imu.dt_s && last_imu_.dt_s > 0.0) {
+            interfaces::ImuSample b;
+            b.t_meas_s = packet.imu.t_meas_s - packet.imu.dt_s;
+            b.dt_s = gap;
+            b.delta_v_B = (gap / last_imu_.dt_s) * last_imu_.delta_v_B;
+            b.delta_theta_B = (gap / last_imu_.dt_s) * last_imu_.delta_theta_B;
+            propagate(b);
+            last_gap_s_ = gap;
+        }
         propagate(packet.imu);
+        last_imu_ = packet.imu;
+        have_last_imu_ = true;
     }
-    if (packet.baro.fresh) {
+    if (packet.baro.fresh && !isolated_[0]) {
         pending_.push_back({Pending::Kind::Baro, packet.baro.t_meas_s, packet.baro.value, {}, {}});
     }
-    if (packet.altimeter.fresh && packet.altimeter.valid) {
+    if (packet.altimeter.fresh && packet.altimeter.valid && !isolated_[1]) {
         pending_.push_back({Pending::Kind::Altimeter, packet.altimeter.t_meas_s, packet.altimeter.value, {}, {}});
     }
-    if (packet.gnss.fresh) {
+    if (packet.gnss.fresh && !isolated_[2]) {
         pending_.push_back({Pending::Kind::Gnss, packet.gnss.t_meas_s, 0.0, packet.gnss.r_L, packet.gnss.v_L});
     }
     process_due();
+}
+
+void Navigator::reset_position_velocity(const core::Vec3& r_L, const core::Vec3& v_L, double sigma_h_m,
+                                        double sigma_v_m, double sigma_vel_m_s) {
+    x_.r_L = r_L;
+    x_.v_L = v_L;
+    // Every correlation is dropped (they described the diverged estimate). Attitude
+    // and IMU biases go back to their initial (pad) uncertainty, so the filter can
+    // re-learn them: a growing IMU error is the usual cause of the divergence.
+    StateMatrix d{};
+    for (std::size_t i = 0; i < kN; ++i) {
+        d(i, i) = p_(i, i);
+    }
+    p_ = d;
+    p_.set_block3(kTh, kTh, Mat3::diagonal(cfg_.init_heading_sigma_rad * cfg_.init_heading_sigma_rad,
+                                            cfg_.init_tilt_sigma_rad * cfg_.init_tilt_sigma_rad,
+                                            cfg_.init_tilt_sigma_rad * cfg_.init_tilt_sigma_rad));
+    p_.set_block3(kBa, kBa, diag3(cfg_.accel_bias_sigma * cfg_.accel_bias_sigma));
+    p_.set_block3(kBg, kBg, diag3(cfg_.gyro_bias_sigma * cfg_.gyro_bias_sigma));
+    p_(0, 0) = sigma_h_m * sigma_h_m;
+    p_(1, 1) = sigma_h_m * sigma_h_m;
+    p_(2, 2) = sigma_v_m * sigma_v_m;
+    for (std::size_t i = 3; i < 6; ++i) {
+        p_(i, i) = sigma_vel_m_s * sigma_vel_m_s;
+    }
+    pending_.clear();
+    history_.clear();
+    history_.push_back({t_, x_, StateMatrix::identity()});
 }
 
 interfaces::NavTelemetry Navigator::telemetry() const {

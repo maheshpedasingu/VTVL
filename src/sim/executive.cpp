@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <exception>
+#include <limits>
+#include <string>
 #include <numbers>
 #include <utility>
 
@@ -31,6 +34,42 @@ world::VehicleState rk4(const world::VehicleState& y, const world::DynamicsConte
     return out;
 }
 
+// Phase 8c: what a sensor fault does to the packet the flight computer receives.
+void inject_packet_fault(const FaultSpec& f, double t, interfaces::SensorPacket& p) {
+    constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+    const std::string& s = f.sensor;
+    switch (f.type) {
+        case FaultType::SensorDropout:
+            if (s == "imu") { p.imu.fresh = false; }
+            if (s == "baro") { p.baro.fresh = false; }
+            if (s == "altimeter") { p.altimeter.fresh = false; }
+            if (s == "gnss") { p.gnss.fresh = false; }
+            break;
+        case FaultType::SensorBias:
+            if (s == "gnss" && p.gnss.fresh) { p.gnss.r_L += f.vector; }
+            if (s == "baro" && p.baro.fresh) { p.baro.value += f.magnitude + f.rate * (t - f.start_s); }
+            if (s == "altimeter" && p.altimeter.fresh && p.altimeter.valid) { p.altimeter.value += f.magnitude; }
+            if (s == "imu_accel" && p.imu.fresh) { p.imu.delta_v_B += p.imu.dt_s * f.vector; }
+            if (s == "imu_gyro" && p.imu.fresh) { p.imu.delta_theta_B += p.imu.dt_s * f.vector; }
+            break;
+        case FaultType::SensorNan:
+            if (s == "imu" && p.imu.fresh) { p.imu.delta_v_B.x = kNan; }
+            if (s == "baro" && p.baro.fresh) { p.baro.value = kNan; }
+            if (s == "altimeter" && p.altimeter.fresh) { p.altimeter.value = kNan; }
+            if (s == "gnss" && p.gnss.fresh) { p.gnss.r_L.z = kNan; }
+            if (s == "propellant" && p.propellant.fresh) {
+                p.propellant.value = kNan;
+                p.propellant_kg = kNan;
+            }
+            break;
+        case FaultType::LegSwitchSpurious:
+            p.leg_contact = true;
+            break;
+        default:
+            break;
+    }
+}
+
 }  // namespace
 
 namespace {
@@ -50,6 +89,18 @@ NavRecord nav_error(const interfaces::NavTelemetry& n, const world::VehicleState
     // True axial coupling: first column of (I + S) M, minus the unit vector.
     const auto& am = suite.imu_errors().accel_matrix.m;
     e.set_segment3(16, core::Vec3{am[0][0] - 1.0, am[1][0], am[2][0]} - n.accel_axial_coupling);
+    // A corrupted estimate (a fault test without the monitor) has no meaningful NEES.
+    bool finite = true;
+    for (std::size_t i = 0; i < interfaces::kNavStates; ++i) {
+        finite = finite && std::isfinite(e.a[i]);
+        for (std::size_t j = 0; j < interfaces::kNavStates; ++j) {
+            finite = finite && std::isfinite(n.P(i, j));
+        }
+    }
+    if (!finite) {
+        r.nees = r.nees_pos = r.nees_vel = r.nees_att = std::numeric_limits<double>::quiet_NaN();
+        return r;
+    }
     r.nees = core::mahalanobis_squared(n.P, e);
     const auto block = [&](std::size_t i0) {
         core::Matrix<3, 3> p3;
@@ -125,7 +176,8 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     ctx.rcs = &sc.vehicle.rcs;
     ctx.mass_model = &sc.vehicle.mass_model;
     ctx.dry_mass_kg = sc.vehicle.dry_mass_kg;
-    ctx.engine = &sc.vehicle.engine;
+    world::EngineParams engine_live = sc.vehicle.engine;  // the TRUE engine (faults change it)
+    ctx.engine = &engine_live;
     ctx.engine_dynamics = sc.engine_dynamics;
     ctx.legs = &sc.vehicle.legs;
     ctx.wind = &sc.wind;
@@ -166,6 +218,29 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     RunResult res;
     res.apogee_m = y.r_L.z;
     const auto event = [&res](const std::string& name, double t) { res.events.push_back({name, t}); };
+
+    // Phase 8c fault state.
+    bool fault_was_on = false;
+    bool fsw_failed = false;
+    double stuck_angle = 0.0;
+    double slow_demand_pitch = 0.0, slow_demand_yaw = 0.0;
+    std::deque<std::pair<std::int64_t, interfaces::ActuatorCommand>> delayed;
+    const auto delay_ticks = static_cast<std::int64_t>(std::llround(sc.fault.magnitude / h));
+    // A command reaching the actuators: engine command events, then the RCS firing,
+    // whole ticks from now; a request shorter than the valve's minimum on-time does
+    // not open it.
+    const auto apply_command = [&](const interfaces::ActuatorCommand& c, std::int64_t tick, double t) {
+        if (cmd.throttle <= 0.0 && c.throttle > 0.0) {
+            event("ignition_command", t);
+        } else if (cmd.throttle > 0.0 && c.throttle <= 0.0) {
+            event("cutoff_command", t);
+        }
+        cmd = c;
+        const double on = std::abs(cmd.rcs_roll_on_time_s);
+        rcs_ticks = (on + 1e-12 >= sc.vehicle.rcs.min_on_time_s) ? static_cast<std::int64_t>(std::llround(on / h)) : 0;
+        rcs_direction = (cmd.rcs_roll_on_time_s > 0.0) - (cmd.rcs_roll_on_time_s < 0.0);
+        rcs_cycle_start = tick;
+    };
     const auto usable = [&](const world::VehicleState& s) { return std::max(0.0, s.m_kg - m_empty); };
     const auto make_row = [&](std::int64_t tick, double t, const world::VehicleState& s, bool final_row) {
         TelemetryRow r;
@@ -216,43 +291,75 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             sensor_suite.sample(tick, t, y, world::evaluate_forces(y, ctx), kGroundZ, usable(y), measurements);
         }
 
-        // 1. Flight software cycle: sensor packet in, validated command out.
-        if (tick % sc.fsw_period_ticks == 0) {
+        // Phase 8c: faults active this tick (see sim/faults.hpp).
+        const FaultSpec& fault = sc.fault;
+        const bool fault_on = fault.active(t);
+        if (fault.type != FaultType::None && fault_on != fault_was_on) {
+            event(std::string(fault_on ? "fault_injected: " : "fault_removed: ") + fault.type_name +
+                      (fault.sensor.empty() ? "" : " " + fault.sensor) + (fault.axis.empty() ? "" : " " + fault.axis),
+                  t);
+            fault_was_on = fault_on;
+            if (fault_on && fault.type == FaultType::GimbalStuck) {
+                stuck_angle = fault.axis == "pitch" ? y.gimbal_pitch : y.gimbal_yaw;
+            }
+        }
+        engine_live.isp_vacuum_s = (fault_on && fault.type == FaultType::EngineUnderperformance)
+                                       ? sc.vehicle.engine.isp_vacuum_s * fault.magnitude
+                                       : sc.vehicle.engine.isp_vacuum_s;
+
+        // 1. Flight software cycle: sensor packet in, validated command out. With the
+        // "packet_loss" fault the flight computer receives nothing and does not run;
+        // the actuators hold the last command.
+        const bool fsw_cycle = tick % sc.fsw_period_ticks == 0;
+        if (fsw_cycle && !fsw_failed && !(fault_on && fault.type == FaultType::PacketLoss)) {
             interfaces::SensorPacket packet =
                 realistic ? sensor_suite.packet(tick, t)
                           : sensors::measure_ideal(tick, t, y, usable(y),
                                                    (1.0 / y.m_kg) * world::evaluate_forces(y, ctx).force_B);
             packet.leg_contact = switch_closed_tick >= 0 && tick >= switch_closed_tick + switch_delay_ticks;
-            const fsw::FswOutput out = flight_software.step(packet);
-            if (navigation != nullptr && out.nav.valid) {
-                const auto k = static_cast<std::int64_t>(std::llround(out.nav.t_s / h));
-                for (const auto& [tk, state] : truth_history) {
-                    if (tk == k) {
-                        navigation->record(nav_error(out.nav, state, sensor_suite));
-                        break;
+            packet.gimbal_pitch_meas_rad = y.gimbal_pitch;
+            packet.gimbal_yaw_meas_rad = y.gimbal_yaw;
+            if (fault_on) {
+                inject_packet_fault(fault, t, packet);
+            }
+            // A flight-software exception is a crashed flight computer: logged, and from
+            // then on nothing runs; the actuators hold the last command (Phase 8c).
+            fsw::FswOutput out;
+            try {
+                out = flight_software.step(packet);
+            } catch (const std::exception& ex) {
+                fsw_failed = true;
+                event(std::string("flight_software_failed: ") + ex.what(), t);
+            }
+            if (!fsw_failed) {
+                if (navigation != nullptr && out.nav.valid) {
+                    const auto k = static_cast<std::int64_t>(std::llround(out.nav.t_s / h));
+                    for (const auto& [tk, state] : truth_history) {
+                        if (tk == k) {
+                            navigation->record(nav_error(out.nav, state, sensor_suite));
+                            break;
+                        }
                     }
                 }
+                for (const std::string& e : out.events) {
+                    event(e, t);  // guidance transitions, each with its guard (GDN-01)
+                }
+                const fsw::ValidatedCommand v = validator.validate(out.command);
+                if (v.rejected) {
+                    ++res.rejected_commands;
+                    event("command_rejected: " + v.reason, t);
+                }
+                if (fault_on && fault.type == FaultType::CommandDelay) {
+                    delayed.emplace_back(tick + delay_ticks, v.command);  // reaches the actuators later
+                } else {
+                    delayed.clear();
+                    apply_command(v.command, tick, t);
+                }
             }
-            for (const std::string& e : out.events) {
-                event(e, t);  // guidance transitions, each with its guard (GDN-01)
-            }
-            const fsw::ValidatedCommand v = validator.validate(out.command);
-            if (v.rejected) {
-                ++res.rejected_commands;
-                event("command_rejected: " + v.reason, t);
-            }
-            if (cmd.throttle <= 0.0 && v.command.throttle > 0.0) {
-                event("ignition_command", t);
-            } else if (cmd.throttle > 0.0 && v.command.throttle <= 0.0) {
-                event("cutoff_command", t);
-            }
-            cmd = v.command;
-            // RCS firing for this cycle: whole ticks from the start of the cycle; a
-            // request shorter than the valve's minimum on-time does not open it.
-            const double on = std::abs(cmd.rcs_roll_on_time_s);
-            rcs_ticks = (on + 1e-12 >= sc.vehicle.rcs.min_on_time_s) ? static_cast<std::int64_t>(std::llround(on / h)) : 0;
-            rcs_direction = (cmd.rcs_roll_on_time_s > 0.0) - (cmd.rcs_roll_on_time_s < 0.0);
-            rcs_cycle_start = tick;
+        }
+        while (!delayed.empty() && delayed.front().first <= tick) {
+            apply_command(delayed.front().second, tick, t);
+            delayed.pop_front();
         }
 
         // 2. Engine sequencer: command -> mode and throttle target.
@@ -319,6 +426,21 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
 
         ctx.gimbal_pitch_rad = cmd.gimbal_pitch_rad;
         ctx.gimbal_yaw_rad = cmd.gimbal_yaw_rad;
+        if (fault_on && (fault.type == FaultType::GimbalStuck || fault.type == FaultType::GimbalSlow)) {
+            double& c = fault.axis == "pitch" ? ctx.gimbal_pitch_rad : ctx.gimbal_yaw_rad;
+            if (fault.type == FaultType::GimbalStuck) {
+                c = stuck_angle;  // the actuator no longer moves
+            } else {
+                // A slow actuator: its demand moves at most magnitude x the rate limit.
+                const double step = fault.magnitude * sc.vehicle.engine.gimbal_rate_limit_rad_s * h;
+                double& d = fault.axis == "pitch" ? slow_demand_pitch : slow_demand_yaw;
+                d += std::clamp(c - d, -step, step);
+                c = d;
+            }
+        } else {
+            slow_demand_pitch = y.gimbal_pitch;
+            slow_demand_yaw = y.gimbal_yaw;
+        }
         if (sc.engine_dynamics == world::EngineDynamics::Instant) {
             y.gimbal_pitch = cmd.gimbal_pitch_rad;  // ideal gimbal: no lag
             y.gimbal_yaw = cmd.gimbal_yaw_rad;
@@ -504,6 +626,30 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
                                     world::gravity_L(sc.gravity, y.r_L), h);
         }
     }
+}
+
+FaultSummary summarize_faults(const FaultSpec& fault, const std::vector<SimEvent>& events) {
+    FaultSummary f;
+    f.injected = fault.type != FaultType::None;
+    f.type = fault.type_name;
+    f.start_s = f.injected ? fault.start_s : -1.0;
+    f.end_s = fault.end_s();
+    const std::string det = "fault_detected: ";
+    const std::string resp = "fault_response: ";
+    for (const SimEvent& e : events) {
+        if (e.name.rfind(det, 0) == 0) {
+            if (!f.injected || e.t_s < fault.start_s - 1e-9) {
+                ++f.false_alarms;
+            } else if (!f.detected) {
+                f.detected = true;
+                f.detection_t_s = e.t_s;
+                f.classification = e.name.substr(det.size());
+            }
+        } else if (e.name.rfind(resp, 0) == 0 && f.injected && e.t_s >= fault.start_s - 1e-9) {
+            f.responses.push_back(e.name.substr(resp.size()));
+        }
+    }
+    return f;
 }
 
 }  // namespace vtvl::sim

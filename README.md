@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.8-dev, Phase 8b)
+## Status (v0.8-dev, Phase 8c)
 
 | Area | Status |
 | --- | --- |
@@ -23,6 +23,7 @@ no parameter is taken from any real vehicle.
 | Landing guidance: landing-burn ignition from a predicted required deceleration, profile tracking with integral, return to the pad, slow terminal descent, cutoff on leg touchdown switches | Implemented, unit-tested; 30/30 realistic Monte Carlo landings within the touchdown limits (miss <= 1.2 m), and with +/-30 % drag and +/-10 % Isp errors |
 | Wind: sheared mean wind, turbulence, gusts; cross-flow drag; engine kept lit in flight so the gimbal keeps authority | Implemented, unit-tested (accepted with conditions, P8-01 to P8-04); lands within limits in 6 m/s wind with turbulence and a gust (20/20, also with the cross-flow coefficient 0.5x to 2x), 9 m/s 20/20 at the placeholder coefficient only. **Software-tested, not physically validated:** the cross-flow coefficient is a placeholder; no engine thermal model |
 | Collision geometry: feet, engine/nozzle and body; structure contact is a crash | Implemented, unit-tested (C4.1). Placeholder shapes |
+| Fault injection (sensor dropout, bias, NaN; engine underperformance; gimbal stuck/slow; command delay; packet loss; spurious leg switch; corrupted estimate) and a flight-software fault monitor with responses | Implemented, unit-tested; every injected fault detected and classified (26 cases x 10 flights), no false alarm in 110 fault-free flights; the responses save 8 fault cases that are lost without them. Not tolerated: IMU loss, gimbal faults, 200 ms command delay (no redundancy) |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Software tests and physical-model validation are separate: every result here is from the model,
@@ -78,6 +79,11 @@ python python\scripts\control_margins.py --out runs\margins   # margin table, Bo
 
 # The same in wind (Phase 8a); telemetry has the wind at the vehicle (wind_x_m_s ...)
 .\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing_wind.toml --out runs\wind
+
+# A fault and the flight software's response (Phase 8c); see "fault" in run.json
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing_engine_fault.toml --out runs\fault
+# Every fault case, monitor on and off (prints the results table)
+cd python; python -m vtvl.fault_campaign ..\build\windows-msvc\Release\vtvl_sim.exe 10; cd ..
 ```
 
 Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the

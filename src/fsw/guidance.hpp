@@ -16,6 +16,7 @@
 //   Descent      -> LandingBurn    predicted required deceleration >= design value
 //   LandingBurn  -> TerminalDescent  estimated foot height <= terminal height
 //   LandingBurn, TerminalDescent -> Landed   leg touchdown switches closed (cutoff)
+//   TerminalDescent -> Landed      (switches failed, Phase 8c) descent arrested near the ground
 //
 // Landing (Phase 7b, model M-16; enabled by GuidanceConfig::landing.enabled):
 //   h = z - (x_cm - x_foot)                      estimated height of the feet
@@ -54,6 +55,7 @@
 // attitude motion after cutoff, wind (none in the simulation yet).
 #pragma once
 
+#include <algorithm>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -163,6 +165,10 @@ struct GuidanceInput {
     core::Quaternion q_LB{};
     double usable_propellant_kg{0.0};
     bool leg_contact{false};
+    // Phase 8c: the leg switches were found implausible (closed high above the ground)
+    // and are ignored; touchdown is then inferred from the arrested descent: below
+    // 0.5 m (estimated feet height) in the terminal phase, |v_z| < 0.25 m/s for 0.1 s.
+    bool leg_switch_failed{false};
 };
 
 struct GuidanceOutput {
@@ -193,12 +199,28 @@ public:
     [[nodiscard]] double start_lead_time() const;
     [[nodiscard]] double min_thrust_accel(double mass_kg) const;  // minimum-throttle thrust / m
 
+    // Fault response (Phase 8c): the engine delivers k times its design thrust per unit
+    // of propellant (k from the fault monitor's thrust estimate). Scales the effective
+    // exhaust velocity used everywhere guidance models the engine (predictor, design
+    // deceleration, minimum thrust, throttle from thrust).
+    // The landing profile is re-planned for the weaker engine: the design throttle rises
+    // to keep the design deceleration (capped at 90 % of full throttle, which keeps a
+    // margin for the feedback); without it the design deceleration of a 20 % weaker
+    // engine is about zero and the profile meaningless.
+    void set_thrust_scale(double k) {
+        cfg_.model.isp_vacuum_s = isp_design_s_ * k;
+        cfg_.landing.design_throttle = std::min(design_throttle_ / k, 0.9 * cfg_.landing.throttle_max);
+    }
+    [[nodiscard]] double thrust_scale() const { return cfg_.model.isp_vacuum_s / isp_design_s_; }
+
 private:
     void go(interfaces::FlightPhase to, const std::string& guard, GuidanceOutput& out);
     void landing_command(const GuidanceInput& in, GuidanceOutput& out);
     [[nodiscard]] double tilt_reference(double t) const;
 
     GuidanceConfig cfg_;
+    double isp_design_s_{0.0};
+    double design_throttle_{0.0};
     StdAtmosphere atm_;
     interfaces::FlightPhase phase_{interfaces::FlightPhase::PadHold};
     double t_ignition_{0.0};
@@ -208,6 +230,8 @@ private:
     double vz_integral_{0.0};  // landing: integral of the vertical speed error (as an acceleration)
     double burn_start_t_{-1.0};
     bool throttle_saturated_{false};
+    double arrested_s_{0.0};   // Phase 8c: time the descent has been arrested near the ground
+    double last_step_t_{0.0};
 };
 
 }  // namespace vtvl::fsw

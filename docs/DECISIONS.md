@@ -193,3 +193,30 @@ fixed code. With real turbulence: 9 m/s 20/20 (8a: 19/20), 12 m/s 0/20 (8a: 1/20
 | P8-05 | Lit-coast throttle | Raise the minimum throttle by 1/cos of the ESTIMATED tilt of the body axis (navigation attitude; cosine floored at the 15 deg landing tilt limit) instead of the commanded tilt | Keep the commanded tilt; command the attitude more slowly | C2.6 check: right after the ascent cutoff the vehicle turns toward the new reference for a few seconds, and sizing on the command left the vertical thrust 2.2 % short (apogee about 1.3 m lower). Now within 1 %; overshoots up to 0.9 % because the estimate leads the thrust response |
 | P8-06 | Collision geometry | Feet + two coaxial frusta (engine/nozzle, body), PLACEHOLDER shapes in `[collision]`; any structure contact is a crash | Keep feet + nose tip; a detailed mesh | Required by C4.1. The frusta give the exact lowest point in closed form. **Open design question:** the nozzle exit is 0.2 m above the feet but the leg stroke is 0.35 m, so a hard landing hits the nozzle before the legs bottom out. Options: longer legs (feet lower), a shorter stroke, or accept it as a crash criterion |
 
+## 2026-11-22 - Phase 8c decisions: fault injection (Proposed, need review)
+
+Directive section 15. Software tests and physical validation are kept apart as in Phase 8b (G2):
+the results in MATHEMATICAL_MODEL.md section 19 are about this model, with placeholder fault sizes
+and thresholds.
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P8-07 | Fault injection | One fault per scenario (`[fault]`), injected on the world side of the flight-computer boundary (sensor packets, engine, gimbal, command path, packet delivery). Estimator divergence by a flagged test hook inside the flight software (`nav_corruption`), recorded in run.json. New sensor: gimbal position readback (exact) | Several faults per run; inject inside the flight software | One fault gives a clean cause-and-effect record; combined faults can come later. Outside injection keeps the flight software unaware of the test. A diverged estimator cannot be produced from outside on demand, hence the hook |
+| P8-08 | Fault monitor checks and thresholds | Numerical screen; dropout after 3 sample periods; innovation streaks (GNSS 3, barometer 5, altimeter 5) with cross-sensor agreement and a separate GNSS velocity test; engine thrust ratio < 0.92 for 0.5 s (0.5 s filter); gimbal 0.5 deg for 0.2 s; leg switch closed > 1 m up | Chi-square tests over windows; a bank of filters (one per sensor subset); analytical redundancy for the IMU | Simple, explainable, and enough to classify every injected fault but command latency. Thresholds set against 110 fault-free flights (no false alarm) |
+| P8-09 | Responses | Isolate an inconsistent sensor (for good); reset position/velocity to GNSS and re-open attitude and IMU-bias uncertainty on divergence (at most 3 times); bridge IMU gaps with the last sample; rescale guidance's engine model and re-plan the landing (design throttle / k, at most 0.9); ignore implausible leg switches and take touchdown from the arrested descent; no response for gimbal or IMU loss (no redundancy) | Re-admit isolated sensors; abort on detection | Each response measured with the monitor on and off (section 19): they save every flight in 8 fault cases that are lost without them. Aborting a hop vehicle in flight is not a safe state |
+| P8-10 | Flight-software exception | The executive catches it: event `flight_software_failed`, the flight computer stops, the actuators hold the last command | Let the simulation abort | A crashed flight computer is a mission outcome to record, not a simulator error. Found when a NaN IMU sample (monitor off) made the filter throw |
+| P8-11 | Guidance fixes | Design deceleration floored at 0.2 m/s^2; tilt limit re-applied after the slew limit | - | Found by the campaign: a NaN landing profile commanded an 85 deg tilt; the slew limit could carry a command past the tilt limit when the vertical thrust dropped (a Phase 7b bug) |
+
+### Findings (2026-11-22)
+
+- **Not tolerated on this vehicle**, though detected: loss of the only IMU; a stuck or slow gimbal
+  axis (one actuator per axis); commands 200 ms late; a 20 % weak engine from launch (lands at
+  1.2-1.3 m/s sideways, limit 1.0). Redundancy (a second IMU, a redundant gimbal actuator) is a
+  vehicle design question for the user.
+- **Ambiguities the monitor cannot resolve:** command latency is reported as "actuator_degraded";
+  horizontal estimator drift with consistent GNSS velocity looks like a GNSS position fault (GNSS is
+  the only absolute horizontal sensor); a leg switch failing closed in the last metre looks like
+  touchdown.
+- Engine 10 % weak (true dispersion, not an injected fault) is detected as underperformance in every
+  flight, correctly; the landing stays within limits.
+
