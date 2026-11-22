@@ -13,7 +13,26 @@
 //                                  predicted apogee >= target_apogee   (cutoff)
 //                                  or usable propellant <= reserve     (cutoff)
 //   Coast        -> Descent        estimated vertical speed < 0 (apogee passed)
+//   Descent      -> LandingBurn    predicted required deceleration >= design value
+//   LandingBurn  -> TerminalDescent  estimated foot height <= terminal height
+//   LandingBurn, TerminalDescent -> Landed   leg touchdown switches closed (cutoff)
 //
+// Landing (Phase 7b, model M-16; enabled by GuidanceConfig::landing.enabled):
+//   h = z - (x_cm - x_foot)                      estimated height of the feet
+//   a_d = (eta_d mdot_max c - p0 A_e) / m - g     design deceleration (throttle eta_d)
+//   v_ref(h) = -sqrt(v_f^2 + 2 a_d (h - h_f))      vertical profile (h > h_f)
+//   Ignition: free-fall the estimate over the engine's start lead time t_L
+//     (ignition delay + ramp to eta_d), then ignite when v'^2 / (2 (h' - h_f)) >= a_d.
+//   Vertical:  a_z = a_d clamp(v_z / v_ref, 0, 2) + K_v (v_ref - v_z) + K_i int (v_ref - v_z) dt
+//              (terminal: v_ref = -v_f, no feed-forward)
+//              (feed-forward tapered to 0 over the last s_t metres before the gate)
+//   Horizontal (to the site, zero velocity): a_h = -K_p (r - r_s) - K_d v,
+//     K_p = 0.25 /s^2, K_d = 1.0 /s (0.5 rad/s, critically damped, P7-06),
+//     |a_h| <= (a_z + g) tan(tilt_max)   (tilt_max smaller in the terminal phase),
+//     and the commanded tilt changes at most tilt_slew per second.
+//   Thrust: f = (a_h, a_z + g); throttle eta = (m |f| + p A_e) / (mdot_max c),
+//     clamped to the engine's range; the reference attitude points body x along f
+//     (smallest rotation from upright, so no roll is commanded).
 // Pitch program (GDN-02): vertical until pitch_start_altitude, then the reference
 // tilts from the vertical toward azimuth psi (from local x toward local y) at
 // pitch_rate up to pitch_angle, and holds it:
@@ -85,6 +104,28 @@ struct ApogeePrediction {
 [[nodiscard]] ApogeePrediction predict_apogee(const PredictorInput& in, const PredictorModel& m,
                                               const StdAtmosphere& atm);
 
+// Landing (Phase 7b). Values are mission/design parameters from the scenario.
+struct LandingConfig {
+    bool enabled{false};
+    double site_x_m{0.0};
+    double site_y_m{0.0};
+    double design_throttle{0.7};       // eta_d: sets the design deceleration
+    double terminal_height_m{3.0};     // h_f (feet above the ground)
+    double terminal_speed_m_s{0.8};    // v_f
+    double vertical_gain_per_s{1.5};   // K_v
+    double vertical_integral_per_s2{0.4};  // K_i: removes a steady thrust error
+    double vertical_integral_limit_m_s2{3.0};
+    double max_tilt_rad{0.26};         // during the burn
+    double terminal_max_tilt_rad{0.05};
+    double tilt_slew_rad_s{0.26};      // reference tilt changes at most this fast (15 deg/s)
+    double hold_kp_per_s2{0.25};       // horizontal PD (burn and terminal phase)
+    double hold_kd_per_s{1.0};
+    double foot_x_m{0.0};              // design data: structural station of the feet
+    double ignition_delay_s{0.0};      // design data (engine)
+    double throttle_min{0.4};
+    double throttle_max{1.0};
+};
+
 struct GuidanceConfig {
     double ignition_time_s{0.0};
     double throttle{1.0};
@@ -101,6 +142,7 @@ struct GuidanceConfig {
     double predictor_gate_fraction{0.7};
     PredictorModel model;
     VehicleTable table;
+    LandingConfig landing;
 };
 
 struct GuidanceInput {
@@ -110,6 +152,7 @@ struct GuidanceInput {
     core::Vec3 v_L{};
     core::Quaternion q_LB{};
     double usable_propellant_kg{0.0};
+    bool leg_contact{false};
 };
 
 struct GuidanceOutput {
@@ -119,6 +162,7 @@ struct GuidanceOutput {
     core::Vec3 w_B_ref{};
     bool attitude_control{false};
     double predicted_apogee_m{-1.0};  // < 0: not computed this cycle
+    core::Vec3 accel_cmd_L{};         // landing: commanded acceleration (without gravity)
     std::vector<std::string> events;  // transitions taken this cycle, with their guards
 };
 
@@ -133,8 +177,14 @@ public:
     [[nodiscard]] interfaces::FlightPhase phase() const { return phase_; }
     [[nodiscard]] const GuidanceConfig& config() const { return cfg_; }
 
+    // Landing helpers (public for unit tests).
+    [[nodiscard]] double design_deceleration(double mass_kg) const;
+    [[nodiscard]] double foot_height(double z, double usable_propellant_kg) const;
+    [[nodiscard]] double start_lead_time() const;
+
 private:
     void go(interfaces::FlightPhase to, const std::string& guard, GuidanceOutput& out);
+    void landing_command(const GuidanceInput& in, GuidanceOutput& out);
     [[nodiscard]] double tilt_reference(double t) const;
 
     GuidanceConfig cfg_;
@@ -143,6 +193,10 @@ private:
     double t_ignition_{0.0};
     double t_pitch_start_{0.0};
     bool nav_wait_logged_{false};
+    double last_ax_{0.0}, last_ay_{0.0}, last_cmd_t_{-1.0};  // landing: slewed horizontal command
+    double vz_integral_{0.0};  // landing: integral of the vertical speed error (as an acceleration)
+    double burn_start_t_{-1.0};
+    bool throttle_saturated_{false};
 };
 
 }  // namespace vtvl::fsw

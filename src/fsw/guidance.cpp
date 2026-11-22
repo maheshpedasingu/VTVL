@@ -113,6 +113,9 @@ const char* phase_name(interfaces::FlightPhase p) {
         case FlightPhase::PoweredAscent: return "PoweredAscent";
         case FlightPhase::Descent: return "Descent";
         case FlightPhase::Abort: return "Abort";
+        case FlightPhase::LandingBurn: return "LandingBurn";
+        case FlightPhase::TerminalDescent: return "TerminalDescent";
+        case FlightPhase::Landed: return "Landed";
     }
     return "Unknown";
 }
@@ -206,21 +209,172 @@ GuidanceOutput HopGuidance::step(const GuidanceInput& in) {
            out);
     }
 
+    // ---- Landing transitions (Phase 7b).
+    const LandingConfig& L = cfg_.landing;
+    if (L.enabled && in.valid) {
+        const double h = foot_height(in.r_L.z, in.usable_propellant_kg);
+        if (phase_ == FlightPhase::Descent) {
+            // Free-fall the estimate over the start lead time, then ask whether the
+            // design deceleration is now needed to stop at h_f with speed v_f.
+            const double tl = start_lead_time();
+            const double vz1 = in.v_L.z - g * tl;
+            const double h1 = h + in.v_L.z * tl - 0.5 * g * tl * tl;
+            const double a_d = design_deceleration(cfg_.table.at(in.usable_propellant_kg).mass_kg);
+            const double span = h1 - L.terminal_height_m;
+            const double v2 = vz1 * vz1 - L.terminal_speed_m_s * L.terminal_speed_m_s;
+            const double a_req = span > 0.0 ? v2 / (2.0 * span) : 1e9;
+            if (a_req >= a_d) {
+                go(FlightPhase::LandingBurn,
+                   fmt("required deceleration %.3f m/s^2 >= design %.3f m/s^2 (ignition)", a_req, a_d), out);
+                // The horizontal command starts from zero (upright) and slews from there.
+                last_ax_ = last_ay_ = 0.0;
+                last_cmd_t_ = t;
+            }
+        }
+        if (phase_ == FlightPhase::LandingBurn && h <= L.terminal_height_m) {
+            go(FlightPhase::TerminalDescent,
+               fmt("foot height %.3f m <= terminal height %.3f m", h, L.terminal_height_m), out);
+        }
+    }
+    if (L.enabled && in.leg_contact &&
+        (phase_ == FlightPhase::LandingBurn || phase_ == FlightPhase::TerminalDescent ||
+         phase_ == FlightPhase::Descent)) {
+        go(FlightPhase::Landed,
+           fmt("leg touchdown switches closed, estimated foot height %.3f m, vertical speed %.3f m/s (cutoff)",
+               foot_height(in.r_L.z, in.usable_propellant_kg), in.v_L.z),
+           out);
+    }
+
     // ---- Outputs of the current phase.
     out.phase = phase_;
     const bool engine_on = phase_ == FlightPhase::Ignition || phase_ == FlightPhase::VerticalRise ||
-                           phase_ == FlightPhase::PitchOver || phase_ == FlightPhase::PoweredAscent;
+                           phase_ == FlightPhase::PitchOver || phase_ == FlightPhase::PoweredAscent ||
+                           phase_ == FlightPhase::LandingBurn || phase_ == FlightPhase::TerminalDescent;
     out.throttle = engine_on ? cfg_.throttle : 0.0;
     out.attitude_control = phase_ == FlightPhase::VerticalRise || phase_ == FlightPhase::PitchOver ||
                            phase_ == FlightPhase::PoweredAscent || phase_ == FlightPhase::Coast ||
-                           phase_ == FlightPhase::Descent;
+                           phase_ == FlightPhase::Descent || phase_ == FlightPhase::LandingBurn ||
+                           phase_ == FlightPhase::TerminalDescent;
     const double phi = tilt_reference(t);
     const core::Vec3 axis{-std::sin(cfg_.pitch_azimuth_rad), std::cos(cfg_.pitch_azimuth_rad), 0.0};
     out.q_LB_ref = core::from_axis_angle(axis, phi) * fsw_upright_attitude();
     if (phase_ == FlightPhase::PitchOver && phi < cfg_.pitch_angle_rad) {
         out.w_B_ref = cfg_.pitch_rate_rad_s * core::inverse_rotate(out.q_LB_ref, axis);
     }
+    if ((phase_ == FlightPhase::LandingBurn || phase_ == FlightPhase::TerminalDescent) && in.valid) {
+        landing_command(in, out);
+    }
     return out;
+}
+
+double HopGuidance::design_deceleration(double mass_kg) const {
+    const auto& m = cfg_.model;
+    const double thrust = cfg_.landing.design_throttle * m.mass_flow_max_kg_s * m.isp_vacuum_s * kG0 -
+                          atm_.at(0.0).pressure_pa * m.nozzle_exit_area_m2;
+    return thrust / mass_kg - m.gravity_m_s2;
+}
+
+double HopGuidance::foot_height(double z, double usable_propellant_kg) const {
+    return z - (cfg_.table.at(usable_propellant_kg).x_cm_m - cfg_.landing.foot_x_m);
+}
+
+double HopGuidance::start_lead_time() const {
+    // Ignition delay, then the slew-limited ramp from 0 to the design throttle.
+    return cfg_.landing.ignition_delay_s + cfg_.landing.design_throttle / cfg_.model.throttle_slew_rate_per_s;
+}
+
+void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) {
+    using interfaces::FlightPhase;
+    const LandingConfig& L = cfg_.landing;
+    const auto& m = cfg_.model;
+    const double g = m.gravity_m_s2;
+    const double mass = cfg_.table.at(in.usable_propellant_kg).mass_kg;
+    const double a_d = design_deceleration(mass);
+    const double h = foot_height(in.r_L.z, in.usable_propellant_kg);
+    const bool terminal = phase_ == FlightPhase::TerminalDescent;
+
+    // Vertical channel. The integral removes a steady error in the flight software's
+    // thrust model (an engine a few percent weaker or stronger than its design data).
+    const double dt_cmd = last_cmd_t_ >= 0.0 ? std::max(0.0, in.t_s - last_cmd_t_) : 0.0;
+    double a_z = 0.0;
+    double v_err = 0.0;
+    if (terminal) {
+        v_err = -L.terminal_speed_m_s - in.v_L.z;
+        a_z = L.vertical_gain_per_s * v_err;
+    } else {
+        const double span = std::max(0.0, h - L.terminal_height_m);
+        const double v_ref = -std::sqrt(L.terminal_speed_m_s * L.terminal_speed_m_s + 2.0 * a_d * span);
+        // Feed-forward, tapered over the last s_t metres before the gate: the throttle
+        // needs t_r = (eta_d - eta_min) / slew to come down to hover, and over that
+        // time the profile would otherwise overshoot the terminal speed (P7-06).
+        const double t_r = (L.design_throttle - L.throttle_min) / m.throttle_slew_rate_per_s;
+        const double s_t = 0.5 * a_d * t_r * t_r + L.terminal_speed_m_s * t_r;
+        const double taper = std::clamp(span / s_t, 0.0, 1.0);
+        const double ff = taper * a_d * std::clamp(in.v_L.z / v_ref, 0.0, 2.0);
+        v_err = v_ref - in.v_L.z;
+        a_z = ff + L.vertical_gain_per_s * v_err;
+    }
+
+    // Integrate only while the throttle is not saturated (anti-windup) and after the
+    // engine's start lead time (before that the thrust is still coming up).
+    if (burn_start_t_ < 0.0) {
+        burn_start_t_ = in.t_s;
+    }
+    if (!throttle_saturated_ && in.t_s - burn_start_t_ >= start_lead_time()) {
+        vz_integral_ = std::clamp(vz_integral_ + L.vertical_integral_per_s2 * v_err * dt_cmd,
+                                  -L.vertical_integral_limit_m_s2, L.vertical_integral_limit_m_s2);
+    }
+    a_z += vz_integral_;
+
+    // Horizontal channel: to the site with zero horizontal velocity. A PD law whose
+    // bandwidth (0.5 rad/s) sits an order of magnitude below the attitude loop's
+    // (about 6 rad/s), so the attitude loop can be treated as a fast actuator (P7-06).
+    const double ex = in.r_L.x - L.site_x_m;
+    const double ey = in.r_L.y - L.site_y_m;
+    double ax = -L.hold_kp_per_s2 * ex - L.hold_kd_per_s * in.v_L.x;
+    double ay = -L.hold_kp_per_s2 * ey - L.hold_kd_per_s * in.v_L.y;
+    const double f_z = std::max(0.1 * g, a_z + g);  // never command thrust downward
+    const double tilt_max = terminal ? L.terminal_max_tilt_rad : L.max_tilt_rad;
+    const double a_h_max = f_z * std::tan(tilt_max);
+    const double a_h = std::hypot(ax, ay);
+    if (a_h > a_h_max) {
+        ax *= a_h_max / a_h;
+        ay *= a_h_max / a_h;
+    }
+    // Slew the horizontal command so the reference tilt moves at most tilt_slew_rad_s
+    // (a 30 deg reversal takes 2 s: the attitude loop follows without saturating).
+    if (last_cmd_t_ >= 0.0) {
+        const double dt = std::max(0.0, in.t_s - last_cmd_t_);
+        const double max_step = f_z * std::tan(L.tilt_slew_rad_s * dt);
+        const double dx = ax - last_ax_;
+        const double dy = ay - last_ay_;
+        const double step = std::hypot(dx, dy);
+        if (step > max_step) {
+            ax = last_ax_ + dx * max_step / step;
+            ay = last_ay_ + dy * max_step / step;
+        }
+    }
+    last_ax_ = ax;
+    last_ay_ = ay;
+    last_cmd_t_ = in.t_s;
+    out.accel_cmd_L = {ax, ay, f_z - g};
+
+    // Thrust magnitude -> throttle (the flight software's engine model, ground pressure).
+    const core::Vec3 f{ax, ay, f_z};
+    const double fn = core::norm(f);
+    const double p_amb = atm_.at(std::max(0.0, in.r_L.z)).pressure_pa;
+    const double eta = (mass * fn + p_amb * m.nozzle_exit_area_m2) / (m.mass_flow_max_kg_s * m.isp_vacuum_s * kG0);
+    out.throttle = std::clamp(eta, L.throttle_min, L.throttle_max);
+    throttle_saturated_ = out.throttle != eta;
+
+    // Point body x along f: the smallest rotation from upright (no roll commanded).
+    const core::Vec3 fhat = (1.0 / fn) * f;
+    const core::Vec3 axis{-fhat.y, fhat.x, 0.0};  // e_z x fhat
+    const double s = core::norm(axis);
+    const double tilt = std::atan2(s, fhat.z);
+    out.q_LB_ref = (s > 1e-12 ? core::from_axis_angle((1.0 / s) * axis, tilt) : core::Quaternion{}) *
+                   fsw_upright_attitude();
+    out.w_B_ref = {};
 }
 
 }  // namespace vtvl::fsw

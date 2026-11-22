@@ -70,6 +70,10 @@ struct SensorPacket {
     GnssSample gnss;
     ScalarSample propellant;  // usable propellant gauge [kg]
     AlignmentSample alignment;
+    // Leg touchdown switches (Phase 7b): closed (and latched) once any leg has been
+    // compressed past the switch threshold, after the switch delay. A real sensor:
+    // present in both sensor modes.
+    bool leg_contact{false};
 
     // Ideal test-mode sensor ONLY (from_truth == true): ground truth copied in.
     // Requires the scenario flag truth_access = true (requirement FSW-02).
@@ -84,7 +88,8 @@ struct SensorPacket {
 
 // Flight phases reported by the flight software (for telemetry only).
 // Flight phases. 0-2: the open-loop programs (Phases 2-6b). 3-8: guided flight
-// (Phase 6c, GDN-01): Coast means engine cut off and still rising.
+// (Phase 6c, GDN-01): Coast means engine cut off and still rising. 9-11: landing
+// (Phase 7b).
 enum class FlightPhase : int {
     PadHold = 0,
     Burn = 1,
@@ -95,6 +100,9 @@ enum class FlightPhase : int {
     PoweredAscent = 6,  // holding the programmed tilt, engine on
     Descent = 7,        // past apogee
     Abort = 8,          // engine off, attitude control off
+    LandingBurn = 9,    // Phase 7b: engine on, following the deceleration profile
+    TerminalDescent = 10,  // constant slow descent over the last metres
+    Landed = 11,        // leg switches closed: engine cut off, control off
 };
 
 // Navigation telemetry: the flight software's estimate, sent down for logging

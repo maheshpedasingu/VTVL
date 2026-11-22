@@ -14,6 +14,16 @@
 //   alpha   = -Kp theta_e - Kd (w_hat - w_ref)    per axis, Kp = wn^2, Kd = 2 zeta wn
 //   M_cmd   = J_hat alpha                         J_hat from the vehicle table
 //
+// Large errors (Phase 7b, P7-07). Written as a rate loop,
+//   alpha = Kd (w_c + w_ref - w_hat),   w_c = -(Kp/Kd) theta_e,
+// which is the same law. When the error is large, |w_c| is limited (keeping its
+// direction, pitch and yaw together) to sqrt(2 beta alpha_max |theta_e|): the rate
+// from which the available angular acceleration alpha_max (beta of it) can still
+// stop the vehicle at the reference. alpha_max = T_hat x_cm sin(gimbal limit) / J_t
+// for pitch/yaw and M_rcs / J_roll for roll. Small errors are untouched (the
+// linear margins of CTL-02 still apply); without it a 45 deg error saturates the
+// gimbal and the vehicle overshoots into a growing oscillation.
+//
 // The gains come from the linearised single-axis model J theta'' = M (the margin
 // analysis in python/scripts/control_margins.py adds the actuator lag, the
 // computation and sampling delay and the aerodynamic moment, at five flight
@@ -50,6 +60,9 @@ struct AttitudeSetpoint {
     core::Vec3 w_B_ref{};         // reference body rate [rad/s]
     double throttle{0.0};
     bool engaged{false};          // false: gimbal centred, RCS off
+    // The engine may be producing thrust: commanded on, or still in its tail-off
+    // after a cutoff (Phase 7b). Only then is the gimbal given authority.
+    bool thrust_expected{false};
 };
 
 // What control needs from navigation (and the latest IMU sample).
@@ -72,6 +85,12 @@ struct AttitudeControlConfig {
     double gimbal_step_per_cycle_rad{0.0};  // rate limit x period (slightly reduced)
     double rcs_roll_moment_n_m{0.0};        // full-on roll moment, 2 F arm
     double rcs_min_on_time_s{0.0};
+    // Large errors (Phase 7b): the commanded rate toward the reference is limited to
+    // what the actuator can stop, sqrt(2 beta alpha_max |e|), beta = braking_fraction.
+    double braking_fraction{0.25};
+    // Engine design data, for the tail-off window (filled by the loader).
+    double throttle_slew_rate_per_s{0.0};
+    double throttle_time_constant_s{0.0};
     VehicleTable table;
 };
 
@@ -121,6 +140,7 @@ private:
     double last_p_{0.0};
     double last_y_{0.0};
     ControlTelemetry tel_{};
+    [[nodiscard]] static core::Vec3 limited_rate(const core::Vec3& wc, double e_norm, double alpha_max, double beta);
 };
 
 }  // namespace vtvl::fsw

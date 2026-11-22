@@ -195,7 +195,7 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
             << ", \"horizontal_speed_m_s\": " << num(td.horizontal_speed_m_s) << ", \"tilt_deg\": "
             << num(td.tilt_rad * deg) << ", \"body_rate_deg_s\": " << num(td.body_rate_rad_s * deg)
             << ", \"position_m\": [" << num(td.position_L.x) << ", " << num(td.position_L.y) << ", "
-            << num(td.position_L.z) << "], \"miss_distance_m\": " << num(std::hypot(td.position_L.x, td.position_L.y))
+            << num(td.position_L.z) << "], \"site_m\": [" << num(td.site_L.x) << ", " << num(td.site_L.y) << "], \"miss_distance_m\": " << num(td.miss_distance_m())
             << ", \"max_leg_compression_m\": " << num(td.max_compression_m)
             << ", \"bottomed_out\": " << (td.bottomed_out ? "true" : "false") << ", \"outcome\": \""
             << td.outcome << "\", \"within_limits\": " << (td.within_limits ? "true" : "false") << "},\n";

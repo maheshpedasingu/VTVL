@@ -58,6 +58,12 @@ AllocationOutput allocate(const AllocationInput& in, const AttitudeControlConfig
     return out;
 }
 
+core::Vec3 AttitudeController::limited_rate(const core::Vec3& wc, double e_norm, double alpha_max, double beta) {
+    const double lim = std::sqrt(2.0 * beta * std::max(0.0, alpha_max) * e_norm);
+    const double n = core::norm(wc);
+    return (n > lim && n > 0.0) ? (lim / n) * wc : wc;
+}
+
 AllocationOutput AttitudeController::step(const AttitudeSetpoint& sp, const AttitudeEstimate& est) {
     const VehicleTablePoint vp = cfg_.table.at(est.usable_propellant_kg);
 
@@ -77,7 +83,7 @@ AllocationOutput AttitudeController::step(const AttitudeSetpoint& sp, const Atti
     // Only engine thrust gives gimbal authority. With the engine commanded off the
     // accelerometer still sees drag (falling tail-first it even points along +x_b),
     // which must not be mistaken for thrust.
-    in.thrust_n = (sp.throttle > 0.0) ? thrust_filtered_n_ : 0.0;
+    in.thrust_n = sp.thrust_expected ? thrust_filtered_n_ : 0.0;
     in.x_cm_m = vp.x_cm_m;
     in.last_gimbal_pitch_rad = last_p_;
     in.last_gimbal_yaw_rad = last_y_;
@@ -90,7 +96,14 @@ AllocationOutput AttitudeController::step(const AttitudeSetpoint& sp, const Atti
         const double wr = cfg_.roll_natural_freq_rad_s;
         const double kpr = wr * wr;
         const double kdr = 2.0 * cfg_.roll_damping * wr;
-        const core::Vec3 alpha{-kpr * e.x - kdr * de.x, -kp * e.y - kd * de.y, -kp * e.z - kd * de.z};
+        // Rate loop with the large-error limit (pitch/yaw together, roll separately).
+        const double beta = cfg_.braking_fraction;
+        const double a_py = in.thrust_n * vp.x_cm_m * std::sin(cfg_.gimbal_limit_rad) / vp.j_transverse_kg_m2;
+        const double a_r = cfg_.rcs_roll_moment_n_m / vp.j_roll_kg_m2;
+        const core::Vec3 wc_py = limited_rate({0.0, -(kp / kd) * e.y, -(kp / kd) * e.z}, std::hypot(e.y, e.z), a_py,
+                                              beta);
+        const core::Vec3 wc_r = limited_rate({-(kpr / kdr) * e.x, 0.0, 0.0}, std::abs(e.x), a_r, beta);
+        const core::Vec3 alpha{kdr * (wc_r.x - de.x), kd * (wc_py.y - de.y), kd * (wc_py.z - de.z)};
         tel_.attitude_error_B = e;
         tel_.alpha_cmd_B = alpha;
         tel_.moment_cmd_B = {vp.j_roll_kg_m2 * alpha.x, vp.j_transverse_kg_m2 * alpha.y,

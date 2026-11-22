@@ -195,6 +195,11 @@ friction_coefficient = 0.6
 friction_velocity_m_s = 0.2     # regularised Coulomb friction (see M-15)
 bump_stop_factor = 100.0        # stiffness multiplier past the stroke
 
+# Leg touchdown switches (Phase 7b): close when a leg is compressed 1 cm; latched.
+[leg_switches]
+threshold_m = 0.01
+delay_s = 0.01
+
 # Touchdown limits (LND-01). PROPOSED, hypothetical vehicle (decision P7-03).
 [touchdown_limits]
 max_vertical_speed_m_s = 2.0

@@ -15,6 +15,7 @@
 // Time is the integer tick count; t = tick * tick_us / 1e6, never accumulated.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -80,7 +81,11 @@ struct TouchdownReport {
     double horizontal_speed_m_s{0.0};
     double tilt_rad{0.0};
     double body_rate_rad_s{0.0};       // |w|
-    core::Vec3 position_L{};           // CoM at touchdown; its horizontal part is the miss
+    core::Vec3 position_L{};           // CoM at touchdown
+    core::Vec3 site_L{};               // landing site (the pad, unless the mission names one)
+    [[nodiscard]] double miss_distance_m() const {
+        return std::hypot(position_L.x - site_L.x, position_L.y - site_L.y);
+    }
     double max_compression_m{0.0};     // largest leg compression afterwards (contact runs)
     bool bottomed_out{false};
     std::string outcome;               // "landed", "tipped_over", "not_settled", or "" (no contact model)

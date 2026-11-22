@@ -141,6 +141,7 @@ TEST(Phase6Control, NoThrustOrEngineOffCentresTheGimbal) {
     vtvl::fsw::AttitudeSetpoint sp;
     sp.engaged = true;
     sp.throttle = 1.0;
+    sp.thrust_expected = true;
     sp.q_LB_ref = vtvl::fsw::fsw_upright_attitude();
     vtvl::fsw::AttitudeEstimate est;
     est.q_LB = sp.q_LB_ref * vtvl::core::from_axis_angle(Vec3{0, 1, 0}, 0.02);
@@ -152,6 +153,7 @@ TEST(Phase6Control, NoThrustOrEngineOffCentresTheGimbal) {
     EXPECT_GT(std::abs(ctl.telemetry().allocation.gimbal_pitch_rad), 0.01);
     // Engine commanded off: drag-like specific force is not thrust; gimbal ramps to zero.
     sp.throttle = 0.0;
+    sp.thrust_expected = false;  // past the tail-off (Phase 7b)
     est.specific_force_x_m_s2 = 5.0;
     double g = 1.0;
     for (int i = 0; i < 60; ++i) {

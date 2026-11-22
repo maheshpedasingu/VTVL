@@ -99,6 +99,7 @@ public:
             GuidanceInput gi;
             gi.t_s = packet.t_s;
             gi.usable_propellant_kg = packet.propellant_kg;
+            gi.leg_contact = packet.leg_contact;
             if (packet.from_truth) {
                 gi.valid = packet.valid;
                 gi.r_L = packet.r_L;
@@ -141,6 +142,19 @@ public:
         }
         est.usable_propellant_kg = packet.propellant_kg;
         sp.engaged = flying && have_estimate;
+        // Thrust is expected while commanded, and through the tail-off after a cutoff
+        // (the throttle slews down at a known rate, then decays with the lag).
+        if (sp.throttle > 0.0) {
+            last_throttle_ = sp.throttle;
+            cutoff_t_ = -1.0;
+        } else if (last_throttle_ > 0.0 && cutoff_t_ < 0.0) {
+            cutoff_t_ = packet.t_s;
+        }
+        const auto& cc = options_.control;
+        const double tailoff = cc.throttle_slew_rate_per_s > 0.0
+                                   ? last_throttle_ / cc.throttle_slew_rate_per_s + 5.0 * cc.throttle_time_constant_s
+                                   : 0.0;
+        sp.thrust_expected = sp.throttle > 0.0 || (cutoff_t_ >= 0.0 && packet.t_s - cutoff_t_ < tailoff);
         out.setpoint = sp;
 
         const AllocationOutput a = controller_.step(sp, est);
@@ -167,6 +181,8 @@ private:
     FlightSoftwareOptions options_;
     AttitudeController controller_;
     HopGuidance guidance_;
+    double last_throttle_{0.0};
+    double cutoff_t_{-1.0};
 };
 
 }  // namespace vtvl::fsw

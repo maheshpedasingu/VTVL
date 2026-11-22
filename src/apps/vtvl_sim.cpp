@@ -97,7 +97,9 @@ int main(int argc, char** argv) {
             std::ofstream nis_file(dir / "nis.csv", std::ios::binary);
             std::ofstream err_file(dir / "nees.csv", std::ios::binary);
             std::ofstream runs_file(dir / "runs.csv", std::ios::binary);
-            runs_file << "run,seed,termination,t_end_s,apogee_m,rejected_commands,cutoff_t_s,cutoff_reason\n";
+            runs_file << "run,seed,termination,t_end_s,apogee_m,rejected_commands,cutoff_t_s,cutoff_reason,"
+                         "td_vertical_m_s,td_horizontal_m_s,td_tilt_deg,td_rate_deg_s,td_miss_m,td_max_compression_m,"
+                         "td_bottomed,td_within_limits,usable_propellant_end_kg\n";
             const std::int64_t seed0 = sc.seed;
             for (int i = 0; i < n; ++i) {
                 sc.seed = seed0 + i;
@@ -108,15 +110,21 @@ int main(int argc, char** argv) {
                 double cutoff_t = -1.0;
                 const char* reason = "none";
                 for (const auto& e : res.events) {
-                    if (e.name.find("-> Coast:") != std::string::npos) {
+                    if (e.name.find("-> Coast:") != std::string::npos && cutoff_t < 0.0) {
                         cutoff_t = e.t_s;
                         reason = e.name.find("reserve") != std::string::npos ? "reserve" : "apogee";
                     }
                 }
-                char line[256];
-                std::snprintf(line, sizeof line, "%d,%lld,%s,%.17g,%.17g,%d,%.17g,%s\n", i,
+                const auto& td = res.touchdown;
+                const double deg = 180.0 / std::numbers::pi;
+                const double usable_end = res.final_state.m_kg - sc.vehicle.dry_mass_kg - sc.vehicle.propellant_residual_kg;
+                char line[512];
+                std::snprintf(line, sizeof line,
+                              "%d,%lld,%s,%.17g,%.17g,%d,%.17g,%s,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d,%d,%.9g\n", i,
                               static_cast<long long>(sc.seed), res.termination.c_str(), res.t_end_s, res.apogee_m,
-                              res.rejected_commands, cutoff_t, reason);
+                              res.rejected_commands, cutoff_t, reason, td.vertical_speed_m_s, td.horizontal_speed_m_s,
+                              td.tilt_rad * deg, td.body_rate_rad_s * deg, td.miss_distance_m(), td.max_compression_m,
+                              td.bottomed_out ? 1 : 0, td.within_limits ? 1 : 0, usable_end);
                 runs_file << line;
                 const auto strip = [i](const std::string& text) {
                     return i == 0 ? text : text.substr(text.find('\n') + 1);
@@ -213,7 +221,7 @@ int main(int argc, char** argv) {
             std::printf("touchdown     t %.3f s: descent %.2f m/s, horizontal %.2f m/s, tilt %.2f deg, rate %.2f deg/s, "
                         "miss %.2f m\n",
                         td.t_s, td.vertical_speed_m_s, td.horizontal_speed_m_s, td.tilt_rad * 180.0 / std::numbers::pi,
-                        td.body_rate_rad_s * 180.0 / std::numbers::pi, std::hypot(td.position_L.x, td.position_L.y));
+                        td.body_rate_rad_s * 180.0 / std::numbers::pi, td.miss_distance_m());
             if (!td.outcome.empty()) {
                 std::printf("landing       %s; max leg compression %.3f m%s; %s\n", td.outcome.c_str(),
                             td.max_compression_m, td.bottomed_out ? " (BOTTOMED OUT)" : "",

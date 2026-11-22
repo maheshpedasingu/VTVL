@@ -810,9 +810,12 @@ T_hat = m_hat f_x, low-pass filtered (tau = 0.05 s)
 Saturation priority: (1) if either axis would exceed the 6 deg limit, both are scaled by one
 factor, so the moment keeps its direction and loses size; (2) the step from the previous command
 is limited to one cycle of the 20 deg/s rate, again by one common factor, so the command always
-passes the rate check of FSW-03 (P6-02) and still points the right way. With the engine
-commanded off, or T_hat below 5 kN, the gimbal returns to centre: the accelerometer measures drag
-too (falling tail-first, drag points along +x_b), and must not be mistaken for thrust.
+passes the rate check of FSW-03 (P6-02) and still points the right way. When no thrust is
+expected, or T_hat is below 5 kN, the gimbal returns to centre: the accelerometer measures drag
+too (falling tail-first, drag points along +x_b), and must not be mistaken for thrust. (Phase 7b:
+thrust is expected while the engine is commanded on *and* through its tail-off after a cutoff,
+last throttle / slew + 5 tau, about 2.75 s from full; before that change the vehicle lost attitude
+control during the tail-off and coasted to apogee rotating.)
 
 Roll uses the RCS, pulse-width modulated inside each 10 ms cycle:
 `on = clamp(M_x / 60 N m * T, -T, T)`, and no firing if |on| < 5 ms (dead band). The dead band in
@@ -1046,3 +1049,85 @@ Mutations: friction sign; contact moment left out of the dynamics; damping ramp 
 allowed to pull on the ground; bottoming ignored in the verdict. **All five detected** (the second
 by the Python tilted-touchdown tests). Run time is unchanged (the foot geometry is only evaluated
 within reach of the ground).
+
+## 16. Phase 7b: landing guidance (model M-16)
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, FMA build; 2026-11-22).
+*Verified* once CI passes on the Phase 7b commit.
+
+### Mission and phases
+
+`guided_landing.toml`: the Phase 6c ascent (vertical rise, 5 deg pitch toward +x, cutoff on a
+predicted 500 m apogee) with 1600 kg of propellant, then back to the pad. New guidance phases,
+each entered on a logged guard (GDN-01):
+
+| From | To | Guard |
+| --- | --- | --- |
+| Descent | LandingBurn | predicted required deceleration >= design deceleration (ignition) |
+| LandingBurn | TerminalDescent | estimated foot height <= 3 m |
+| LandingBurn, TerminalDescent | Landed | leg touchdown switches closed (cutoff) |
+
+Leg touchdown switches (new sensor, both sensor modes): close and latch when any leg is
+compressed 1 cm; the flight software sees them 10 ms later. With the contact model on, a vehicle
+on the pad stands on its legs compressed by its weight (P7-05); it is airborne when no leg
+touches, and only then can a touchdown be detected.
+
+### Guidance law
+
+```
+h    = z - (x_cm - x_foot)                              estimated foot height (table x_cm)
+a_d  = (eta_d mdot_max c - p0 A_e) / m - g               design deceleration, eta_d = 0.75
+v_ref(h) = -sqrt(v_f^2 + 2 a_d (h - h_f))                h_f = 3 m, v_f = 0.8 m/s
+Ignition: free-fall the estimate over t_L = 0.5 s delay + eta_d / slew (2.0 s in all), then
+          ignite when (v'^2 - v_f^2) / (2 (h' - h_f)) >= a_d
+Vertical: a_z = taper a_d clamp(v_z / v_ref, 0, 2) + K_v (v_ref - v_z) + K_i int(v_ref - v_z)
+          K_v = 1.5 /s, K_i = 0.4 /s^2 (limit 3 m/s^2; frozen while the throttle saturates and
+          during the start lead time); taper = clamp((h - h_f) / s_t, 0, 1), s_t = the distance
+          the throttle needs to come down to hover at its slew rate
+Terminal: a_z = K_v (-v_f - v_z) + integral
+Horizontal: a_h = -K_p (r - r_site) - K_d v,  K_p = 0.25 /s^2, K_d = 1.0 /s
+          |a_h| <= (a_z + g) tan(15 deg)  (3 deg in the terminal phase)
+          the commanded tilt changes at most 15 deg/s, starting from upright at ignition
+Thrust:   f = (a_h, a_z + g); throttle = (m |f| + p A_e) / (mdot_max c), clamped to [0.4, 1];
+          reference attitude: body x along f, the smallest rotation from upright (no roll)
+```
+
+The horizontal loop's bandwidth (0.5 rad/s) is an order of magnitude below the attitude loop's
+(about 6 rad/s), so the attitude loop can be treated as a fast actuator. A zero-effort-miss /
+zero-effort-velocity law was tried first and dropped: with the 15 deg tilt limit it was saturated
+for almost all of the burn and its gains grow without bound as the time to go shrinks (P7-06).
+
+### Controller change for large errors (P7-07)
+
+The engine relights with the vehicle tilted up to about 10 deg, and the guidance then commands
+15 deg reversals. With the gimbal saturated, the linear PD of Phase 6b overshot into a growing
+oscillation (tilt to 110 deg in the first trial). The control law is now written as a rate
+loop, alpha = Kd (w_c + w_ref - w), w_c = -(Kp/Kd) theta_e, and |w_c| is limited (direction
+kept) to sqrt(2 beta alpha_max |theta_e|), the rate the available angular acceleration can still
+stop: alpha_max = T_hat x_cm sin(6 deg) / J_t (pitch/yaw), M_rcs / J_roll (roll), beta = 0.25.
+For small errors nothing changes: the Phase 6b step test still matches the Python model and the
+CTL-02 margins still apply.
+
+### Results (2026-11-22)
+
+| Case | Criterion | Result |
+| --- | --- | --- |
+| Ideal sensor (`guided_landing_ideal`) | the eight transitions in order; landed within limits; miss < 2 m; feet touch, then switches, then cutoff in the next cycle | Pass: 0.71 m/s down, 0.37 m/s across, tilt 0.9 deg, rate 1.1 deg/s, miss 1.06 m |
+| Realistic sensors, 30-run campaign (50 run during development) | all land within limits, no bottoming, no rejected command, miss < 3 m, reserve untouched | 30/30 (and 50/50). Maxima: descent 0.73 m/s (limit 2), horizontal 0.48 m/s (1), tilt 1.3 deg (5), rate 2.4 deg/s (5), miss 1.7 m; leg compression 7.5 cm of 35; 1072 kg of usable propellant left |
+| True drag x0.7 and x1.3; Isp x0.90 and x1.10; drag x1.3 with Isp x0.90 | landed within limits, miss < 3 m | Pass (worst: Isp x0.90, horizontal 0.79 m/s, tilt 3.0 deg) |
+| Beyond the tested range | reported, not gated | Isp x0.85: lands, but at 1.64 m/s sideways (outside limits) |
+| Pad stand | stands on its legs at static compression; without enough thrust it never lifts off | Pass |
+| Ignition guard | switches within +/- 1 m of the height given by the formula | Pass |
+| Reference | body x along the commanded thrust (1e-12); tilt within limit; changes at most 15 deg/s; leans toward the site | Pass |
+| Large-error limit | alpha = Kd sqrt(2 beta alpha_max e) from rest at 40 deg; unchanged at 0.5 deg | Pass |
+| Earlier phases | all earlier tests | 119/119 C++, 101/101 Python (with --runslow) |
+
+Mutations (each must fail a test): start lead time ignored; vertical integral removed (caught by
+the Isp x0.90 cases); divert sign; tilt slew removed; large-error rate limit removed; gimbal
+authority during tail-off removed; leg switches ignored. **All seven detected.** Run time:
+1.1e5 ticks/s for the realistic landing (43 s of flight in 0.4 s).
+
+**Not covered yet (Phase 8 candidates):** wind and gusts (no wind model); a failed leg switch
+(guidance has no backup touchdown detection); engine-out or ignition failure on the landing
+burn; a landing site other than flat ground at z = 0; fuel-optimal guidance (D8: convex
+guidance is a later phase).

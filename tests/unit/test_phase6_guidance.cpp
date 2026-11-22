@@ -2,6 +2,7 @@
 // and apogee).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <numbers>
@@ -125,7 +126,7 @@ TEST(Phase6Guidance, GuidedHopFollowsTheStateMachineAndReachesTheTargetApogee) {
         if (r.phase == FlightPhase::PoweredAscent && r.t_s > 12.5) {
             saw_hold = true;
             const Vec3 axis = vtvl::core::rotate(r.state.q_LB, vtvl::core::kXHat);
-            EXPECT_NEAR(std::acos(axis.z), 5.0 * kDeg, 0.3 * kDeg);
+            EXPECT_NEAR(std::acos(std::clamp(axis.z, -1.0, 1.0)), 5.0 * kDeg, 0.3 * kDeg);
             EXPECT_GT(axis.x, 0.0);
             EXPECT_LT(std::abs(axis.y), 1e-6);
         }
@@ -199,6 +200,6 @@ TEST(Phase6Guidance, PitchReferenceRateMatchesItsAttitude) {
     EXPECT_NEAR(rate.z, a.w_B_ref.z, 1e-9);
     // 2 s into the pitch-over at 1 deg/s: 2 deg toward azimuth 30 deg.
     const Vec3 axis = vtvl::core::rotate(a.q_LB_ref, vtvl::core::kXHat);
-    EXPECT_NEAR(std::acos(axis.z), 2.0 * kDeg, 1e-12);
+    EXPECT_NEAR(std::acos(std::clamp(axis.z, -1.0, 1.0)), 2.0 * kDeg, 1e-12);
     EXPECT_NEAR(std::atan2(axis.y, axis.x), 30.0 * kDeg, 1e-9);
 }

@@ -29,6 +29,10 @@ struct VehicleParams {
     world::MassModel mass_model;
     world::RcsParams rcs;
     world::LegParams legs;  // [legs] (Phase 7a, M-15)
+    // Leg touchdown switches ([leg_switches], Phase 7b): close once a leg is compressed
+    // past the threshold; the flight software sees them after the delay.
+    double leg_switch_threshold_m{0.0};
+    double leg_switch_delay_s{0.0};
     // Touchdown limits ([touchdown_limits], LND-01; PROPOSED values, P7-03).
     double td_max_vertical_speed_m_s{0.0};
     double td_max_horizontal_speed_m_s{0.0};

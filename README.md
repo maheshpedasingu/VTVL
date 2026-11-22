@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.7-dev, Phase 7a)
+## Status (v0.7-dev, Phase 7b)
 
 | Area | Status |
 | --- | --- |
@@ -20,7 +20,7 @@ no parameter is taken from any real vehicle.
 | Attitude control (quaternion-error PD, gimbal and RCS allocation with direction-preserving saturation) | Implemented, unit-tested; margins >= 21 dB and 43 deg at five flight conditions (CTL-02); closed-loop step matches an independent Python model. No pitch/yaw authority without thrust |
 | Hop guidance: state machine with logged guards (GDN-01), vertical rise and pitch program, cutoff on an onboard apogee prediction | Implemented, unit-tested; GDN-02: true apogee within +0.13 to +0.34 % of target over 30 realistic runs, within 1 % with C_A and Isp errors in the true vehicle |
 | Landing legs and ground contact (spring-damper legs, friction, bottoming, tip-over); touchdown report and verdict in every run; ground at z = 0 | Implemented, unit-tested; drop test matches an independent solution to 5 um |
-| Landing guidance (landing burn, return to the pad) | Not started (Phase 7b) |
+| Landing guidance: landing-burn ignition from a predicted required deceleration, profile tracking with integral, return to the pad, slow terminal descent, cutoff on leg touchdown switches | Implemented, unit-tested; 30/30 realistic Monte Carlo landings within the touchdown limits (miss <= 1.7 m), and with +/-30 % drag and +/-10 % Isp errors |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
@@ -69,6 +69,10 @@ python python\scripts\control_margins.py --out runs\margins   # margin table, Bo
 
 # Landing legs (Phase 7a): drop the vehicle onto its legs; see "touchdown" in run.json
 .\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\drop_test.toml --out runs\drop
+
+# Hop and land back on the pad (Phase 7b); runs.csv in the campaign has every touchdown
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing.toml --out runs\landing
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing.toml --monte-carlo 30 --out runs\landing_mc
 ```
 
 Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the

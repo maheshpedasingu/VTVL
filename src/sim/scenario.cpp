@@ -244,6 +244,8 @@ VehicleParams load_vehicle(const TomlDocument& v) {
         c.gimbal_limit_rad = out.engine.gimbal_limit_rad;
         c.rcs_roll_moment_n_m = 2.0 * out.rcs.thrust_n * out.rcs.arm_m;
         c.rcs_min_on_time_s = out.rcs.min_on_time_s;
+        c.throttle_slew_rate_per_s = out.engine.throttle_slew_rate_per_s;
+        c.throttle_time_constant_s = out.engine.throttle_time_constant_s;
     }
     // Legs and ground contact (Phase 7a, M-15).
     {
@@ -266,6 +268,11 @@ VehicleParams load_vehicle(const TomlDocument& v) {
                                                              "velocity and bump-stop factor must be > 0");
         }
         check(l.friction_coefficient >= 0.0, v, "legs.friction_coefficient", "must be >= 0");
+        out.leg_switch_threshold_m = v.number("leg_switches.threshold_m");
+        out.leg_switch_delay_s = v.number("leg_switches.delay_s");
+        check(out.leg_switch_threshold_m > 0.0 && out.leg_switch_threshold_m < l.stroke_m, v,
+              "leg_switches.threshold_m", "must be > 0 and below the stroke");
+        check(out.leg_switch_delay_s >= 0.0, v, "leg_switches.delay_s", "must be >= 0");
         const double deg = std::numbers::pi / 180.0;
         out.td_max_vertical_speed_m_s = v.number("touchdown_limits.max_vertical_speed_m_s");
         out.td_max_horizontal_speed_m_s = v.number("touchdown_limits.max_horizontal_speed_m_s");
@@ -453,6 +460,11 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         const double x_cm = world::mass_properties(s.vehicle.mass_model, prop).x_cm_m;
         if (s.initial_on_pad) {
             s.initial.r_L.z = x_cm - s.vehicle.legs.foot_x_m;
+            if (s.landing_contact) {
+                // P7-05: standing on its legs, compressed by its weight (static equilibrium).
+                s.initial.r_L.z -= s.initial.m_kg * s.gravity.g0_m_s2 /
+                                   (s.vehicle.legs.count * s.vehicle.legs.stiffness_n_m);
+            }
         } else if (doc.has("initial_state.foot_height_m")) {
             // Drop tests: place the CoM so that the lowest foot is this high.
             const double hf = doc.number("initial_state.foot_height_m");
@@ -509,6 +521,32 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         m.earth_radius_m = s.vehicle.navigation.earth_radius_m;
         m.gravity_m_s2 = s.vehicle.navigation.gravity_m_s2;
         gd.table = s.vehicle.control.table;
+        // Landing (Phase 7b): enabled by landing_site_m.
+        if (doc.has("flight_program.landing_site_m")) {
+            auto& L = gd.landing;
+            const auto site = doc.number_array("flight_program.landing_site_m", 2);
+            L.enabled = true;
+            L.site_x_m = site[0];
+            L.site_y_m = site[1];
+            L.design_throttle = doc.number("flight_program.landing_design_throttle");
+            L.terminal_height_m = doc.number("flight_program.terminal_height_m");
+            L.terminal_speed_m_s = doc.number("flight_program.terminal_speed_m_s");
+            L.max_tilt_rad = doc.number("flight_program.landing_max_tilt_deg") * deg;
+            L.terminal_max_tilt_rad = doc.number("flight_program.terminal_max_tilt_deg") * deg;
+            check(L.design_throttle > e.throttle_min && L.design_throttle < e.throttle_max, doc,
+                  "flight_program.landing_design_throttle", "must be inside the throttle range, leaving margin above");
+            check(L.terminal_height_m > 0.0 && L.terminal_speed_m_s > 0.0, doc, "flight_program.terminal_*",
+                  "height and speed must be > 0");
+            check(L.max_tilt_rad > 0.0 && L.max_tilt_rad <= 30.0 * deg && L.terminal_max_tilt_rad > 0.0 &&
+                      L.terminal_max_tilt_rad <= L.max_tilt_rad,
+                  doc, "flight_program.*_max_tilt_deg", "need 0 < terminal <= burn tilt limit <= 30 deg");
+            check(s.landing_contact, doc, "flight_program.landing_site_m",
+                  "a landing needs [simulation] landing_contact = true");
+            L.foot_x_m = s.vehicle.legs.foot_x_m;
+            L.ignition_delay_s = e.ignition_delay_s;
+            L.throttle_min = e.throttle_min;
+            L.throttle_max = e.throttle_max;
+        }
     } else if (program_type == "open_loop_hop") {
         s.program_type = fsw::ProgramType::OpenLoopHop;
     } else if (program_type == "attitude_hold_hop") {
