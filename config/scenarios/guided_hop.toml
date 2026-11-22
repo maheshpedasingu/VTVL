@@ -1,0 +1,51 @@
+# Guided hop on REALISTIC sensors (Phase 6c; GDN-01, GDN-02). The guidance state
+# machine flies the vehicle: it ignites, detects liftoff from the navigation
+# estimate, rises vertically to 30 m, pitches 5 deg toward local x at 1 deg/s,
+# holds that tilt, and cuts the engine when its onboard predictor says the apogee
+# will reach 500 m (or when only the landing reserve is left). Every transition is
+# logged with its guard in run.json. GDN-02: true apogee within +/- 5 % of the
+# target (python/tests/test_guidance.py, 30-run campaign).
+# There is no landing guidance or contact model yet: the run ends at ground
+# contact (Phase 7).
+schema_version = 1
+name = "guided_hop"
+vehicle_file = "../vehicles/h1.toml"   # relative to this file
+seed = 1
+
+[simulation]
+tick_us = 1000
+max_time_s = 200.0
+fsw_period_ticks = 10           # flight software at 100 Hz
+telemetry_period_ticks = 20     # telemetry at 50 Hz
+event_time_tolerance_s = 1e-9
+truth_access = false            # realistic sensors: no truth access (FSW-02)
+
+[sensors]
+mode = "realistic"
+
+[environment]
+gravity_model = "inverse_square"   # "none" | "constant" | "inverse_square"
+atmosphere_model = "ussa1976"     # "none" | "ussa1976"
+earth_radius_m = 6356766.0         # USSA-1976 effective radius r0 (baseline reference R-03)
+
+[engine_model]
+dynamics = "first_order"        # "instant" (ideal, for verification) | "first_order" (lag, delay)
+
+[initial_state]
+position_m = [0.0, 0.0, 0.0]
+velocity_m_s = [0.0, 0.0, 0.0]
+propellant_kg = 2500.0
+on_pad = true
+
+[flight_program]
+type = "guided_hop"
+ignition_time_s = 1.0
+throttle = 1.0
+target_apogee_m = 500.0
+pitch_start_altitude_m = 30.0
+pitch_angle_deg = 5.0
+pitch_rate_deg_s = 1.0
+pitch_azimuth_deg = 0.0            # tilt toward local +x
+liftoff_speed_m_s = 0.5            # estimated vertical speed that counts as liftoff
+liftoff_timeout_s = 4.0            # abort if no liftoff this long after the ignition command
+propellant_reserve_kg = 1200.0     # kept for landing (Phase 7): cutoff if reached

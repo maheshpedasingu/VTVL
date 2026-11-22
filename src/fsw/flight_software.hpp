@@ -13,21 +13,28 @@
 //   AttitudeHoldHop   (Phase 6b) the same throttle schedule, with the attitude
 //                     controller holding the vehicle upright, or at an optional
 //                     attitude step (to measure the closed-loop response). This is
-//                     a stand-in for guidance until Phase 6c: it produces the
-//                     set-point (CTL-04) that the controller follows.
+//                     a stand-in for guidance: it produces the set-point (CTL-04)
+//                     that the controller follows.
+//   GuidedHop         (Phase 6c) the hop guidance state machine (fsw/guidance.hpp):
+//                     liftoff detection, vertical rise, pitch program, cutoff on the
+//                     predicted apogee. Its transitions are returned as events.
 #pragma once
 
 #include <cmath>
 #include <numbers>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "fsw/attitude_control.hpp"
+#include "fsw/guidance.hpp"
 #include "fsw/navigation.hpp"
 #include "fsw/open_loop_hop.hpp"
 #include "interfaces/packets.hpp"
 
 namespace vtvl::fsw {
 
-enum class ProgramType { OpenLoopHop, AttitudeHoldHop };
+enum class ProgramType { OpenLoopHop, AttitudeHoldHop, GuidedHop };
 
 // Optional attitude step for AttitudeHoldHop: rotate the reference by angle_rad
 // about the body axis `axis` (0 roll, 1 pitch, 2 yaw) while start <= t < end.
@@ -42,6 +49,7 @@ struct FlightSoftwareOptions {
     ProgramType type{ProgramType::OpenLoopHop};
     AttitudeStepParams step{};
     AttitudeControlConfig control{};
+    GuidanceConfig guidance{};
 };
 
 struct FswOutput {
@@ -49,19 +57,15 @@ struct FswOutput {
     interfaces::NavTelemetry nav;
     ControlTelemetry control;
     AttitudeSetpoint setpoint;
+    double predicted_apogee_m{-1.0};   // guided hop: < 0 when not computed this cycle
+    std::vector<std::string> events;   // guided hop: transitions with their guards
 };
-
-// Upright: body x along local up (z). Same convention as world::upright_attitude(),
-// restated here because the flight software does not include world code.
-[[nodiscard]] inline core::Quaternion fsw_upright_attitude() {
-    return core::from_axis_angle(core::Vec3{0.0, 1.0, 0.0}, -std::numbers::pi / 2.0);
-}
 
 class FlightSoftware {
 public:
     FlightSoftware(const OpenLoopHopParams& program, const NavConfig& nav, FlightSoftwareOptions options = {})
         : program_(without_test_pulses(program, options.type)), nav_(nav), options_(options),
-          controller_(options.control) {}
+          controller_(options.control), guidance_(options.guidance) {}
 
     [[nodiscard]] FswOutput step(const interfaces::SensorPacket& packet) {
         FswOutput out;
@@ -69,23 +73,54 @@ public:
             nav_.step(packet);
             out.nav = nav_.telemetry();
         }
-        out.command = program_.step(packet);
+        if (options_.type != ProgramType::GuidedHop) {
+            out.command = program_.step(packet);
+        }
         if (options_.type == ProgramType::OpenLoopHop) {
             return out;
         }
 
-        // Guidance stand-in: the set-point (CTL-04).
         AttitudeSetpoint sp;
-        sp.throttle = out.command.throttle;
-        sp.q_LB_ref = fsw_upright_attitude();
-        const auto& st = options_.step;
-        if (packet.t_s >= st.start_s && packet.t_s < st.end_s && st.angle_rad != 0.0) {
-            core::Vec3 axis{};
-            (st.axis == 0 ? axis.x : st.axis == 1 ? axis.y : axis.z) = 1.0;
-            sp.q_LB_ref = sp.q_LB_ref * core::from_axis_angle(axis, st.angle_rad);
+        bool flying = false;
+        if (options_.type == ProgramType::AttitudeHoldHop) {
+            // Guidance stand-in: the set-point (CTL-04).
+            sp.throttle = out.command.throttle;
+            sp.q_LB_ref = fsw_upright_attitude();
+            const auto& st = options_.step;
+            if (packet.t_s >= st.start_s && packet.t_s < st.end_s && st.angle_rad != 0.0) {
+                core::Vec3 axis{};
+                (st.axis == 0 ? axis.x : st.axis == 1 ? axis.y : axis.z) = 1.0;
+                sp.q_LB_ref = sp.q_LB_ref * core::from_axis_angle(axis, st.angle_rad);
+            }
+            flying = out.command.phase == interfaces::FlightPhase::Burn ||
+                     out.command.phase == interfaces::FlightPhase::Coast;
+        } else {
+            // Guided hop: guidance sees the estimate (or truth in flagged test mode).
+            GuidanceInput gi;
+            gi.t_s = packet.t_s;
+            gi.usable_propellant_kg = packet.propellant_kg;
+            if (packet.from_truth) {
+                gi.valid = packet.valid;
+                gi.r_L = packet.r_L;
+                gi.v_L = packet.v_L;
+                gi.q_LB = packet.q_LB;
+            } else {
+                gi.valid = packet.valid && out.nav.valid;
+                gi.r_L = out.nav.r_L;
+                gi.v_L = out.nav.v_L;
+                gi.q_LB = out.nav.q_LB;
+            }
+            GuidanceOutput g = guidance_.step(gi);
+            out.command = {};
+            out.command.phase = g.phase;
+            out.command.throttle = g.throttle;
+            sp.throttle = g.throttle;
+            sp.q_LB_ref = g.q_LB_ref;
+            sp.w_B_ref = g.w_B_ref;
+            flying = g.attitude_control;
+            out.predicted_apogee_m = g.predicted_apogee_m;
+            out.events = std::move(g.events);
         }
-        const bool flying = out.command.phase == interfaces::FlightPhase::Burn ||
-                            out.command.phase == interfaces::FlightPhase::Coast;
 
         // What control needs, from navigation (or from truth in test mode).
         AttitudeEstimate est;
@@ -131,6 +166,7 @@ private:
     Navigator nav_;
     FlightSoftwareOptions options_;
     AttitudeController controller_;
+    HopGuidance guidance_;
 };
 
 }  // namespace vtvl::fsw

@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.6-dev, Phase 6b)
+## Status (v0.6-dev, Phase 6c)
 
 | Area | Status |
 | --- | --- |
@@ -18,7 +18,8 @@ no parameter is taken from any real vehicle.
 | Navigation filter: 19-state error-state EKF (incl. accelerometer axial coupling) with delayed-measurement handling and innovation gating | Implemented, unit-tested; consistency gate (NEES/NIS over 100 runs) passing, also with every IMU error on (ANEES 18.75 for 19 dof) |
 | Gimbal actuator (lag, rate limit) and RCS roll thrusters (minimum impulse bit, gas supply); command validation with rate checks (V-16) | Implemented, unit-tested |
 | Attitude control (quaternion-error PD, gimbal and RCS allocation with direction-preserving saturation) | Implemented, unit-tested; margins >= 21 dB and 43 deg at five flight conditions (CTL-02); closed-loop step matches an independent Python model. No pitch/yaw authority without thrust |
-| Guidance, landing | Not started (Phases 6c, 7) |
+| Hop guidance: state machine with logged guards (GDN-01), vertical rise and pitch program, cutoff on an onboard apogee prediction | Implemented, unit-tested; GDN-02: true apogee within +0.13 to +0.34 % of target over 30 realistic runs, within 1 % with C_A and Isp errors in the true vehicle |
+| Landing (landing burn, legs, touchdown) | Not started (Phase 7) |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Flights still end at ground contact. **Nothing lands yet.** The impact speed is reported,
@@ -60,6 +61,10 @@ python python\scripts\plot_navigation.py runs\sensors     # estimate error vs fi
 .\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\attitude_step_realistic.toml --out runs\step
 python python\scripts\plot_run.py runs\step
 python python\scripts\control_margins.py --out runs\margins   # margin table, Bode and step plots
+
+# Guided hop (Phase 6c): transitions and guards are listed in runs\guided\run.json
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_hop.toml --out runs\guided
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_hop.toml --monte-carlo 30 --out runs\guided_mc   # runs.csv: apogee per run
 ```
 
 Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the

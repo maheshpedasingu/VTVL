@@ -74,7 +74,7 @@ else()
 endif()
 
 # Flight software: sees only interfaces/packets.hpp and core.
-add_library(vtvl_fsw STATIC src/fsw/open_loop_hop.cpp src/fsw/navigation.cpp src/fsw/attitude_control.cpp)
+add_library(vtvl_fsw STATIC src/fsw/open_loop_hop.cpp src/fsw/navigation.cpp src/fsw/attitude_control.cpp src/fsw/guidance.cpp)
 target_link_libraries(vtvl_fsw PUBLIC vtvl_core PRIVATE vtvl_warnings)
 
 # Simulation: world models, sensors, executive, configuration, telemetry.

@@ -877,3 +877,88 @@ estimate; truth fields used in realistic mode; rate limit removed. **All five de
 **Run time:** with telemetry written, `attitude_step_realistic` runs at 1.1e5 ticks/s (110x
 real time), `hop_realistic_sensors` at 1.4e5 ticks/s, the ideal closed loop at 4.7e5 ticks/s.
 The 19-state filter costs more than the 16-state one (matrix work grows as n^2 to n^3).
+
+## 14. Phase 6c: hop guidance (model M-14)
+
+Status: **Implemented, Unit-tested** (GCC 13.3, Clang 18, ASan/UBSan, FMA build; 2026-11-22).
+*Verified* once CI passes on the Phase 6c commit. Requirements: GDN-01 (state machine with logged
+guards), GDN-02 (vertical rise plus pitch program, apogee within +/- 5 %).
+
+**Interpretation of GDN-02 (disclosed):** the target is a mission parameter (500 m in
+`guided_hop.toml`); the criterion is applied to the TRUE apogee of runs flown on realistic sensors,
+over a 30-run campaign, and again with the true vehicle deliberately different from the flight
+software's design data.
+
+### State machine (GDN-01)
+
+| From | To | Guard (logged with the measured value and the threshold) |
+| --- | --- | --- |
+| PadHold | Ignition | t >= ignition time **and** navigation valid (otherwise held, logged once) |
+| Ignition | VerticalRise | estimated vertical speed >= 0.5 m/s (liftoff) |
+| Ignition | Abort | no liftoff 4 s after the ignition command (engine off, control off) |
+| VerticalRise | PitchOver | estimated altitude >= 30 m |
+| PitchOver | PoweredAscent | reference tilt has reached the pitch angle (5 deg) |
+| VerticalRise, PitchOver, PoweredAscent | Coast (cutoff) | usable propellant <= reserve (1200 kg, checked first), or predicted apogee >= target |
+| Coast | Descent | estimated vertical speed < 0 |
+
+Transitions are returned by the flight software as text events and written to `run.json`, e.g.
+`guidance PoweredAscent -> Coast: predicted apogee 500.62 m >= target 500.00 m (cutoff)`. Phases
+are also in every telemetry row (`phase` column: 3 Ignition ... 8 Abort). Attitude control is
+engaged from VerticalRise on (not on the pad); throttle is the mission value while the engine
+phase lasts.
+
+### Pitch program
+
+```
+phi(t) = min(pitch_angle, pitch_rate (t - t_pitch_start))          (1 deg/s to 5 deg)
+q_ref  = q(a, phi) (x) q_upright,   a = (-sin psi, cos psi, 0)        (local axis; psi = azimuth)
+w_ref  = phi_dot R(q_ref)^T a                                         (body axes, during the ramp)
+```
+
+The body axis then points at (sin phi cos psi, sin phi sin psi, cos phi) in the local frame.
+
+### Apogee predictor (cutoff decision)
+
+Point-mass integration of "cut the engine now", with the flight software's own design data
+(engine, C_A table, reference area, its own USSA-1976, inverse-square gravity), never the truth:
+
+```
+dr/dt = v
+dv/dt = (T(eta, p) d - 1/2 rho |v| v S C_A(Mach)) / m - g0 (r0/(r0+z))^2 e_z
+dm/dt = -eta mdot_max                              (until eta <= 1e-6)
+d eta/dt = clamp(-eta / tau, -slew, +slew)         (the engine's tail-off law, tau 0.15 s, 0.5/s)
+```
+
+Start: navigation r and v, d = estimated body x axis (held), m = table mass at the gauge reading,
+eta = commanded throttle. RK4, 0.02 s steps during tail-off and 0.1 s afterwards; the apogee is
+located by linear interpolation of v_z. The tail-off matters: from full throttle the slew limit
+keeps thrust on for about 2 s after the cutoff command. The predictor runs only once
+z + v_z^2/(2g) passes 70 % of the target (about 230 steps per call). Neglected: lift and normal
+force, attitude motion after cutoff, wind.
+
+### Results (2026-11-22)
+
+| Case | Criterion | Result |
+| --- | --- | --- |
+| Predictor vs the simulation (true state at the open-loop cutoff, 19.0 s) | within 0.01 m | 949.4423 vs 949.4421 m (0.2 mm: the predictor uses the same models as the truth here) |
+| Predictor step size (default vs 10x finer) | within 0.02 m | 0.4 mm |
+| Guided hop, ideal sensor: transitions | the six expected, in order, once each | Pass; apogee 500.7 m |
+| Same: pitch program on truth | 5 +/- 0.3 deg toward +x while holding; vertical rise tilt < 0.05 deg | Pass |
+| No liftoff (throttle 0.4, thrust below weight) | Abort logged, cutoff commanded, vehicle never leaves the pad | Pass |
+| Reserve 2300 kg | cutoff on the reserve guard, before the apogee guard | Pass |
+| **GDN-02**, realistic sensors, 30 runs | true apogee within +/- 5 % of 500 m; all cutoffs on the apogee guard; no rejected command | Pass: error +0.13 to +0.34 % (mean +0.25 %, sd 0.09 %) |
+| Navigation in the guided (tilting) flight, every IMU error on, 100 runs (reported, not gated) | ANEES near 19 (bounds 17.29-20.81) | 19.61; position / velocity / attitude 2.95 / 2.90 / 3.07. The unmodelled gyro errors still do not matter at 5 deg of tilt |
+| Model errors in the true vehicle: C_A x0.7 / x1.3, Isp x0.97 / x1.03, C_A x1.3 with Isp x0.97 | within 5 % | Pass: +0.55, -0.08, -0.28, +0.93, -0.68 % |
+
+The small positive bias comes from taking the cutoff on the first cycle where the prediction
+reaches the target (at most one 10 ms cycle late, about 1.5 m of apogee) plus navigation and
+attitude errors. The apogee is insensitive to drag errors because this hop is slow (q below 1.8 kPa on the way up);
+an Isp error matters more because the tail-off impulse scales with it.
+
+Mutations (each must fail a test): tail-off left out of the predictor (two ways); drag left out;
+abort guard removed; reserve guard removed; pitch reference rate sign; pitch axis wrong. **All seven
+detected.**
+
+**Not covered yet:** after cutoff the vehicle still has no pitch/yaw authority, and it tilts to
+about 14 deg by ground contact in these runs; Phase 7 (landing burn, legs, touchdown) must start
+its burn early enough to recover. `[truth_dispersion]` currently covers only C_A and Isp.

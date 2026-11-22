@@ -418,7 +418,49 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
 
     // [flight_program]
     const std::string program_type = doc.string("flight_program.type");
-    if (program_type == "open_loop_hop") {
+    if (program_type == "guided_hop") {
+        // Phase 6c (GDN-01, GDN-02). The throttle and ignition time are shared with the
+        // open-loop keys below; burn_duration_s does not apply (cutoff is guided).
+        s.program_type = fsw::ProgramType::GuidedHop;
+        auto& gd = s.guidance;
+        const double deg = std::numbers::pi / 180.0;
+        gd.ignition_time_s = doc.number("flight_program.ignition_time_s");
+        gd.throttle = doc.number("flight_program.throttle");
+        gd.target_apogee_m = doc.number("flight_program.target_apogee_m");
+        gd.pitch_start_altitude_m = doc.number("flight_program.pitch_start_altitude_m");
+        gd.pitch_angle_rad = doc.number("flight_program.pitch_angle_deg") * deg;
+        gd.pitch_rate_rad_s = doc.number("flight_program.pitch_rate_deg_s") * deg;
+        gd.pitch_azimuth_rad = doc.number("flight_program.pitch_azimuth_deg") * deg;
+        gd.liftoff_speed_m_s = doc.number("flight_program.liftoff_speed_m_s");
+        gd.liftoff_timeout_s = doc.number("flight_program.liftoff_timeout_s");
+        gd.propellant_reserve_kg = doc.number("flight_program.propellant_reserve_kg");
+        check(gd.target_apogee_m > 0.0, doc, "flight_program.target_apogee_m", "must be > 0");
+        check(gd.pitch_start_altitude_m >= 0.0, doc, "flight_program.pitch_start_altitude_m", "must be >= 0");
+        check(gd.pitch_angle_rad >= 0.0 && gd.pitch_angle_rad <= 30.0 * deg, doc, "flight_program.pitch_angle_deg",
+              "must be between 0 and 30 deg");
+        check(gd.pitch_rate_rad_s > 0.0, doc, "flight_program.pitch_rate_deg_s", "must be > 0");
+        check(gd.liftoff_speed_m_s > 0.0 && gd.liftoff_timeout_s > 0.0, doc, "flight_program.liftoff_*",
+              "speed and timeout must be > 0");
+        check(gd.propellant_reserve_kg >= 0.0, doc, "flight_program.propellant_reserve_kg", "must be >= 0");
+        check(gd.ignition_time_s >= 0.0, doc, "flight_program.ignition_time_s", "must be >= 0");
+        check(gd.throttle >= s.vehicle.engine.throttle_min && gd.throttle <= s.vehicle.engine.throttle_max, doc,
+              "flight_program.throttle", "must be inside the vehicle's throttle range");
+        // Vehicle design data the flight software carries (never the state).
+        auto& m = gd.model;
+        const auto& e = s.vehicle.engine;
+        m.mass_flow_max_kg_s = e.mass_flow_max_kg_s;
+        m.isp_vacuum_s = e.isp_vacuum_s;
+        m.nozzle_exit_area_m2 = e.nozzle_exit_area_m2;
+        m.throttle_time_constant_s = e.throttle_time_constant_s;
+        m.throttle_slew_rate_per_s = e.throttle_slew_rate_per_s;
+        m.shutdown_complete_throttle = e.shutdown_complete_throttle;
+        m.reference_area_m2 = s.vehicle.aero.reference_area_m2;
+        m.mach = s.vehicle.aero.mach;
+        m.cd = s.vehicle.aero.cd;
+        m.earth_radius_m = s.vehicle.navigation.earth_radius_m;
+        m.gravity_m_s2 = s.vehicle.navigation.gravity_m_s2;
+        gd.table = s.vehicle.control.table;
+    } else if (program_type == "open_loop_hop") {
         s.program_type = fsw::ProgramType::OpenLoopHop;
     } else if (program_type == "attitude_hold_hop") {
         s.program_type = fsw::ProgramType::AttitudeHoldHop;
@@ -439,27 +481,46 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
                   "must be within +/- 28.6 deg (0.5 rad): a test step, not a manoeuvre");
         }
     } else {
-        check(false, doc, "flight_program.type", "must be \"open_loop_hop\" or \"attitude_hold_hop\"");
+        check(false, doc, "flight_program.type",
+              "must be \"open_loop_hop\", \"attitude_hold_hop\" or \"guided_hop\"");
     }
-    s.program.ignition_time_s = doc.number("flight_program.ignition_time_s");
-    s.program.burn_duration_s = doc.number("flight_program.burn_duration_s");
-    s.program.throttle = doc.number("flight_program.throttle");
-    if (doc.has("flight_program.gimbal_pitch_deg") || doc.has("flight_program.gimbal_yaw_deg")) {
-        const double deg = std::numbers::pi / 180.0;
-        s.program.gimbal_pitch_rad = doc.number("flight_program.gimbal_pitch_deg") * deg;
-        s.program.gimbal_yaw_rad = doc.number("flight_program.gimbal_yaw_deg") * deg;
-        s.program.gimbal_start_s = doc.number("flight_program.gimbal_start_s");
-        s.program.gimbal_end_s = doc.number("flight_program.gimbal_end_s");
-        check(std::abs(s.program.gimbal_pitch_rad) <= s.vehicle.engine.gimbal_limit_rad &&
-                  std::abs(s.program.gimbal_yaw_rad) <= s.vehicle.engine.gimbal_limit_rad,
-              doc, "flight_program.gimbal_*_deg", "must be within the vehicle's gimbal limit");
-        check(s.program.gimbal_end_s >= s.program.gimbal_start_s, doc, "flight_program.gimbal_end_s",
-              "must be >= gimbal_start_s");
+    if (s.program_type != fsw::ProgramType::GuidedHop) {
+        s.program.ignition_time_s = doc.number("flight_program.ignition_time_s");
+        s.program.burn_duration_s = doc.number("flight_program.burn_duration_s");
+        s.program.throttle = doc.number("flight_program.throttle");
+        if (doc.has("flight_program.gimbal_pitch_deg") || doc.has("flight_program.gimbal_yaw_deg")) {
+            const double deg = std::numbers::pi / 180.0;
+            s.program.gimbal_pitch_rad = doc.number("flight_program.gimbal_pitch_deg") * deg;
+            s.program.gimbal_yaw_rad = doc.number("flight_program.gimbal_yaw_deg") * deg;
+            s.program.gimbal_start_s = doc.number("flight_program.gimbal_start_s");
+            s.program.gimbal_end_s = doc.number("flight_program.gimbal_end_s");
+            check(std::abs(s.program.gimbal_pitch_rad) <= s.vehicle.engine.gimbal_limit_rad &&
+                      std::abs(s.program.gimbal_yaw_rad) <= s.vehicle.engine.gimbal_limit_rad,
+                  doc, "flight_program.gimbal_*_deg", "must be within the vehicle's gimbal limit");
+            check(s.program.gimbal_end_s >= s.program.gimbal_start_s, doc, "flight_program.gimbal_end_s",
+                  "must be >= gimbal_start_s");
+        }
+        check(s.program.ignition_time_s >= 0.0, doc, "flight_program.ignition_time_s", "must be >= 0");
+        check(s.program.burn_duration_s >= 0.0, doc, "flight_program.burn_duration_s", "must be >= 0");
+        check(s.program.throttle >= s.vehicle.engine.throttle_min && s.program.throttle <= s.vehicle.engine.throttle_max,
+              doc, "flight_program.throttle", "must be inside the vehicle's throttle range");
     }
-    check(s.program.ignition_time_s >= 0.0, doc, "flight_program.ignition_time_s", "must be >= 0");
-    check(s.program.burn_duration_s >= 0.0, doc, "flight_program.burn_duration_s", "must be >= 0");
-    check(s.program.throttle >= s.vehicle.engine.throttle_min && s.program.throttle <= s.vehicle.engine.throttle_max,
-          doc, "flight_program.throttle", "must be inside the vehicle's throttle range");
+
+    // [truth_dispersion] (optional, Phase 6c): the TRUE vehicle differs from the design
+    // data the flight software was given (copied above). Used to test how sensitive
+    // guidance is to its own model errors. Recorded in the scenario hash like any key.
+    if (doc.has("truth_dispersion.cd_scale")) {
+        const double k = doc.number("truth_dispersion.cd_scale");
+        check(k > 0.0 && k < 5.0, doc, "truth_dispersion.cd_scale", "must be in (0, 5)");
+        for (double& c : s.vehicle.aero.cd) {
+            c *= k;
+        }
+    }
+    if (doc.has("truth_dispersion.isp_scale")) {
+        const double k = doc.number("truth_dispersion.isp_scale");
+        check(k > 0.5 && k < 1.5, doc, "truth_dispersion.isp_scale", "must be in (0.5, 1.5)");
+        s.vehicle.engine.isp_vacuum_s *= k;
+    }
 
     const auto unused = doc.unused_keys();
     if (!unused.empty()) {

@@ -83,7 +83,19 @@ struct SensorPacket {
 };
 
 // Flight phases reported by the flight software (for telemetry only).
-enum class FlightPhase : int { PadHold = 0, Burn = 1, Coast = 2 };
+// Flight phases. 0-2: the open-loop programs (Phases 2-6b). 3-8: guided flight
+// (Phase 6c, GDN-01): Coast means engine cut off and still rising.
+enum class FlightPhase : int {
+    PadHold = 0,
+    Burn = 1,
+    Coast = 2,
+    Ignition = 3,       // start commanded, waiting for liftoff
+    VerticalRise = 4,
+    PitchOver = 5,      // reference tilt ramping toward the programmed angle
+    PoweredAscent = 6,  // holding the programmed tilt, engine on
+    Descent = 7,        // past apogee
+    Abort = 8,          // engine off, attitude control off
+};
 
 // Navigation telemetry: the flight software's estimate, sent down for logging
 // (requirement SEN-06). The simulation records it; it never feeds back into the

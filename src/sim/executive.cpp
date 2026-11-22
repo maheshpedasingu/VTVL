@@ -185,6 +185,9 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
                     }
                 }
             }
+            for (const std::string& e : out.events) {
+                event(e, t);  // guidance transitions, each with its guard (GDN-01)
+            }
             const fsw::ValidatedCommand v = validator.validate(out.command);
             if (v.rejected) {
                 ++res.rejected_commands;

@@ -9,7 +9,7 @@
 //
 //   H = r0 z / (r0 + z),  T = T_b + L_b (H - H_b)
 //   p = p_b (T_b / T)^(g0 M0 / (R* L_b))   or   p_b exp(-g0 M0 (H - H_b) / (R* T_b))
-//   dp/dz = -rho g0 (r0 / (r0 + z))^2,  rho = p M0 / (R* T)
+//   dp/dz = -rho g0 (r0 / (r0 + z))^2,  rho = p M0 / (R* T),  a = sqrt(1.4 R* T / M0)
 //
 // Below sea level the troposphere equations are used as they stand (a biased
 // barometer can read slightly above 101 325 Pa). Above 86 km: p = 0, dp/dz = 0.
@@ -24,6 +24,8 @@ namespace vtvl::fsw {
 struct StdAtmospherePoint {
     double pressure_pa{0.0};
     double dp_dz_pa_m{0.0};
+    double density_kg_m3{0.0};
+    double speed_of_sound_m_s{0.0};
 };
 
 class StdAtmosphere {
@@ -59,7 +61,7 @@ public:
                              : p_base_[i] * std::pow(t_base_[i] / t, kG0 * kM0 / (kRStar * kLapse[i]));
         const double rho = p * kM0 / (kRStar * t);
         const double dh_dz = (r0_ / (r0_ + z_m)) * (r0_ / (r0_ + z_m));
-        return {p, -rho * kG0 * dh_dz};
+        return {p, -rho * kG0 * dh_dz, rho, std::sqrt(1.4 * kRStar * t / kM0)};
     }
 
 private:

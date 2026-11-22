@@ -13,6 +13,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase5_navigation.cpp
   unit/test_phase6_actuators.cpp
   unit/test_phase6_control.cpp
+  unit/test_phase6_guidance.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

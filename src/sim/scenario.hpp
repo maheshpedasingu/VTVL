@@ -78,9 +78,10 @@ struct Scenario {
     fsw::OpenLoopHopParams program;
     fsw::ProgramType program_type{fsw::ProgramType::OpenLoopHop};
     fsw::AttitudeStepParams attitude_step{};
+    fsw::GuidanceConfig guidance{};  // guided_hop only (mission values + vehicle design data)
 
     [[nodiscard]] fsw::FlightSoftwareOptions fsw_options() const {
-        return {program_type, attitude_step, vehicle.control};
+        return {program_type, attitude_step, vehicle.control, guidance};
     }
 };
 

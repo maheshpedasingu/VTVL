@@ -83,7 +83,9 @@ int main(int argc, char** argv) {
         }
         if (mode == "--monte-carlo") {
             // NAV-02: N runs with seeds seed, seed+1, ..., seed+N-1 (only the sensor
-            // noise realisations change). Writes nees.csv (10 Hz) and nis.csv to --out.
+            // noise realisations change). Writes nees.csv (10 Hz) and nis.csv to --out,
+            // and runs.csv: one line per run with the apogee and the guided cutoff
+            // (GDN-02).
             if (argc < 6 || std::string(argv[4]) != "--out") {
                 std::cerr << "usage: vtvl_sim <scenario.toml> --monte-carlo N --out DIR\n";
                 return 2;
@@ -94,13 +96,28 @@ int main(int argc, char** argv) {
             std::filesystem::create_directories(dir);
             std::ofstream nis_file(dir / "nis.csv", std::ios::binary);
             std::ofstream err_file(dir / "nees.csv", std::ios::binary);
+            std::ofstream runs_file(dir / "runs.csv", std::ios::binary);
+            runs_file << "run,seed,termination,t_end_s,apogee_m,rejected_commands,cutoff_t_s,cutoff_reason\n";
             const std::int64_t seed0 = sc.seed;
             for (int i = 0; i < n; ++i) {
                 sc.seed = seed0 + i;
                 // Headers only once: later runs write rows without them.
                 std::ostringstream nis_buf, err_buf;
                 vtvl::sim::CsvNavigation nav(nullptr, &nis_buf, &err_buf, i, 10);
-                (void)vtvl::sim::run_simulation(sc, nullptr, nullptr, &nav);
+                const auto res = vtvl::sim::run_simulation(sc, nullptr, nullptr, &nav);
+                double cutoff_t = -1.0;
+                const char* reason = "none";
+                for (const auto& e : res.events) {
+                    if (e.name.find("-> Coast:") != std::string::npos) {
+                        cutoff_t = e.t_s;
+                        reason = e.name.find("reserve") != std::string::npos ? "reserve" : "apogee";
+                    }
+                }
+                char line[256];
+                std::snprintf(line, sizeof line, "%d,%lld,%s,%.17g,%.17g,%d,%.17g,%s\n", i,
+                              static_cast<long long>(sc.seed), res.termination.c_str(), res.t_end_s, res.apogee_m,
+                              res.rejected_commands, cutoff_t, reason);
+                runs_file << line;
                 const auto strip = [i](const std::string& text) {
                     return i == 0 ? text : text.substr(text.find('\n') + 1);
                 };
