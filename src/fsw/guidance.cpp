@@ -35,6 +35,12 @@ PState add(const PState& a, const PState& d, double h) {
     return {a.r + h * d.r, a.v + h * d.v, a.m + h * d.m, a.eta + h * d.eta};
 }
 
+std::string fmt(const char* f, double a) {
+    char buf[160];
+    std::snprintf(buf, sizeof buf, f, a);
+    return buf;
+}
+
 std::string fmt(const char* f, double a, double b) {
     char buf[160];
     std::snprintf(buf, sizeof buf, f, a, b);
@@ -274,13 +280,17 @@ GuidanceOutput HopGuidance::step(const GuidanceInput& in) {
                foot_height(in.r_L.z, in.usable_propellant_kg), in.v_L.z),
            out);
     }
-    if (L.enabled && in.leg_switch_failed && phase_ == FlightPhase::TerminalDescent) {
+    if (L.enabled && (in.leg_switch_failed || in.arrested_backup) && phase_ == FlightPhase::TerminalDescent) {
         const double hf = foot_height(in.r_L.z, in.usable_propellant_kg);
         arrested_s_ = (hf < 0.5 && std::abs(in.v_L.z) < 0.25) ? arrested_s_ + (in.t_s - last_step_t_) : 0.0;
         if (arrested_s_ >= 0.1 - 1e-9) {
+            out.landed_switches_open = !in.leg_switch_failed;
             go(FlightPhase::Landed,
-               fmt("descent arrested (leg switches failed): estimated foot height %.3f m, vertical speed %.3f m/s "
-                   "for %.2f s (cutoff)",
+               fmt(in.leg_switch_failed
+                       ? "descent arrested (leg switches failed): estimated foot height %.3f m, vertical speed %.3f "
+                         "m/s for %.2f s (cutoff)"
+                       : "descent arrested with the leg switches open: estimated foot height %.3f m, vertical "
+                         "speed %.3f m/s for %.2f s (cutoff)",
                    hf, in.v_L.z, arrested_s_),
                out);
         }
@@ -315,13 +325,27 @@ GuidanceOutput HopGuidance::step(const GuidanceInput& in) {
     return out;
 }
 
-double HopGuidance::design_deceleration(double mass_kg) const {
+double HopGuidance::design_deceleration_unfloored(double mass_kg) const {
     const auto& m = cfg_.model;
     const double thrust = cfg_.landing.design_throttle * m.mass_flow_max_kg_s * m.isp_vacuum_s * kG0 -
                           atm_.at(0.0).pressure_pa * m.nozzle_exit_area_m2;
+    return thrust / mass_kg - m.gravity_m_s2;
+}
+
+double HopGuidance::design_deceleration(double mass_kg) const {
     // Floored at 0.2 m/s^2: the profile v_ref = -sqrt(v_f^2 + 2 a_d (h - h_f)) needs
     // a_d > 0 (a NaN reference once turned into an 85 deg tilt command, Phase 8c).
-    return std::max(0.2, thrust / mass_kg - m.gravity_m_s2);
+    return std::max(0.2, design_deceleration_unfloored(mass_kg));
+}
+
+void HopGuidance::note_limit(bool active, bool& flag, const char* what, const std::string& detail,
+                             GuidanceOutput& out) {
+    if (active && !flag) {
+        out.events.push_back(std::string("guidance_limit: ") + what + " in use: " + detail);
+    } else if (!active && flag) {
+        out.events.push_back(std::string("guidance_limit_cleared: ") + what);
+    }
+    flag = active;
 }
 
 double HopGuidance::foot_height(double z, double usable_propellant_kg) const {
@@ -350,6 +374,11 @@ void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) 
     const double g = m.gravity_m_s2;
     const double mass = cfg_.table.at(in.usable_propellant_kg).mass_kg;
     const double a_d = design_deceleration(mass);
+    {
+        const double raw = design_deceleration_unfloored(mass);
+        note_limit(!(raw >= 0.2), decel_floor_active_, "design-deceleration floor (0.2 m/s^2)",
+                   fmt("the engine model gives %.3f m/s^2", raw), out);
+    }
     const double h = foot_height(in.r_L.z, in.usable_propellant_kg);
     const bool terminal = phase_ == FlightPhase::TerminalDescent;
     // P8-02: engine kept lit through the coast and fall: the throttle stays at its
@@ -455,7 +484,12 @@ void HopGuidance::landing_command(const GuidanceInput& in, GuidanceOutput& out) 
         // takes a few seconds to turn to the new reference, and sizing the throttle on
         // the reference left the vertical thrust up to 2.2 % short (condition C2.6).
         // The cosine is floored at the 15 deg landing tilt limit.
-        const double c = std::max(core::rotate(in.q_LB, core::Vec3{1.0, 0.0, 0.0}).z, std::cos(L.max_tilt_rad));
+        const double c_est = core::rotate(in.q_LB, core::Vec3{1.0, 0.0, 0.0}).z;
+        const double c = std::max(c_est, std::cos(L.max_tilt_rad));
+        note_limit(c_est < c, cos_floor_active_, "lit-coast cosine floor (P8-05)",
+                   fmt("estimated tilt %.1f deg beyond %.1f deg", std::acos(std::clamp(c_est, -1.0, 1.0)) * 57.29577951308232,
+                       L.max_tilt_rad * 57.29577951308232),
+                   out);
         thrust_accel = std::max(fn, f_z / c);
     }
     const double eta =

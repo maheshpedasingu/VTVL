@@ -1586,7 +1586,7 @@ The command-latency detection time counts from the fault's start at t = 0: the f
 reaches the actuators after the delay, and 3 cycles later the lag is declared (0.05 + 0.03 s).
 Commands 200 ms late are still not tolerated: detecting latency does not remove it.
 
-**Limitation.** With the engine and gimbal checks held during latency, an engine or gimbal fault
+**Limitation (removed in Phase 9c, section 23).** With the engine and gimbal checks held during latency, an engine or gimbal fault
 that starts while commands are late is not detected. One fault per scenario (P8-07) keeps this out
 of the campaign; comparing the response with the command actually applied (the actuators report
 which one) would remove the limitation and is left for Phase 9c.
@@ -1676,3 +1676,96 @@ replaced by the startup limit; the Hello check removed; the failure text lost; t
 collected; the failure not latched; reply events dropped). **All seven detected.** One equivalent
 mutant noted: the in-process computer stepping the original packet instead of the decoded copy
 cannot be detected, because the round trip is exact.
+
+## 23. Phase 9c: the remaining fault requirements, and the fault campaign in SIL
+
+Phase 9c closes the fault-management requirements adopted on 2026-11-22 (decisions P9-10 to
+P9-13). With it every requirement FM-01 to FM-12 is implemented and tested.
+
+### FM-06: leg switches that never close
+
+With the fault monitor on, the arrested-descent test of P8-09 (estimated foot height below 0.5 m,
+|v_z| < 0.25 m/s for 0.1 s, in the terminal phase) now also backs up switches that have **not**
+been found faulty. A nominal landing never reaches it: the switches close 13 ms after touchdown and
+the engine is cut 18 ms later, while the test needs 0.1 s of arrested descent. When the switches
+never close, it fires about 0.17 s after touchdown: `fault_detected: leg_switch_failed_open`, the
+engine is cut off, and the vehicle lands within limits.
+
+The run's verdict now requires the engine to be cut off (P7-03 as amended): a vehicle that settles
+on its legs with the engine still starting or running ends as `landed_engine_running`, outside the
+touchdown limits. (Shutting down counts as cut off: the command has been given.) Before this, the
+failed-open case reported "landed, within limits" while the engine burned 33 kg on the pad.
+
+New fault `leg_switch_open` (the switches read open for the whole run). Campaign, 5 seeds: detected
+5/5 (at 42.74-42.80 s, about 0.17 s after touchdown); within limits 5/5 with the monitor, 0/5 without
+(`landed_engine_running`).
+
+### FM-09: bad input never stops the flight software
+
+Already true since Phase 8c with the monitor on; now tested for non-finite samples of every
+sensor (IMU, barometer, altimeter, GNSS, propellant gauge), the IMU case with the flight software
+in its own process: no `flight_software_failed`, a `numerical` detection each time.
+
+### FM-10: guidance reports limits that hide a model error
+
+Two limits keep guidance numerically safe but would hide an engine model that is wrong. Guidance
+now reports each when it starts acting and when it stops:
+
+| Limit | Event |
+| --- | --- |
+| Design deceleration floored at 0.2 m/s^2 (P8-11) | `guidance_limit: design-deceleration floor (0.2 m/s^2) in use: the engine model gives a m/s^2` |
+| Lit-coast cosine floored at the 15 deg tilt limit (P8-05) | `guidance_limit: lit-coast cosine floor (P8-05) in use: estimated tilt x deg beyond 15.0 deg` |
+
+and `guidance_limit_cleared: <limit>`. Neither appears in any of the 15 shipped scenarios; tests
+provoke them (design throttle 0.30, below hover; tilt limit 2 deg in the windy lit coast).
+
+### FM-11: fault injection inside the flight software only by test command
+
+The Phase 8c hook (`nav_corruption` set through the flight-software options) is gone. A fault
+inside the flight software is now a **test command**, a message of its own (type 6, answered by a
+TestAck, type 7, carrying the events it caused). The simulator sends it once, at the fault's start,
+before that cycle's sensor packet. The flight software:
+
+- applies it only if the scenario turned its test mode on (`[flight_software] test_mode = true`;
+  default off), otherwise logs `test_command_refused: test mode is off` and ignores it;
+- in a **flight build** (`cmake -DVTVL_FLIGHT_BUILD=ON`) has the handler compiled out and always
+  refuses (`test_command_refused: flight build`); the whole C++ suite passes in that build too.
+
+The effect in test mode is the same as the old hook, at the same cycle: the campaign outcomes of
+section 19 for this case are unchanged. New scenario `guided_landing_nav_test.toml`.
+
+### The monitor compares the response with the command actually applied (P9-04 alternative)
+
+The flight software keeps the last 256 commands it sent. With the actuators `lag` commands behind
+(their report, FM-07), the engine check uses the command sent `lag` cycles before this one, and the
+gimbal check the one sent `lag` cycles before the last. With lag 0 these are the old references, so
+fault-free runs are bit-for-bit unchanged. The checks are no longer held while commands are late
+(Phase 9a): with commands 200 ms late neither reports an engine or gimbal fault, and a real engine or
+gimbal fault during latency would now be seen. (Beyond 256 commands, about 2.5 s, both wait.)
+
+### The fault campaign in SIL (FM-02, FM-03, FM-05)
+
+All 27 cases (26 of section 19 plus the failed-open switches), monitor on and off, 5 seeds: 270
+flights in-process and 270 with the flight software as its own process. **Every flight is
+identical** in both: detection, detection time, classification, responses, termination, touchdown
+verdict. So the detection latencies (FM-02) and outcomes (FM-03) of Phase 8c hold in SIL exactly.
+
+| Fault (changed since section 19) | Detected (latency) | Classification | Within limits, monitor on | off |
+| --- | --- | --- | --- | --- |
+| Commands 50 ms late | 5/5 (0.08 s) | command_latency | 5/5 | 5/5 |
+| Commands 200 ms late | 5/5 (0.23 s) | command_latency | 0/5 | 0/5 |
+| Sensor packets lost 0.2 s | 5/5 (0.20 s) | link_loss | 5/5 | 4/5 |
+| Sensor packets lost 1 s | 5/5 (1.00 s) | link_loss | 5/5 | 0/5 |
+| Leg switches fail open (new) | 5/5 (about 0.17 s after touchdown) | leg_switch_failed_open | 5/5 | 0/5 |
+| Navigation corrupted 10 m (test command) | 5/5 (0.50 s) | estimator_divergence | 5/5 | 0/5 |
+
+Every other case: as section 19. False alarms in the campaign: 0.
+
+**FM-05 in SIL:** 110 fault-free flights with the flight software as its own process (30 still
+air, 20 at 6 m/s and 20 at 9 m/s wind, 20 with the true engine 5 % weak and 20 with it 5 % strong,
+both with 30 % more drag): no false alarm, no dispersion detection, all 110 within limits.
+
+Tests: 8 C++ (`test_phase9c_faults.cpp`), 1 Python (a fault subset compared flight by flight in
+SIL). Mutations: seven (backup off; verdict ignores the engine; test mode not checked; limits never
+reported; no lag shift; `vtvl_fsw` ignores test commands; the test command never sent). **All seven
+detected.**

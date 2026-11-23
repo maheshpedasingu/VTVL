@@ -169,6 +169,9 @@ struct GuidanceInput {
     // and are ignored; touchdown is then inferred from the arrested descent: below
     // 0.5 m (estimated feet height) in the terminal phase, |v_z| < 0.25 m/s for 0.1 s.
     bool leg_switch_failed{false};
+    // Phase 9c (FM-06): with the fault monitor on, the same arrested-descent test also
+    // backs up switches that never close (failed open), so the engine is cut off.
+    bool arrested_backup{false};
 };
 
 struct GuidanceOutput {
@@ -180,6 +183,9 @@ struct GuidanceOutput {
     double predicted_apogee_m{-1.0};  // < 0: not computed this cycle
     core::Vec3 accel_cmd_L{};         // landing: commanded acceleration (without gravity)
     std::vector<std::string> events;  // transitions taken this cycle, with their guards
+    // Phase 9c (FM-06): this cycle landed on the arrested-descent backup while the leg
+    // switches were open and not known to be failed.
+    bool landed_switches_open{false};
 };
 
 [[nodiscard]] const char* phase_name(interfaces::FlightPhase p);
@@ -195,6 +201,8 @@ public:
 
     // Landing helpers (public for unit tests).
     [[nodiscard]] double design_deceleration(double mass_kg) const;
+    // Before the 0.2 m/s^2 floor (FM-10 reports when the floor is in use).
+    [[nodiscard]] double design_deceleration_unfloored(double mass_kg) const;
     [[nodiscard]] double foot_height(double z, double usable_propellant_kg) const;
     [[nodiscard]] double start_lead_time() const;
     [[nodiscard]] double min_thrust_accel(double mass_kg) const;  // minimum-throttle thrust / m
@@ -231,6 +239,11 @@ private:
     double burn_start_t_{-1.0};
     bool throttle_saturated_{false};
     double arrested_s_{0.0};   // Phase 8c: time the descent has been arrested near the ground
+    // Phase 9c (FM-10): limits that hide a model error, reported when they start and stop
+    // acting.
+    bool decel_floor_active_{false};
+    bool cos_floor_active_{false};
+    void note_limit(bool active, bool& flag, const char* what, const std::string& detail, GuidanceOutput& out);
     double last_step_t_{0.0};
 };
 

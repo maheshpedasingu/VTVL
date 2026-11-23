@@ -21,6 +21,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase8c_faults.cpp
   unit/test_phase9a_link.cpp
   unit/test_phase9b_sil.cpp
+  unit/test_phase9c_faults.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

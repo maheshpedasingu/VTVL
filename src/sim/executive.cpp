@@ -69,6 +69,9 @@ void inject_packet_fault(const FaultSpec& f, double t, interfaces::SensorPacket&
         case FaultType::LegSwitchSpurious:
             p.leg_contact = true;
             break;
+        case FaultType::LegSwitchOpen:
+            p.leg_contact = false;
+            break;
         default:
             break;
     }
@@ -237,6 +240,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     // decode, as a separate flight computer would receive it), with sequence numbers.
     std::uint64_t sensor_seq = 0;
     std::uint64_t applied_command_seq = 0;  // reported back to the flight software (FM-07)
+    bool test_command_sent = false;         // FM-11
     const auto apply_command = [&](const interfaces::ActuatorCommand& c, std::int64_t tick, double t) {
         applied_command_seq = c.seq;
         if (cmd.throttle <= 0.0 && c.throttle > 0.0) {
@@ -340,8 +344,25 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             packet.applied_command_seq = applied_command_seq;
             // Every packet and reply crosses the boundary in the wire format, whether the
             // flight software runs here or as its own process (Phase 9a/9b).
+            // FM-11: a fault inside the flight software is a test command, sent once at
+            // the fault's start, before that cycle's packet; accepted only in test mode.
+            if (fault.type == FaultType::NavCorruption && !test_command_sent && t >= fault.start_s - 1e-9) {
+                test_command_sent = true;
+                interfaces::TestCommand tc;
+                tc.kind = interfaces::TestCommandKind::CorruptNavigation;
+                tc.dr = fault.vector;
+                tc.dv = fault.rate_vector;
+                FlightComputerStep ack = flight_computer->test_command(tc);
+                if (ack.failed) {
+                    fsw_failed = true;
+                    event("flight_software_failed: " + ack.failure, t);
+                }
+                for (auto& e : ack.out.events) {
+                    event(std::move(e), t);
+                }
+            }
             fsw::FswOutput out;
-            {
+            if (!fsw_failed) {
                 FlightComputerStep step = flight_computer->step(packet);
                 if (step.failed) {
                     fsw_failed = true;
@@ -618,8 +639,11 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             settled_ticks = at_rest ? settled_ticks + 1 : 0;
             const bool tipped = core::tilt_from_vertical(y.q_LB) > kTipOverRad;
             if (tipped || static_cast<double>(settled_ticks) * h >= 1.0) {
-                td.outcome = tipped ? "tipped_over" : "landed";
-                td.within_limits = !tipped && !td.bottomed_out &&
+                // P7-03 as amended (FM-06): a landing needs the engine cut off; one
+                // still burning on the ground is not a landing within limits.
+                const bool engine_burning = mode == EngineMode::Starting || mode == EngineMode::Running;
+                td.outcome = tipped ? "tipped_over" : (engine_burning ? "landed_engine_running" : "landed");
+                td.within_limits = !tipped && !engine_burning && !td.bottomed_out &&
                                    td.vertical_speed_m_s <= sc.vehicle.td_max_vertical_speed_m_s &&
                                    td.horizontal_speed_m_s <= sc.vehicle.td_max_horizontal_speed_m_s &&
                                    td.tilt_rad <= sc.vehicle.td_max_tilt_rad &&

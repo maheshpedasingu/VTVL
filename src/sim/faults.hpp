@@ -21,6 +21,7 @@
 //   packet_loss              the flight computer receives no sensor packets (it does
 //                            not run; the actuators hold the last command)
 //   leg_switch_spurious      the leg touchdown switches read closed (latched)
+//   leg_switch_open          the leg touchdown switches never close (failed open, Phase 9c)
 //   nav_corruption           TEST HOOK: navigation estimate + `vector` m (position),
 //                            + `rate_vector` m/s (velocity), once, at start_s
 #pragma once
@@ -43,6 +44,7 @@ enum class FaultType {
     PacketLoss,
     LegSwitchSpurious,
     NavCorruption,
+    LegSwitchOpen,
 };
 
 struct FaultSpec {

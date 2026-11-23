@@ -45,7 +45,8 @@ EXPECTED = {
     "sensor packets lost 0.2 s": ("link_loss", "all"),       # Phase 9a: sequence gap
     "sensor packets lost 1 s": ("link_loss", "all"),
     "leg switch closes in flight": ("leg_switch_implausible", "all"),
-    "navigation corrupted 10 m (test hook)": ("estimator_divergence", "all"),
+    "navigation corrupted 10 m (test command)": ("estimator_divergence", "all"),
+    "leg switches fail open": ("leg_switch_failed_open", "all"),  # FM-06
 }
 
 
@@ -53,7 +54,7 @@ def test_every_case_has_an_expectation():
     assert set(EXPECTED) == set(fc.CASES)
 
 
-@pytest.mark.slow  # 156 flights
+@pytest.mark.slow  # 162 flights
 def test_fault_campaign(sim_exe):
     flights = fc.campaign(sim_exe, range(1, 4))
     print("\n" + fc.table(flights))
@@ -71,7 +72,7 @@ def test_responses_change_the_outcome(sim_exe):
     """The responses, not the detection alone, save these flights: without the monitor
     they are lost in every seed (MATHEMATICAL_MODEL.md section 19)."""
     saved = ["imu NaN 0.2 s", "accel bias step 0.2 m/s^2", "gyro bias step 0.1 deg/s", "leg switch closes in flight",
-             "navigation corrupted 10 m (test hook)", "propellant gauge NaN permanent"]
+             "navigation corrupted 10 m (test command)", "propellant gauge NaN permanent", "leg switches fail open"]
     flights = fc.campaign(sim_exe, range(1, 4), saved)
     for case in saved:
         on = [f.within_limits for f in flights if f.case == case and f.monitor]

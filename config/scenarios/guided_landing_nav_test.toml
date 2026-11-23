@@ -1,0 +1,62 @@
+# guided_landing_nav_test - the guided landing with a fault inside the flight software
+# (Phase 9c, requirement FM-11): at 25 s the simulator sends a test command that adds
+# 10 m to the navigation position estimate. The flight software accepts it only because
+# this scenario turns its test mode on. Used by the SIL tests (the flight-software
+# program reads its configuration from this file).
+schema_version = 1
+name = "guided_landing_nav_test"
+vehicle_file = "../vehicles/h1.toml"   # relative to this file
+seed = 1
+
+[simulation]
+tick_us = 1000
+max_time_s = 200.0
+fsw_period_ticks = 10           # flight software at 100 Hz
+telemetry_period_ticks = 20     # telemetry at 50 Hz
+event_time_tolerance_s = 1e-9
+landing_contact = true          # legs meet the ground; the run ends landed or tipped over
+truth_access = false            # realistic sensors: no truth access (FSW-02)
+
+[sensors]
+mode = "realistic"
+
+[environment]
+gravity_model = "inverse_square"   # "none" | "constant" | "inverse_square"
+atmosphere_model = "ussa1976"     # "none" | "ussa1976"
+earth_radius_m = 6356766.0         # USSA-1976 effective radius r0 (baseline reference R-03)
+
+[engine_model]
+dynamics = "first_order"        # "instant" (ideal, for verification) | "first_order" (lag, delay)
+
+[initial_state]
+position_m = [0.0, 0.0, 0.0]
+velocity_m_s = [0.0, 0.0, 0.0]
+propellant_kg = 1600.0
+on_pad = true
+
+[flight_program]
+type = "guided_hop"
+ignition_time_s = 1.0
+throttle = 1.0
+target_apogee_m = 500.0
+pitch_start_altitude_m = 30.0
+pitch_angle_deg = 5.0
+pitch_rate_deg_s = 1.0
+pitch_azimuth_deg = 0.0            # tilt toward local +x
+liftoff_speed_m_s = 0.5            # estimated vertical speed that counts as liftoff
+liftoff_timeout_s = 4.0            # abort if no liftoff this long after the ignition command
+propellant_reserve_kg = 900.0      # kept for the landing burn: cutoff if reached
+landing_site_m = [0.0, 0.0]        # back to the pad
+landing_design_throttle = 0.70     # sets the design deceleration of the landing burn (P8-03)
+terminal_height_m = 5.0            # feet height where the slow constant-speed descent starts (P8-03)
+terminal_speed_m_s = 0.8
+landing_max_tilt_deg = 15.0
+terminal_max_tilt_deg = 3.0
+
+[fault]
+type = "nav_corruption"
+start_s = 25.0
+vector = [10.0, 0.0, 10.0]
+
+[flight_software]
+test_mode = true

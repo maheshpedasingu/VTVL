@@ -166,4 +166,15 @@ struct ActuatorCommand {
     FlightPhase phase{FlightPhase::PadHold};
 };
 
+// Phase 9c (FM-11): a fault injection inside the flight software, sent as its own
+// message and accepted only in test mode (never in a flight build). It stands for a
+// software or memory fault; injected faults elsewhere stay on the world side.
+enum class TestCommandKind : std::uint32_t { CorruptNavigation = 1 };
+
+struct TestCommand {
+    TestCommandKind kind{TestCommandKind::CorruptNavigation};
+    core::Vec3 dr{};  // added to the navigation position estimate [m]
+    core::Vec3 dv{};  // added to the velocity estimate [m/s]
+};
+
 }  // namespace vtvl::interfaces

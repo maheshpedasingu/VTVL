@@ -76,6 +76,11 @@ endif()
 # Flight software: sees only interfaces/packets.hpp and core.
 add_library(vtvl_fsw STATIC src/fsw/open_loop_hop.cpp src/fsw/navigation.cpp src/fsw/attitude_control.cpp src/fsw/guidance.cpp)
 target_link_libraries(vtvl_fsw PUBLIC vtvl_core PRIVATE vtvl_warnings)
+# Phase 9c (FM-11): a flight build compiles the flight software's test commands out.
+option(VTVL_FLIGHT_BUILD "Build the flight software without test commands (flight build)" OFF)
+if(VTVL_FLIGHT_BUILD)
+  target_compile_definitions(vtvl_fsw PUBLIC VTVL_FLIGHT_BUILD)
+endif()
 
 # Simulation: world models, sensors, executive, configuration, telemetry.
 add_library(vtvl_simlib STATIC

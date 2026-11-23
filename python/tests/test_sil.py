@@ -9,6 +9,8 @@ import subprocess
 
 import pytest
 
+from vtvl import fault_campaign as fc
+
 FILES = ["telemetry.csv", "measurements.csv", "navigation.csv", "nis.csv", "nav_errors.csv"]
 
 
@@ -47,3 +49,18 @@ def test_deadline_option_accepted(sim_exe, fsw_exe, repo_root, tmp_path):
     scen = str(repo_root / "config/scenarios/guided_landing.toml")
     out = _run(sim_exe, [scen, "--fsw-process", str(fsw_exe), "--fsw-deadline", "5", "--out"], tmp_path, "d")
     assert json.loads((out / "run.json").read_text())["touchdown"]["within_limits"] is True
+
+
+@pytest.mark.slow  # 2 x 2 x 2 x 4 cases = 32 flights
+def test_fault_cases_identical_in_sil(sim_exe, fsw_exe):
+    """FM-02, FM-03 in SIL: detection, latency, classification, responses and outcome per
+    flight are identical with the flight software in its own process (the full 27-case
+    campaign in SIL is in MATHEMATICAL_MODEL.md section 23)."""
+    cases = ["commands 50 ms late", "sensor packets lost 1 s", "navigation corrupted 10 m (test command)",
+             "leg switches fail open"]
+    a = fc.campaign(sim_exe, range(1, 3), cases)
+    b = fc.campaign(sim_exe, range(1, 3), cases, fsw=fsw_exe)
+    for x, y in zip(a, b):
+        assert (x.case, x.monitor, x.seed) == (y.case, y.monitor, y.seed)
+        assert x == y or (x.miss_m != x.miss_m and y.miss_m != y.miss_m and
+                          {**x.__dict__, "miss_m": 0} == {**y.__dict__, "miss_m": 0}), (x, y)

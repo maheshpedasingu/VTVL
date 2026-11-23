@@ -38,6 +38,20 @@ FlightComputerStep InProcessComputer::step(const interfaces::SensorPacket& packe
     return s;
 }
 
+FlightComputerStep InProcessComputer::test_command(const interfaces::TestCommand& command) {
+    FlightComputerStep s;
+    const auto up = interfaces::decode_test_command(interfaces::encode(command));
+    if (!up.ok) {
+        throw std::logic_error("test command failed its own wire round trip: " + up.error);
+    }
+    const auto down = interfaces::decode_test_ack(interfaces::encode_test_ack(fsw_.test_command(up.value)));
+    if (!down.ok) {
+        throw std::logic_error("test acknowledgement failed its own wire round trip: " + down.error);
+    }
+    s.out.events = down.value;
+    return s;
+}
+
 namespace {
 
 constexpr std::chrono::duration<double> kStartupDeadline{20.0};
@@ -111,6 +125,16 @@ ProcessComputer::ProcessComputer(const Scenario& sc, const std::filesystem::path
 ProcessComputer::~ProcessComputer() = default;
 
 FlightComputerStep ProcessComputer::step(const interfaces::SensorPacket& packet) {
+    return exchange(interfaces::encode(packet), interfaces::MessageType::Reply);
+}
+
+FlightComputerStep ProcessComputer::test_command(const interfaces::TestCommand& command) {
+    return exchange(interfaces::encode(command), interfaces::MessageType::TestAck);
+}
+
+// Sends one request and waits (command deadline) for the expected answer, or a Failure.
+FlightComputerStep ProcessComputer::exchange(const std::vector<std::uint8_t>& request,
+                                             interfaces::MessageType expected) {
     FlightComputerStep s;
     if (dead_) {
         s.failed = true;
@@ -124,7 +148,7 @@ FlightComputerStep ProcessComputer::step(const interfaces::SensorPacket& packet)
         s.failure = std::move(why);
         return s;
     };
-    if (!child_->write(interfaces::encode(packet))) {
+    if (!child_->write(request)) {
         return fail("flight-software process ended (its input is closed)");
     }
     std::vector<std::uint8_t> frame;
@@ -146,6 +170,14 @@ FlightComputerStep ProcessComputer::step(const interfaces::SensorPacket& packet)
     if (type == interfaces::MessageType::Failure) {
         const auto f = interfaces::decode_failure(frame);
         return fail(f.ok ? f.value : "bad failure message: " + f.error);
+    }
+    if (expected == interfaces::MessageType::TestAck) {
+        auto ack = interfaces::decode_test_ack(frame);
+        if (!ack.ok) {
+            return fail("bad test acknowledgement: " + ack.error);
+        }
+        s.out.events = std::move(ack.value);
+        return s;
     }
     auto reply = fsw::decode_reply(frame);
     if (!reply.ok) {

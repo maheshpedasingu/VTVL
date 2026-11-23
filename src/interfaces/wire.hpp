@@ -44,7 +44,18 @@ inline constexpr std::size_t kFrameOverhead = 16;         // header 12 + CRC 4
 // (Phase 9b; encoded in fsw/fsw_wire.hpp). Hello: the flight computer's first
 // message, naming the configuration it loaded. Failure: the flight computer stopped
 // on an error (text), sent instead of a reply.
-enum class MessageType : std::uint16_t { Sensor = 1, Command = 2, Reply = 3, Hello = 4, Failure = 5 };
+// TestCommand: simulator -> flight computer, a fault injection that only a flight
+// computer in test mode accepts (Phase 9c, FM-11); answered by a TestAck with the
+// events it caused (accepted or refused).
+enum class MessageType : std::uint16_t {
+    Sensor = 1,
+    Command = 2,
+    Reply = 3,
+    Hello = 4,
+    Failure = 5,
+    TestCommand = 6,
+    TestAck = 7
+};
 
 // Limits that keep a corrupt length from allocating without bound.
 inline constexpr std::uint32_t kMaxPayloadBytes = 1u << 20;
@@ -453,6 +464,43 @@ struct Hello {
 }
 [[nodiscard]] inline Decoded<std::string> decode_failure(const std::vector<std::uint8_t>& bytes) {
     return wire::decode_as<std::string>(bytes, MessageType::Failure, [](wire::Reader& r) { return r.str(); });
+}
+
+[[nodiscard]] inline std::vector<std::uint8_t> encode(const TestCommand& c) {
+    return wire::frame_with(MessageType::TestCommand, [&](wire::Writer& w) {
+        w.u32(static_cast<std::uint32_t>(c.kind));
+        w.vec3(c.dr);
+        w.vec3(c.dv);
+    });
+}
+[[nodiscard]] inline Decoded<TestCommand> decode_test_command(const std::vector<std::uint8_t>& bytes) {
+    return wire::decode_as<TestCommand>(bytes, MessageType::TestCommand, [](wire::Reader& r) {
+        TestCommand c;
+        c.kind = static_cast<TestCommandKind>(r.u32());
+        c.dr = r.vec3();
+        c.dv = r.vec3();
+        return c;
+    });
+}
+
+// TestAck: the events a test command caused.
+[[nodiscard]] inline std::vector<std::uint8_t> encode_test_ack(const std::vector<std::string>& events) {
+    return wire::frame_with(MessageType::TestAck, [&](wire::Writer& w) {
+        w.u32(static_cast<std::uint32_t>(events.size()));
+        for (const auto& e : events) {
+            w.str(e);
+        }
+    });
+}
+[[nodiscard]] inline Decoded<std::vector<std::string>> decode_test_ack(const std::vector<std::uint8_t>& bytes) {
+    return wire::decode_as<std::vector<std::string>>(bytes, MessageType::TestAck, [](wire::Reader& r) {
+        std::vector<std::string> ev;
+        const std::uint32_t n = r.count();
+        for (std::uint32_t i = 0; i < n && !r.failed(); ++i) {
+            ev.push_back(r.str());
+        }
+        return ev;
+    });
 }
 
 [[nodiscard]] inline Decoded<SensorPacket> decode_sensor(const std::vector<std::uint8_t>& bytes) {

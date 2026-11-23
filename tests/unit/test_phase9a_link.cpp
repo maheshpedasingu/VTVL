@@ -278,8 +278,9 @@ TEST(Phase9aLink, NoLinkEventsWithoutAFault) {
     EXPECT_TRUE(r.touchdown.within_limits);
 }
 
-// Commands 200 ms late: still latency, and the engine and gimbal checks (which assume
-// prompt commands) are held, so guidance's engine model is not wrongly rescaled.
+// Commands 200 ms late: still latency, and the engine and gimbal checks do not mistake the
+// delay for a fault, so guidance's engine model is not wrongly rescaled. (Phase 9a held
+// the checks; since Phase 9c they compare with the command actually applied.)
 TEST(Phase9aLink, ResponseChecksAreHeldWhileCommandsAreLate) {
     auto sc = scenario("guided_landing.toml");
     sc.fault.type = vtvl::sim::FaultType::CommandDelay;

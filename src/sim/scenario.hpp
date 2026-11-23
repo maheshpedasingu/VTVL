@@ -108,13 +108,14 @@ struct Scenario {
     // guided hops) and the injected fault ([fault], optional).
     fsw::FaultMonitorConfig monitor{};
     FaultSpec fault{};
+    // Phase 9c (FM-11): [flight_software] test_mode, the flight software accepts test
+    // commands (fault injection inside it, e.g. nav_corruption). Default off.
+    bool fsw_test_mode{false};
 
     [[nodiscard]] fsw::FlightSoftwareOptions fsw_options() const {
         fsw::FlightSoftwareOptions o{program_type, attitude_step, vehicle.control, guidance};
         o.monitor = monitor;
-        if (fault.type == FaultType::NavCorruption) {
-            o.nav_corruption = {true, fault.start_s, fault.vector, fault.rate_vector};
-        }
+        o.test_mode = fsw_test_mode;
         o.gnss_sigma_h_m = vehicle.navigation.gnss_horizontal_sigma_m;
         o.gnss_sigma_v_m = vehicle.navigation.gnss_vertical_sigma_m;
         o.gnss_sigma_vel_m_s = vehicle.navigation.gnss_velocity_sigma_m_s;

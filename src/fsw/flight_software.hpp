@@ -21,6 +21,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -50,23 +51,15 @@ struct AttitudeStepParams {
     double end_s{0.0};
 };
 
-// TEST HOOK (Phase 8c fault injection "nav_corruption"): at t_s, add dr, dv to the
-// navigation estimate, as a software or memory fault would. Only set by a scenario
-// that declares this fault; recorded in run.json.
-struct NavCorruptionTest {
-    bool enabled{false};
-    double t_s{0.0};
-    core::Vec3 dr{};
-    core::Vec3 dv{};
-};
-
 struct FlightSoftwareOptions {
     ProgramType type{ProgramType::OpenLoopHop};
     AttitudeStepParams step{};
     AttitudeControlConfig control{};
     GuidanceConfig guidance{};
     FaultMonitorConfig monitor{};  // Phase 8c (guided hop only)
-    NavCorruptionTest nav_corruption{};
+    // Phase 9c (FM-11): accept test commands (fault injection inside the flight
+    // software). Off unless the scenario turns it on; compiled out of a flight build.
+    bool test_mode{false};
     double gnss_sigma_h_m{1.0}, gnss_sigma_v_m{2.0}, gnss_sigma_vel_m_s{0.1};  // reset after divergence
 };
 
@@ -88,6 +81,27 @@ public:
         nav_.set_bridge_imu_gaps(monitoring_);
     }
 
+    // A test command (FM-11): applied only in test mode, never in a flight build;
+    // returns the events it caused (accepted or refused, always logged).
+    [[nodiscard]] std::vector<std::string> test_command(const interfaces::TestCommand& c) {
+#ifdef VTVL_FLIGHT_BUILD
+        (void)c;
+        return {"test_command_refused: flight build (test commands are compiled out)"};
+#else
+        if (!options_.test_mode) {
+            return {"test_command_refused: test mode is off"};
+        }
+        if (c.kind != interfaces::TestCommandKind::CorruptNavigation) {
+            return {"test_command_refused: unknown test command"};
+        }
+        if (!nav_.initialised()) {
+            return {"test_command_refused: navigation not initialised"};
+        }
+        nav_.corrupt_for_test(c.dr, c.dv);
+        return {"fault_injection: navigation estimate corrupted (test command)"};
+#endif
+    }
+
     // One cycle. Link checks first (Phase 9a, FM-07), then the programs; every
     // command leaves numbered and tagged with the packet it answers.
     [[nodiscard]] FswOutput step(const interfaces::SensorPacket& packet_in) {
@@ -105,6 +119,7 @@ public:
         inner.command.seq = ++command_seq_;
         inner.command.sensor_seq = packet_in.seq;
         last_command_ = inner.command;
+        history_[command_seq_ % kCommandHistory] = inner.command;
         return inner;
     }
 
@@ -139,6 +154,7 @@ private:
         // at once, it is the last one sent; behind for several cycles, commands are late.
         if (monitoring_ && command_seq_ > 0 && p.applied_command_seq != 0) {
             const std::uint64_t lag = command_seq_ > p.applied_command_seq ? command_seq_ - p.applied_command_seq : 0;
+            command_lag_ = lag;
             latency_streak_ = lag >= 1 ? latency_streak_ + 1 : 0;
             if (latency_streak_ >= options_.monitor.command_latency_cycles && !latency_reported_) {
                 latency_reported_ = true;
@@ -163,12 +179,6 @@ private:
         interfaces::SensorPacket packet = packet_in;
         if (monitoring_) {
             monitor_.screen_packet(packet, out.events);
-        }
-        const auto& nc = options_.nav_corruption;
-        if (nc.enabled && !corrupted_ && nav_.initialised() && packet.t_s >= nc.t_s - 1e-9) {
-            corrupted_ = true;
-            nav_.corrupt_for_test(nc.dr, nc.dv);
-            out.events.emplace_back("fault_injection: navigation estimate corrupted (test hook)");
         }
         if (!packet.from_truth) {
             nav_.step(packet);
@@ -218,6 +228,7 @@ private:
                     gi.leg_contact = false;
                     gi.leg_switch_failed = true;
                 }
+                gi.arrested_backup = true;  // FM-06: switches that never close
             }
             if (packet.from_truth) {
                 gi.valid = packet.valid;
@@ -239,6 +250,13 @@ private:
             sp.w_B_ref = g.w_B_ref;
             flying = g.attitude_control;
             out.predicted_apogee_m = g.predicted_apogee_m;
+            if (g.landed_switches_open) {
+                // FM-06: on the ground with the engine running and no switch closed: the
+                // switches have failed open. Guidance has cut the engine off.
+                out.events.emplace_back(
+                    "fault_detected: leg_switch_failed_open: descent arrested near the ground, switches still open");
+                out.events.emplace_back("fault_response: engine cut off at the arrested descent");
+            }
             out.events.insert(out.events.end(), std::make_move_iterator(g.events.begin()),
                               std::make_move_iterator(g.events.end()));
         }
@@ -301,9 +319,19 @@ private:
             mi.throttle_cmd = out.command.throttle;
             mi.gimbal_pitch_cmd_prev = last_gimbal_pitch_cmd_;
             mi.gimbal_yaw_cmd_prev = last_gimbal_yaw_cmd_;
-            // Like the gimbal check below, the engine check compares the response with
-            // prompt commands, so it is held while the commands are known to be late.
-            if (!latency_reported_ && monitor_.check_engine(mi, out.events) == MonitorAction::ScaleThrust) {
+            // Phase 9c (P9-04 alternative): the engine and gimbal checks compare the
+            // response with the commands the actuators actually applied. With the
+            // actuators `lag` commands behind (measured from their report, FM-07), the
+            // command acting over the coming period is the one sent lag cycles before
+            // this one, and over the past period the one sent lag cycles before the last.
+            if (command_lag_ > 0 && command_lag_ < kCommandHistory) {
+                const auto& next = history_[(command_seq_ + 1 - command_lag_) % kCommandHistory];
+                const auto& past = history_[(command_seq_ - command_lag_) % kCommandHistory];
+                mi.throttle_cmd = next.throttle;
+                mi.gimbal_pitch_cmd_prev = past.gimbal_pitch_rad;
+                mi.gimbal_yaw_cmd_prev = past.gimbal_yaw_rad;
+            }
+            if (command_lag_ < kCommandHistory && monitor_.check_engine(mi, out.events) == MonitorAction::ScaleThrust) {
                 const double k = std::clamp(monitor_.thrust_ratio(), 0.5, 1.0);
                 guidance_.set_thrust_scale(k);
                 if (!engine_response_logged_) {
@@ -313,10 +341,9 @@ private:
                     out.events.emplace_back(buf);
                 }
             }
-            // The gimbal check compares the readback with prompt commands; while the
-            // commands are known to be late (FM-07) it would report the delay as an
-            // actuator fault, so it waits until they are up to date again.
-            if (!latency_reported_ && monitor_.check_gimbal(packet, mi, out.events) == MonitorAction::GimbalFault) {
+            // (Beyond the history, about 2.5 s behind, both checks wait.)
+            if (command_lag_ < kCommandHistory &&
+                monitor_.check_gimbal(packet, mi, out.events) == MonitorAction::GimbalFault) {
                 out.events.emplace_back("fault_response: none available (no redundant gimbal actuator)");
             }
         }
@@ -396,7 +423,6 @@ private:
     HopGuidance guidance_;
     FaultMonitor monitor_;
     bool monitoring_{false};
-    bool corrupted_{false};
     bool leg_response_logged_{false}, engine_response_logged_{false}, imu_response_logged_{false};
     double last_gimbal_pitch_cmd_{0.0}, last_gimbal_yaw_cmd_{0.0};
     double last_throttle_{0.0};
@@ -408,6 +434,11 @@ private:
     int latency_streak_{0};
     bool latency_reported_{false};
     bool link_gap_reported_{false};
+    // Phase 9c: the commands sent, by sequence number, so the monitor can compare the
+    // response with the command the actuators applied.
+    static constexpr std::uint64_t kCommandHistory = 256;
+    std::array<interfaces::ActuatorCommand, kCommandHistory> history_{};
+    std::uint64_t command_lag_{0};
 };
 
 }  // namespace vtvl::fsw

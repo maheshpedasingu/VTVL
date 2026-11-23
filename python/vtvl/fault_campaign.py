@@ -58,8 +58,9 @@ CASES: dict[str, str] = {
     "sensor packets lost 1 s": 'type = "packet_loss"\nstart_s = 25.0\nduration_s = 1.0',
     # software state error
     "leg switch closes in flight": 'type = "leg_switch_spurious"\nstart_s = 30.0',
+    "leg switches fail open": 'type = "leg_switch_open"\nstart_s = 0.0',  # Phase 9c (FM-06)
     # estimator divergence
-    "navigation corrupted 10 m (test hook)": 'type = "nav_corruption"\nstart_s = 25.0\nvector = [10.0, 0.0, 10.0]',
+    "navigation corrupted 10 m (test command)": 'type = "nav_corruption"\nstart_s = 25.0\nvector = [10.0, 0.0, 10.0]',
 }
 
 
@@ -84,14 +85,20 @@ def scenario_text(fault: str, monitor: bool, seed: int) -> str:
     text = text.replace('vehicle_file = "../vehicles/h1.toml"',
                         f'vehicle_file = "{(REPO / "config/vehicles/h1.toml").as_posix()}"')
     text = text.replace("seed = 1", f"seed = {seed}", 1) if "seed = 1" in text else text
-    return text + f"\n[fault]\n{fault}\n\n[fault_monitor]\nenabled = {'true' if monitor else 'false'}\n"
+    text += f"\n[fault]\n{fault}\n\n[fault_monitor]\nenabled = {'true' if monitor else 'false'}\n"
+    if "nav_corruption" in fault:  # injected inside the flight software: needs test mode (FM-11)
+        text += "\n[flight_software]\ntest_mode = true\n"
+    return text
 
 
-def fly(sim: Path, case: str, monitor: bool, seed: int, work: Path) -> Flight:
+def fly(sim: Path, case: str, monitor: bool, seed: int, work: Path, fsw: Path | None = None) -> Flight:
+    """One flight; with `fsw` (the vtvl_fsw program) the flight software runs as its own
+    process (software in the loop, Phase 9b/9c)."""
     path = work / f"case_{abs(hash((case, monitor, seed)))}.toml"
     path.write_text(scenario_text(CASES[case], monitor, seed))
     out = work / f"run_{path.stem}"
-    subprocess.run([str(sim), str(path), "--out", str(out)], check=True, capture_output=True, text=True)
+    sil = ["--fsw-process", str(fsw)] if fsw is not None else []
+    subprocess.run([str(sim), str(path), *sil, "--out", str(out)], check=True, capture_output=True, text=True)
     m = json.loads((out / "run.json").read_text())
     f, td = m["fault"], m["touchdown"]
     return Flight(case, monitor, seed, m["termination"], bool(td["within_limits"]),
@@ -100,13 +107,13 @@ def fly(sim: Path, case: str, monitor: bool, seed: int, work: Path) -> Flight:
                   int(f["false_alarms"]), int(f.get("dispersion_detections", 0)))
 
 
-def campaign(sim: Path, seeds: range, cases: list[str] | None = None) -> list[Flight]:
+def campaign(sim: Path, seeds: range, cases: list[str] | None = None, fsw: Path | None = None) -> list[Flight]:
     flights = []
     with tempfile.TemporaryDirectory() as tmp:
         for case in cases or list(CASES):
             for monitor in (True, False):
                 for seed in seeds:
-                    flights.append(fly(sim, case, monitor, seed, Path(tmp)))
+                    flights.append(fly(sim, case, monitor, seed, Path(tmp), fsw))
     return flights
 
 
@@ -131,9 +138,11 @@ def table(flights: list[Flight]) -> str:
 
 
 if __name__ == "__main__":
+    # python -m vtvl.fault_campaign <vtvl_sim> [seeds] [<vtvl_fsw>]   (third: SIL)
     exe = Path(sys.argv[1])
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 5
-    result = campaign(exe, range(1, n + 1))
+    fsw_exe = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+    result = campaign(exe, range(1, n + 1), fsw=fsw_exe)
     print(table(result))
     print(f"\nfalse alarms (detections before the fault): {sum(f.false_alarms for f in result)}")
     print(f"correct detections of a dispersed engine: {sum(f.dispersion_detections for f in result)}")

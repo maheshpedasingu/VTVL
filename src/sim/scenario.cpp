@@ -677,6 +677,7 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
         }
     }
     // [fault] (optional, Phase 8c): one injected fault, see sim/faults.hpp.
+    s.fsw_test_mode = doc.has("flight_software.test_mode") && doc.boolean("flight_software.test_mode");
     if (doc.has("fault.type")) {
         auto& f = s.fault;
         f.type_name = doc.string("fault.type");
@@ -690,6 +691,7 @@ Scenario load_scenario(const std::filesystem::path& scenario_file) {
             {"command_delay", FaultType::CommandDelay},
             {"packet_loss", FaultType::PacketLoss},
             {"leg_switch_spurious", FaultType::LegSwitchSpurious},
+            {"leg_switch_open", FaultType::LegSwitchOpen},
             {"nav_corruption", FaultType::NavCorruption},
         };
         for (const auto& [name, type] : kTypes) {

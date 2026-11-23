@@ -23,6 +23,7 @@
 
 #include "fsw/flight_software.hpp"
 #include "interfaces/packets.hpp"
+#include "interfaces/wire.hpp"
 
 namespace vtvl::sim {
 
@@ -39,12 +40,15 @@ class FlightComputer {
 public:
     virtual ~FlightComputer() = default;
     [[nodiscard]] virtual FlightComputerStep step(const interfaces::SensorPacket& packet) = 0;
+    // A test command (FM-11); its events are in out.events (the command is unused).
+    [[nodiscard]] virtual FlightComputerStep test_command(const interfaces::TestCommand& command) = 0;
 };
 
 class InProcessComputer final : public FlightComputer {
 public:
     explicit InProcessComputer(const Scenario& sc);
     [[nodiscard]] FlightComputerStep step(const interfaces::SensorPacket& packet) override;
+    [[nodiscard]] FlightComputerStep test_command(const interfaces::TestCommand& command) override;
 
 private:
     fsw::FlightSoftware fsw_;
@@ -59,8 +63,10 @@ public:
                     const std::vector<std::string>& extra_args = {});
     ~ProcessComputer() override;
     [[nodiscard]] FlightComputerStep step(const interfaces::SensorPacket& packet) override;
+    [[nodiscard]] FlightComputerStep test_command(const interfaces::TestCommand& command) override;
 
 private:
+    FlightComputerStep exchange(const std::vector<std::uint8_t>& request, interfaces::MessageType expected);
     std::unique_ptr<ChildProcess> child_;
     std::chrono::duration<double> deadline_;
     bool dead_{false};

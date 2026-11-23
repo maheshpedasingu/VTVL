@@ -8,7 +8,9 @@
 // Hello with the hashes of the files it loaded. Then, for each sensor packet on
 // standard input, it sends one reply (command and telemetry) on standard output. End
 // of input: it exits with code 0. A flight-software error: it sends a Failure with the
-// error's text and exits with code 3.
+// error's text and exits with code 3. A test command (Phase 9c, FM-11) is answered with
+// a TestAck carrying the events it caused; the flight software decides whether to
+// accept it (test mode).
 //
 // Test hooks of this program only, for requirement FM-08 (they never reach the flight
 // software): --test-hang-at N stops answering at the N-th packet (as a hung flight
@@ -101,6 +103,17 @@ int main(int argc, char** argv) {
         frame.resize(12 + h.rest);
         if (!read_exact(frame.data() + 12, h.rest)) {
             return 0;
+        }
+        if (h.type == vtvl::interfaces::MessageType::TestCommand) {  // FM-11
+            const auto tc = vtvl::interfaces::decode_test_command(frame);
+            if (!tc.ok) {
+                (void)send(vtvl::interfaces::encode_failure("bad test command: " + tc.error));
+                return 3;
+            }
+            if (!send(vtvl::interfaces::encode_test_ack(fsw.test_command(tc.value)))) {
+                return 3;
+            }
+            continue;
         }
         const auto packet = vtvl::interfaces::decode_sensor(frame);
         if (!packet.ok) {
