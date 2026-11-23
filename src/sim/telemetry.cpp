@@ -238,11 +238,11 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
 }
 
 // ---------------------------------------------------------------------------
-// Replay file (Phase 10a)
+// Replay file (Phase 10a) and live stream (Phase 10c): shared pieces
 
-void ReplayRecorder::row(const TelemetryRow& r) {
+ReplaySample replay_sample(const TelemetryRow& r) {
     const auto& s = r.state;
-    Sample x{};
+    ReplaySample x{};
     x.t_s = r.t_s;
     x.x_cm_m = r.forces.mass.x_cm_m;
     x.eta = s.eta;
@@ -259,38 +259,61 @@ void ReplayRecorder::row(const TelemetryRow& r) {
     x.wind_L = r.forces.wind_L;
     x.q_LB = s.q_LB;
     x.compression_m = r.forces.contact.compression_m;
-    rows_.push_back(x);
-    if (telemetry_ != nullptr) {
-        telemetry_->row(r);
-    }
+    return x;
 }
 
-void ReplayRecorder::record(const NavRecord& r) {
-    if (r.nav.valid) {
-        estimates_.push_back({r.nav.t_s, r.nav.r_L, r.nav.q_LB});
+std::vector<std::string> replay_columns(int legs) {
+    std::vector<std::string> c{"t_s",       "phase",         "x_m",          "y_m",
+                               "z_m",       "vx_m_s",        "vy_m_s",       "vz_m_s",
+                               "qw",        "qx",            "qy",           "qz",
+                               "tilt_deg",  "x_cm_m",        "throttle_actual", "engine_mode",
+                               "thrust_n",  "gimbal_pitch_actual_rad", "gimbal_yaw_actual_rad",
+                               "usable_propellant_kg", "wind_x_m_s", "wind_y_m_s", "wind_z_m_s",
+                               "legs_in_contact"};
+    for (int k = 0; k < legs; ++k) {
+        c.push_back("leg" + std::to_string(k + 1) + "_compression_m");
     }
-    if (navigation_ != nullptr) {
-        navigation_->record(r);
+    for (const char* n : {"est_x_m", "est_y_m", "est_z_m", "est_qw", "est_qx", "est_qy", "est_qz"}) {
+        c.emplace_back(n);
+    }
+    return c;
+}
+
+void replay_values(const ReplaySample& s, const ReplayEstimate* e, int legs, std::vector<std::string>& out) {
+    out.clear();
+    for (double v : {s.t_s}) {
+        out.push_back(num(v));
+    }
+    out.push_back(std::to_string(s.phase));
+    for (double v : {s.r_L.x, s.r_L.y, s.r_L.z, s.v_L.x, s.v_L.y, s.v_L.z, s.q_LB.w, s.q_LB.x, s.q_LB.y, s.q_LB.z,
+                     s.tilt_deg, s.x_cm_m, s.eta}) {
+        out.push_back(num(v));
+    }
+    out.push_back(std::to_string(s.engine_mode));
+    for (double v : {s.thrust_n, s.gimbal_pitch_rad, s.gimbal_yaw_rad, s.propellant_kg, s.wind_L.x, s.wind_L.y,
+                     s.wind_L.z}) {
+        out.push_back(num(v));
+    }
+    out.push_back(std::to_string(s.legs_in_contact));
+    for (int k = 0; k < legs; ++k) {
+        out.push_back(num(s.compression_m[static_cast<std::size_t>(k)]));
+    }
+    if (e == nullptr) {
+        for (int k = 0; k < 7; ++k) {
+            out.emplace_back("null");
+        }
+    } else {
+        for (double v : {e->r_L.x, e->r_L.y, e->r_L.z, e->q_LB.w, e->q_LB.x, e->q_LB.y, e->q_LB.z}) {
+            out.push_back(num(v));
+        }
     }
 }
 
 namespace {
 
-template <class F>
-void series(std::ostream& out, const char* name, std::size_t n, F value, bool last = false) {
-    out << "    \"" << name << "\": [";
-    for (std::size_t i = 0; i < n; ++i) {
-        out << (i == 0 ? "" : ",") << value(i);
-    }
-    out << "]" << (last ? "\n" : ",\n");
-}
-
-}  // namespace
-
-void ReplayRecorder::write(std::ostream& out, const Scenario& sc, const RunResult& res) const {
+// The description of the run shared by replay.json and the stream header.
+void write_description(std::ostream& out, const Scenario& sc) {
     const auto& legs = sc.vehicle.legs;
-    const std::size_t n = rows_.size();
-    out << "{\n  \"schema\": \"vtvl-replay\",\n  \"version\": 1,\n";
     out << "  \"scenario\": \"" << json_escape(sc.name) << "\",\n";
     out << "  \"vehicle\": \"" << json_escape(sc.vehicle.name) << "\",\n";
     out << "  \"frame\": \"L: x East, y North, z Up, origin at the pad centre; q_LB (w, x, y, z) rotates body "
@@ -314,84 +337,174 @@ void ReplayRecorder::write(std::ostream& out, const Scenario& sc, const RunResul
         out << (i == 0 ? "" : ", ") << num(45.0 + 360.0 * i / legs.count);
     }
     out << "]}\n  },\n";
-    out << "  \"site_L\": [" << num(res.touchdown.site_L.x) << ", " << num(res.touchdown.site_L.y) << ", "
-        << num(res.touchdown.site_L.z) << "],\n";
+    out << "  \"site_L\": [" << num(sc.guidance.landing.site_x_m) << ", " << num(sc.guidance.landing.site_y_m)
+        << ", 0],\n";
     out << "  \"flight_computer\": \""
         << json_escape(sc.fsw_process.empty() ? std::string("in_process") : sc.fsw_process.filename().string())
         << "\",\n";
-    out << "  \"termination\": \"" << json_escape(res.termination) << "\",\n";
-    out << "  \"t_end_s\": " << num(res.t_end_s) << ",\n";
     // Names by number, as interfaces::FlightPhase and world::EngineMode.
     out << "  \"phase_names\": [\"PadHold\", \"Burn\", \"Coast\", \"Ignition\", \"VerticalRise\", \"PitchOver\", "
            "\"PoweredAscent\", \"Descent\", \"Abort\", \"LandingBurn\", \"TerminalDescent\", \"Landed\"],\n";
     out << "  \"engine_mode_names\": [\"Off\", \"Starting\", \"Running\", \"ShuttingDown\", \"Failed\"],\n";
+}
+
+std::string touchdown_json(const TouchdownReport& td) {
+    std::ostringstream o;
+    o << "{\"occurred\": " << (td.occurred ? "true" : "false") << ", \"t_s\": " << num(td.t_s) << ", \"outcome\": \""
+      << json_escape(td.outcome) << "\", \"within_limits\": " << (td.within_limits ? "true" : "false")
+      << ", \"vertical_speed_m_s\": " << num(td.vertical_speed_m_s)
+      << ", \"horizontal_speed_m_s\": " << num(td.horizontal_speed_m_s)
+      << ", \"tilt_deg\": " << num(td.tilt_rad * 180.0 / std::numbers::pi)
+      << ", \"max_compression_m\": " << num(td.max_compression_m) << "}";
+    return o.str();
+}
+
+}  // namespace
+
+void ReplayRecorder::row(const TelemetryRow& r) {
+    rows_.push_back(replay_sample(r));
+    if (telemetry_ != nullptr) {
+        telemetry_->row(r);
+    }
+}
+
+void ReplayRecorder::event(const SimEvent& e) {
+    if (telemetry_ != nullptr) {
+        telemetry_->event(e);
+    }
+}
+
+void ReplayRecorder::record(const NavRecord& r) {
+    if (r.nav.valid) {
+        estimates_.push_back({r.nav.t_s, r.nav.r_L, r.nav.q_LB});
+    }
+    if (navigation_ != nullptr) {
+        navigation_->record(r);
+    }
+}
+
+void ReplayRecorder::write(std::ostream& out, const Scenario& sc, const RunResult& res) const {
+    const int legs = sc.vehicle.legs.count;
+    const std::size_t n = rows_.size();
+    out << "{\n  \"schema\": \"vtvl-replay\",\n  \"version\": 1,\n";
+    write_description(out, sc);
+    out << "  \"termination\": \"" << json_escape(res.termination) << "\",\n";
+    out << "  \"t_end_s\": " << num(res.t_end_s) << ",\n";
     out << "  \"events\": [";
     for (std::size_t i = 0; i < res.events.size(); ++i) {
         out << (i == 0 ? "\n    " : ",\n    ") << "{\"t_s\": " << num(res.events[i].t_s) << ", \"name\": \""
             << json_escape(res.events[i].name) << "\"}";
     }
     out << "\n  ],\n";
-    const auto& td = res.touchdown;
-    out << "  \"touchdown\": {\"occurred\": " << (td.occurred ? "true" : "false") << ", \"t_s\": " << num(td.t_s)
-        << ", \"outcome\": \"" << json_escape(td.outcome) << "\", \"within_limits\": "
-        << (td.within_limits ? "true" : "false") << ", \"vertical_speed_m_s\": " << num(td.vertical_speed_m_s)
-        << ", \"horizontal_speed_m_s\": " << num(td.horizontal_speed_m_s)
-        << ", \"tilt_deg\": " << num(td.tilt_rad * 180.0 / std::numbers::pi)
-        << ", \"max_compression_m\": " << num(td.max_compression_m) << "},\n";
+    out << "  \"touchdown\": " << touchdown_json(res.touchdown) << ",\n";
     out << "  \"samples\": " << n << ",\n";
     out << "  \"series\": {\n";
-    const auto& R = rows_;
-    series(out, "t_s", n, [&](std::size_t i) { return num(R[i].t_s); });
-    series(out, "phase", n, [&](std::size_t i) { return std::to_string(R[i].phase); });
-    series(out, "x_m", n, [&](std::size_t i) { return num(R[i].r_L.x); });
-    series(out, "y_m", n, [&](std::size_t i) { return num(R[i].r_L.y); });
-    series(out, "z_m", n, [&](std::size_t i) { return num(R[i].r_L.z); });
-    series(out, "vx_m_s", n, [&](std::size_t i) { return num(R[i].v_L.x); });
-    series(out, "vy_m_s", n, [&](std::size_t i) { return num(R[i].v_L.y); });
-    series(out, "vz_m_s", n, [&](std::size_t i) { return num(R[i].v_L.z); });
-    series(out, "qw", n, [&](std::size_t i) { return num(R[i].q_LB.w); });
-    series(out, "qx", n, [&](std::size_t i) { return num(R[i].q_LB.x); });
-    series(out, "qy", n, [&](std::size_t i) { return num(R[i].q_LB.y); });
-    series(out, "qz", n, [&](std::size_t i) { return num(R[i].q_LB.z); });
-    series(out, "tilt_deg", n, [&](std::size_t i) { return num(R[i].tilt_deg); });
-    series(out, "x_cm_m", n, [&](std::size_t i) { return num(R[i].x_cm_m); });
-    series(out, "throttle_actual", n, [&](std::size_t i) { return num(R[i].eta); });
-    series(out, "engine_mode", n, [&](std::size_t i) { return std::to_string(R[i].engine_mode); });
-    series(out, "thrust_n", n, [&](std::size_t i) { return num(R[i].thrust_n); });
-    series(out, "gimbal_pitch_actual_rad", n, [&](std::size_t i) { return num(R[i].gimbal_pitch_rad); });
-    series(out, "gimbal_yaw_actual_rad", n, [&](std::size_t i) { return num(R[i].gimbal_yaw_rad); });
-    series(out, "usable_propellant_kg", n, [&](std::size_t i) { return num(R[i].propellant_kg); });
-    series(out, "wind_x_m_s", n, [&](std::size_t i) { return num(R[i].wind_L.x); });
-    series(out, "wind_y_m_s", n, [&](std::size_t i) { return num(R[i].wind_L.y); });
-    series(out, "wind_z_m_s", n, [&](std::size_t i) { return num(R[i].wind_L.z); });
-    series(out, "legs_in_contact", n, [&](std::size_t i) { return std::to_string(R[i].legs_in_contact); });
-    for (int k = 0; k < legs.count; ++k) {
-        const std::string name = "leg" + std::to_string(k + 1) + "_compression_m";
-        series(out, name.c_str(), n,
-               [&](std::size_t i) { return num(R[i].compression_m[static_cast<std::size_t>(k)]); });
-    }
     // The navigation estimate at each sample: the latest valid estimate at or before
     // its time (absent before navigation is valid, and in ideal-sensor runs).
-    std::vector<std::ptrdiff_t> pick(n, -1);
+    const auto cols = replay_columns(legs);
+    std::vector<std::vector<std::string>> table(n);
     std::size_t j = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        while (j < estimates_.size() && estimates_[j].t_s <= R[i].t_s + 1e-9) {
+        while (j < estimates_.size() && estimates_[j].t_s <= rows_[i].t_s + 1e-9) {
             ++j;
         }
-        pick[i] = j == 0 ? -1 : static_cast<std::ptrdiff_t>(j - 1);
+        replay_values(rows_[i], j == 0 ? nullptr : &estimates_[j - 1], legs, table[i]);
     }
-    const auto est = [&](std::size_t i, auto get) {
-        return pick[i] < 0 ? std::string("null") : num(get(estimates_[static_cast<std::size_t>(pick[i])]));
-    };
-    series(out, "est_x_m", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.r_L.x; }); });
-    series(out, "est_y_m", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.r_L.y; }); });
-    series(out, "est_z_m", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.r_L.z; }); });
-    series(out, "est_qw", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.q_LB.w; }); });
-    series(out, "est_qx", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.q_LB.x; }); });
-    series(out, "est_qy", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.q_LB.y; }); });
-    series(
-        out, "est_qz", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.q_LB.z; }); }, true);
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        out << "    \"" << cols[c] << "\": [";
+        for (std::size_t i = 0; i < n; ++i) {
+            out << (i == 0 ? "" : ",") << table[i][c];
+        }
+        out << "]" << (c + 1 == cols.size() ? "\n" : ",\n");
+    }
     out << "  }\n}\n";
+}
+
+// ---------------------------------------------------------------------------
+// Live stream (Phase 10c)
+
+StreamWriter::StreamWriter(std::FILE* out, const Scenario& sc, TelemetrySink* telemetry, NavigationSink* navigation)
+    : out_(out), legs_(sc.vehicle.legs.count), telemetry_(telemetry), navigation_(navigation) {
+    std::ostringstream h;
+    h << "{\n  \"type\": \"header\",\n  \"schema\": \"vtvl-stream\",\n  \"version\": 1,\n";
+    write_description(h, sc);
+    const auto& e = sc.vehicle.engine;
+    h << "  \"thrust_vacuum_max_n\": " << num(e.mass_flow_max_kg_s * e.isp_vacuum_s * 9.80665) << ",\n";
+    h << "  \"sample_period_s\": " << num(static_cast<double>(sc.telemetry_period_ticks * sc.tick_us) * 1e-6) << ",\n";
+    h << "  \"max_time_s\": " << num(sc.max_time_s) << ",\n";
+    h << "  \"columns\": [";
+    const auto cols = replay_columns(legs_);
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        h << (c == 0 ? "\"" : ", \"") << cols[c] << "\"";
+    }
+    h << "]\n}";
+    std::string text = h.str();
+    std::string one;  // one line: the newlines of the pretty form removed
+    for (char ch : text) {
+        if (ch != '\n') {
+            one.push_back(ch);
+        }
+    }
+    line(one);
+}
+
+void StreamWriter::line(const std::string& s) {
+    std::fwrite(s.data(), 1, s.size(), out_);
+    std::fputc('\n', out_);
+    std::fflush(out_);
+}
+
+void StreamWriter::emit_pending() {
+    if (!pending_) {
+        return;
+    }
+    // The estimate for the pending sample: the latest at or before its time.
+    std::size_t used = 0;
+    while (used < queue_.size() && queue_[used].t_s <= pending_sample_.t_s + 1e-9) {
+        estimate_ = queue_[used];
+        have_estimate_ = true;
+        ++used;
+    }
+    queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(used));
+    replay_values(pending_sample_, have_estimate_ ? &estimate_ : nullptr, legs_, values_);
+    std::string s = "{\"type\": \"sample\", \"v\": [";
+    for (std::size_t i = 0; i < values_.size(); ++i) {
+        s += (i == 0 ? "" : ",") + values_[i];
+    }
+    s += "]}";
+    line(s);
+    pending_ = false;
+}
+
+void StreamWriter::row(const TelemetryRow& r) {
+    emit_pending();  // every estimate up to the previous sample's time has arrived by now
+    pending_sample_ = replay_sample(r);
+    pending_ = true;
+    if (telemetry_ != nullptr) {
+        telemetry_->row(r);
+    }
+}
+
+void StreamWriter::event(const SimEvent& e) {
+    line("{\"type\": \"event\", \"t_s\": " + num(e.t_s) + ", \"name\": \"" + json_escape(e.name) + "\"}");
+    if (telemetry_ != nullptr) {
+        telemetry_->event(e);
+    }
+}
+
+void StreamWriter::record(const NavRecord& r) {
+    if (r.nav.valid) {
+        queue_.push_back({r.nav.t_s, r.nav.r_L, r.nav.q_LB});
+    }
+    if (navigation_ != nullptr) {
+        navigation_->record(r);
+    }
+}
+
+void StreamWriter::finish(const RunResult& res) {
+    emit_pending();
+    line("{\"type\": \"end\", \"termination\": \"" + json_escape(res.termination) + "\", \"t_end_s\": " +
+         num(res.t_end_s) + ", \"touchdown\": " + touchdown_json(res.touchdown) + "}");
 }
 
 }  // namespace vtvl::sim

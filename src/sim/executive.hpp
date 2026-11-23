@@ -43,10 +43,14 @@ struct TelemetryRow {
     bool final_row{false};
 };
 
+struct SimEvent;
+
 class TelemetrySink {
 public:
     virtual ~TelemetrySink() = default;
     virtual void row(const TelemetryRow& r) = 0;
+    // Phase 10c: each event as it is recorded (for the live stream). Default: ignored.
+    virtual void event(const SimEvent& /*e*/) {}
 };
 
 // One navigation frame with its true error (computed here, on the simulation

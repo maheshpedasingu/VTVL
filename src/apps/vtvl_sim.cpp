@@ -5,6 +5,9 @@
 //   vtvl_sim <scenario.toml> --mass-properties   print model M-7 at 11 propellant loads (V-09)
 //   vtvl_sim <scenario.toml> --imu-static [s]     IMU record standing on the pad (V-15)
 //   vtvl_sim <scenario.toml> --monte-carlo N --out DIR   navigation consistency campaign (NAV-02)
+//   vtvl_sim <scenario.toml> --stream [--out DIR]   Phase 10c: the live stream (one JSON
+//                                                  object per line) on standard output;
+//                                                  the summary goes to standard error
 //   Option for --out and --monte-carlo (Phase 9b, software in the loop):
 //     --fsw-process <vtvl_fsw>   run the flight software as that program
 //     --fsw-deadline <s>         wall-clock command deadline (default 2 s, FM-08)
@@ -16,6 +19,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -67,6 +74,7 @@ int usage() {
                  "       vtvl_sim <scenario.toml> --mass-properties\n"
                  "       vtvl_sim <scenario.toml> --imu-static [seconds]\n"
                  "       vtvl_sim <scenario.toml> --monte-carlo N --out DIR\n"
+                 "       vtvl_sim <scenario.toml> --stream [--out DIR]\n"
                  "  with --out or --monte-carlo: [--fsw-process <vtvl_fsw>] [--fsw-deadline <s>]\n";
     return 2;
 }
@@ -87,9 +95,14 @@ struct SilOptions {
 
 int main(int argc_in, char** argv_in) {
     SilOptions sil;
+    bool stream = false;
     std::vector<char*> args;
     for (int i = 0; i < argc_in; ++i) {
         const std::string a = argv_in[i];
+        if (a == "--stream") {  // Phase 10c: live stream on standard output
+            stream = true;
+            continue;
+        }
         if ((a == "--fsw-process" || a == "--fsw-deadline") && i + 1 < argc_in) {
             if (a == "--fsw-process") {
                 sil.process = argv_in[i + 1];
@@ -101,13 +114,16 @@ int main(int argc_in, char** argv_in) {
         }
         args.push_back(argv_in[i]);
     }
+    if (stream && args.size() == 2) {
+        args.push_back(nullptr);  // `vtvl_sim <scenario> --stream`: no files written
+    }
     const int argc = static_cast<int>(args.size());
     char** argv = args.data();
     if (argc < 3) {
         return usage();
     }
     const std::filesystem::path scenario_file = argv[1];
-    const std::string mode = argv[2];
+    const std::string mode = argv[2] != nullptr ? argv[2] : "--stream-only";
     try {
         if (mode == "--print-config") {
             const auto scenario_doc = vtvl::sim::TomlDocument::parse_file(scenario_file);
@@ -225,12 +241,32 @@ int main(int argc_in, char** argv_in) {
             }
             return 0;
         }
-        if (mode != "--out" || argc < 4) {
+        const bool files = mode == "--out" && argc >= 4;
+        if (!files && mode != "--stream-only") {
             return usage();
         }
-        const std::filesystem::path run_dir = argv[3];
+        if (!files && !stream) {
+            return usage();
+        }
+        const std::filesystem::path run_dir = files ? argv[3] : "";
         vtvl::sim::Scenario scenario = vtvl::sim::load_scenario(scenario_file);
         sil.apply(scenario);
+        // Phase 10c: with --stream, standard output carries the stream only, so the
+        // summary goes to standard error.
+        std::FILE* info = stream ? stderr : stdout;
+        if (stream) {
+#ifdef _WIN32
+            _setmode(_fileno(stdout), _O_BINARY);  // no newline translation in the stream
+#endif
+        }
+        if (!files) {
+            vtvl::sim::StreamWriter live(stdout, scenario, nullptr, nullptr);
+            const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, &live, nullptr, &live);
+            live.finish(result);
+            std::fprintf(info, "termination   %s at t = %.3f s (streamed, no files)\n", result.termination.c_str(),
+                         result.t_end_s);
+            return 0;
+        }
         std::filesystem::create_directories(run_dir);
 
         std::ofstream csv(run_dir / "telemetry.csv", std::ios::binary);
@@ -249,39 +285,48 @@ int main(int argc_in, char** argv_in) {
         }
         // Phase 10a: the replay file for the viewer, recorded alongside the CSV files.
         vtvl::sim::ReplayRecorder replay(&sink, nav.get());
-        const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, &replay, meas.get(), &replay);
+        std::unique_ptr<vtvl::sim::StreamWriter> live;
+        if (stream) {
+            live = std::make_unique<vtvl::sim::StreamWriter>(stdout, scenario, &replay, &replay);
+        }
+        vtvl::sim::TelemetrySink* tel_sink = live ? static_cast<vtvl::sim::TelemetrySink*>(live.get()) : &replay;
+        vtvl::sim::NavigationSink* nav_sink = live ? static_cast<vtvl::sim::NavigationSink*>(live.get()) : &replay;
+        const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, tel_sink, meas.get(), nav_sink);
+        if (live) {
+            live->finish(result);
+        }
         std::ofstream json(run_dir / "run.json", std::ios::binary);
         vtvl::sim::write_run_json(json, scenario, result);
         std::ofstream replay_file(run_dir / "replay.json", std::ios::binary);
         replay.write(replay_file, scenario, result);
 
-        std::printf("scenario      %s (vehicle %s)\n", scenario.name.c_str(), scenario.vehicle.name.c_str());
-        std::printf("termination   %s at t = %.3f s\n", result.termination.c_str(), result.t_end_s);
-        std::printf("apogee        %.1f m\n", result.apogee_m);
-        std::printf("final speed   %.2f m/s (vertical %.2f m/s)\n", vtvl::core::norm(result.final_state.v_L),
+        std::fprintf(info, "scenario      %s (vehicle %s)\n", scenario.name.c_str(), scenario.vehicle.name.c_str());
+        std::fprintf(info, "termination   %s at t = %.3f s\n", result.termination.c_str(), result.t_end_s);
+        std::fprintf(info, "apogee        %.1f m\n", result.apogee_m);
+        std::fprintf(info, "final speed   %.2f m/s (vertical %.2f m/s)\n", vtvl::core::norm(result.final_state.v_L),
                     result.final_state.v_L.z);
-        std::printf("final tilt    %.2f deg; horizontal position (%.2f, %.2f) m\n",
+        std::fprintf(info, "final tilt    %.2f deg; horizontal position (%.2f, %.2f) m\n",
                     vtvl::core::tilt_from_vertical(result.final_state.q_LB) * 180.0 / std::numbers::pi,
                     result.final_state.r_L.x, result.final_state.r_L.y);
         if (result.touchdown.occurred) {
             const auto& td = result.touchdown;
-            std::printf("touchdown     t %.3f s: descent %.2f m/s, horizontal %.2f m/s, tilt %.2f deg, rate %.2f deg/s, "
+            std::fprintf(info, "touchdown     t %.3f s: descent %.2f m/s, horizontal %.2f m/s, tilt %.2f deg, rate %.2f deg/s, "
                         "miss %.2f m\n",
                         td.t_s, td.vertical_speed_m_s, td.horizontal_speed_m_s, td.tilt_rad * 180.0 / std::numbers::pi,
                         td.body_rate_rad_s * 180.0 / std::numbers::pi, td.miss_distance_m());
             if (!td.outcome.empty()) {
-                std::printf("landing       %s; max leg compression %.3f m%s; %s\n", td.outcome.c_str(),
+                std::fprintf(info, "landing       %s; max leg compression %.3f m%s; %s\n", td.outcome.c_str(),
                             td.max_compression_m, td.bottomed_out ? " (BOTTOMED OUT)" : "",
                             td.within_limits ? "within touchdown limits" : "OUTSIDE touchdown limits");
             }
         }
-        std::printf("events        ");
+        std::fprintf(info, "events        ");
         for (const auto& e : result.events) {
-            std::printf("%s@%.3fs  ", e.name.c_str(), e.t_s);
+            std::fprintf(info, "%s@%.3fs  ", e.name.c_str(), e.t_s);
         }
-        std::printf("\ntruth_access  %s (%s sensors)\n", scenario.truth_access ? "true" : "false",
+        std::fprintf(info, "\ntruth_access  %s (%s sensors)\n", scenario.truth_access ? "true" : "false",
                     realistic ? "realistic" : "ideal test-mode");
-        std::printf("output        %s\n", run_dir.string().c_str());
+        std::fprintf(info, "output        %s\n", run_dir.string().c_str());
         return 0;
     } catch (const vtvl::sim::ConfigError& e) {
         std::cerr << "configuration error: " << e.what() << '\n';

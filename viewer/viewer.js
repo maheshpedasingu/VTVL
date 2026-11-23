@@ -1,7 +1,9 @@
 // viewer.js - VTVL replay viewer (Phase 10b; requirements VIS-01 to VIS-05, VIS-08).
 //
-// Loads ./replay.json (schema vtvl-replay, version 1; docs/MATHEMATICAL_MODEL.md
-// section 24) and draws the logged flight. The only calculations are those of
+// Replay: loads ./replay.json (schema vtvl-replay, version 1; docs/MATHEMATICAL_MODEL.md
+// section 24) and draws the logged flight. Live (Phase 10c, page opened with ?live):
+// receives the stream (schema vtvl-stream, version 1) from /live by Server-Sent Events,
+// draws each sample as it arrives, and keeps the run for replay when it ends. The only calculations are those of
 // replay_math.js: interpolation between two logged samples and the frame map from
 // L (East, North, Up) to Three.js (y up). Nothing here integrates motion (VIS-01).
 //
@@ -15,6 +17,7 @@ import {
 } from "./replay_math.js";
 
 const SCHEMA = "vtvl-replay";
+const LIVE_SCHEMA = "vtvl-stream";
 const VERSION = 1;
 const $ = (id) => document.getElementById(id);
 
@@ -119,20 +122,79 @@ function buildGround(scene, siteL) {
 // ---------------------------------------------------------------------------
 // Main
 
-async function main() {
+// Replay: the whole run at once.
+async function loadReplay() {
   const response = await fetch("./replay.json");
   if (!response.ok) throw new Error(`replay.json: HTTP ${response.status}`);
   const doc = await response.json();
   if (doc.schema !== SCHEMA || doc.version !== VERSION) {
     throw new Error(`replay.json is ${doc.schema} version ${doc.version}; this viewer reads ${SCHEMA} version ${VERSION}`);
   }
+  return doc;
+}
+
+// Live: a document that grows as the stream arrives. Resolves at the header; later
+// messages append samples and events, and the end record sets the verdict.
+function connectLive() {
+  return new Promise((resolve, reject) => {
+    const source = new EventSource("./live");
+    let doc = null;
+    let live = null;
+    source.onmessage = (m) => {
+      const msg = JSON.parse(m.data);
+      if (msg.type === "header") {
+        if (msg.schema !== LIVE_SCHEMA || msg.version !== VERSION) {
+          source.close();
+          reject(new Error(`stream is ${msg.schema} version ${msg.version}; this viewer reads ${LIVE_SCHEMA} ${VERSION}`));
+          return;
+        }
+        doc = { ...msg, events: [], touchdown: null, termination: "", series: {} };
+        for (const c of msg.columns) doc.series[c] = [];
+        live = { speed: msg.live_speed ?? 1, ended: false, onSample: [], onEvent: [], onEnd: [] };
+        resolve({ doc, live });
+      } else if (msg.type === "sample" && doc) {
+        msg.v.forEach((v, k) => doc.series[doc.columns[k]].push(v));
+        live.onSample.forEach((f) => f(doc.series.t_s.length - 1));
+      } else if (msg.type === "event" && doc) {
+        doc.events.push({ t_s: msg.t_s, name: msg.name });
+        live.onEvent.forEach((f) => f(doc.events.length - 1));
+      } else if (msg.type === "end" && doc) {
+        doc.termination = msg.termination;
+        doc.touchdown = msg.touchdown;
+        live.ended = true;
+        source.close();
+        live.onEnd.forEach((f) => f());
+      }
+    };
+    source.onerror = () => {
+      if (!doc) {
+        source.close();
+        reject(new Error("no live stream at /live (start the viewer with python -m vtvl.live)"));
+      } else if (!live.ended) {
+        showMessage("The live stream stopped before the run ended (see the terminal running python -m vtvl.live).");
+        source.close();
+      }
+    };
+  });
+}
+
+async function main() {
+  const isLive = new URLSearchParams(window.location.search).has("live");
+  if (isLive) {
+    const { doc, live } = await connectLive();
+    start(doc, live);
+  } else {
+    start(await loadReplay(), null);
+  }
+}
+
+function start(doc, live) {
   const S = doc.series;
   const G = doc.geometry;
-  const ts = S.t_s;
-  const t0 = ts[0];
-  const t1 = ts[ts.length - 1];
-  const hasEstimate = S.est_x_m.some((v) => v !== null);
-  $("title").textContent = `${doc.scenario} (${doc.vehicle})`;
+  const ts = S.t_s;  // grows in live mode
+  const t0 = () => ts[0] ?? 0;
+  const t1 = () => ts[ts.length - 1] ?? 0;
+  $("title").textContent = `${doc.scenario} (${doc.vehicle})${live ? " - live" : ""}`;
 
   // Renderer, scene, camera (VIS-08: pixel ratio capped, no shadows).
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -175,21 +237,30 @@ async function main() {
     feet.push(f);
   }
 
-  // Trajectory: the whole path faint, the flown part bright (draw range).
-  const path = new Float32Array(ts.length * 3);
-  for (let i = 0; i < ts.length; i++) {
-    const p = toThreeVector([S.x_m[i], S.y_m[i], S.z_m[i]]);
-    path.set(p, i * 3);
-  }
+  // Trajectory: the whole path faint, the flown part bright (draw range). In live mode
+  // points are added as samples arrive, up to the run's longest possible length.
+  const capacity = live ? Math.ceil(doc.max_time_s / doc.sample_period_s) + 16 : ts.length;
+  const path = new Float32Array(capacity * 3);
+  let pathCount = 0;
   const pathGeom = new THREE.BufferGeometry();
   pathGeom.setAttribute("position", new THREE.BufferAttribute(path, 3));
-  scene.add(new THREE.Line(pathGeom, new THREE.LineBasicMaterial({ color: 0x30363d })));
   const flownGeom = new THREE.BufferGeometry();
   flownGeom.setAttribute("position", new THREE.BufferAttribute(path, 3));
+  const addPathPoint = (i) => {
+    if (i >= capacity) return;
+    path.set(toThreeVector([S.x_m[i], S.y_m[i], S.z_m[i]]), i * 3);
+    pathCount = Math.max(pathCount, i + 1);
+    pathGeom.setDrawRange(0, pathCount);
+    pathGeom.attributes.position.needsUpdate = true;
+    flownGeom.attributes.position.needsUpdate = true;
+  };
+  for (let i = 0; i < ts.length; i++) addPathPoint(i);
+  scene.add(new THREE.Line(pathGeom, new THREE.LineBasicMaterial({ color: 0x30363d })));
   const flown = new THREE.Line(flownGeom, new THREE.LineBasicMaterial({ color: 0xf0b72f }));
   scene.add(flown);
 
-  const thrustMax = Math.max(1, ...S.thrust_n);
+  // Plume scale: the largest logged thrust (replay) or the engine's vacuum rating (live).
+  const thrustMax = live ? Math.max(1, doc.thrust_vacuum_max_n) : Math.max(1, ...S.thrust_n);
 
   // Cameras (VIS-05).
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -207,12 +278,14 @@ async function main() {
   };
 
   // Playback state (VIS-02).
-  const state = { t: t0, playing: false, speed: 1 };
+  const state = { t: t0(), playing: false, speed: 1 };
   let scrubbing = false;
 
   // Events list (VIS-04).
   const list = $("event_list");
-  const items = doc.events.map((e) => {
+  const items = [];
+  const addEventItem = (k) => {
+    const e = doc.events[k];
     const li = document.createElement("li");
     const t = document.createElement("span");
     t.className = "t";
@@ -220,16 +293,20 @@ async function main() {
     li.appendChild(t);
     li.appendChild(document.createTextNode(e.name));
     li.title = e.name;
-    li.addEventListener("click", () => { state.t = e.t_s; state.playing = false; });
+    li.addEventListener("click", () => { state.t = e.t_s; play(false); });
     list.appendChild(li);
-    return li;
-  });
+    items.push(li);
+  };
+  doc.events.forEach((_, k) => addEventItem(k));
 
   window.vtvlViewer = { doc, state };  // for checks from the browser console
+  // In live mode, play means "follow the stream"; pause lets you look back through what
+  // has arrived; play again jumps back to the latest sample.
+  const following = () => live && !live.ended;
   const play = (on) => {
     state.playing = on;
-    if (on && state.t >= t1) state.t = t0;
-    $("play").textContent = on ? "pause" : "play";
+    if (on && !following() && state.t >= t1()) state.t = t0();
+    $("play").textContent = on ? (following() ? "pause (live)" : "pause") : (following() ? "follow live" : "play");
   };
   // One logged sample forward or back: forward is always sample i+1; back is sample i
   // if between samples, else i-1.
@@ -243,12 +320,29 @@ async function main() {
   $("back").addEventListener("click", () => step(-1));
   $("fwd").addEventListener("click", () => step(+1));
   $("speed").addEventListener("change", (e) => { state.speed = Number(e.target.value); });
-  $("scrub").addEventListener("input", (e) => { state.t = t0 + (t1 - t0) * Number(e.target.value) / 1000; });
+  $("scrub").addEventListener("input", (e) => {
+    state.t = t0() + (t1() - t0()) * Number(e.target.value) / 1000;
+    if (following()) play(false);
+  });
   $("scrub").addEventListener("pointerdown", () => { scrubbing = true; });
   window.addEventListener("pointerup", () => { scrubbing = false; });
   $("camera").addEventListener("change", (e) => setCamera(e.target.value, vehicle.root.position));
-  $("ghost").disabled = !hasEstimate;
-  if (!hasEstimate) $("ghost").checked = false;
+  const hasEstimate = () => S.est_x_m.some((v) => v !== null);
+  if (!live) {
+    $("ghost").disabled = !hasEstimate();
+    if (!hasEstimate()) $("ghost").checked = false;
+  }
+  if (live) {
+    $("speed").disabled = true;  // the bridge sets the pace (python -m vtvl.live --speed)
+    $("speed").title = `live at ${live.speed}x (set with --speed)`;
+    live.onSample.push((i) => addPathPoint(i));
+    live.onEvent.push((k) => addEventItem(k));
+    live.onEnd.push(() => {
+      $("speed").disabled = false;
+      $("title").textContent = `${doc.scenario} (${doc.vehicle}) - live run ended, now a replay`;
+      play(false);
+    });
+  }
   window.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" && e.target.type !== "checkbox") return;
     if (e.code === "Space") { play(!state.playing); e.preventDefault(); }
@@ -265,7 +359,6 @@ async function main() {
   });
 
   const fmt = (x, d, unit) => (Number.isFinite(x) ? `${x.toFixed(d)} ${unit}` : "-");
-  const td = doc.touchdown;
 
   // One frame: interpolate the state at state.t and place everything.
   const place = (s) => {
@@ -299,7 +392,7 @@ async function main() {
       feet[k].position.copy(v3(f));
     }
     pos.needsUpdate = true;
-    flown.geometry.setDrawRange(0, locate(ts, state.t).i + 1);
+    flown.geometry.setDrawRange(0, Math.min(pathCount, locate(ts, state.t).i + 1));
   };
 
   const hud = (s) => {
@@ -324,13 +417,15 @@ async function main() {
       li.className = k === current ? "current" : k < current ? "past" : "";
     });
     const v = $("verdict");
-    if (td.occurred && state.t >= td.t_s) {
-      const end = state.t >= t1 - 1e-9 ? `; run ended: ${doc.termination}` : "";
+    const td = doc.touchdown;  // null until a live run ends
+    const atEnd = !following() && state.t >= t1() - 1e-9;
+    if (td && td.occurred && state.t >= td.t_s) {
+      const end = atEnd ? `; run ended: ${doc.termination}` : "";
       v.textContent = `touchdown ${td.vertical_speed_m_s.toFixed(2)} m/s down, ${td.horizontal_speed_m_s.toFixed(2)} m/s `
         + `sideways, tilt ${td.tilt_deg.toFixed(2)} deg: ${td.outcome || "-"}`
         + `${td.outcome ? (td.within_limits ? " (within limits)" : " (OUTSIDE limits)") : ""}${end}`;
       v.className = td.within_limits ? "ok" : "bad";
-    } else if (state.t >= t1 - 1e-9) {
+    } else if (atEnd && doc.termination) {
       v.textContent = `run ended: ${doc.termination}`;
       v.className = "";
     } else {
@@ -362,15 +457,24 @@ async function main() {
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (state.playing) {
+    if (following() && state.playing) {
+      // Follow the stream: advance at the live speed, never past the latest sample, and
+      // catch up if more than 0.3 s behind (only logged samples are shown, VIS-01).
+      state.t = Math.min(state.t + dt * live.speed, t1());
+      if (t1() - state.t > 0.3) state.t = t1() - 0.05;
+    } else if (state.playing) {
       state.t += dt * state.speed;
-      if (state.t >= t1) { state.t = t1; play(false); }
+      if (state.t >= t1()) { state.t = t1(); play(false); }
+    }
+    if (ts.length < 2) {  // live, before the first two samples: the ground only
+      renderer.render(scene, camera);
+      return;
     }
     const s = sampleAt(S, state.t);
     place(s);
     hud(s);
-    if (!scrubbing) {
-      $("scrub").value = String(Math.round(1000 * (state.t - t0) / (t1 - t0)));
+    if (!scrubbing && t1() > t0()) {
+      $("scrub").value = String(Math.round(1000 * (state.t - t0()) / (t1() - t0())));
     }
     updateCamera();
     renderer.render(scene, camera);
@@ -382,6 +486,7 @@ async function main() {
     }
   });
   setCamera("chase", vehicle.root.position);
+  if (live) play(true);  // follow the stream from the start
 }
 
 main().catch((e) => {

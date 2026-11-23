@@ -224,7 +224,12 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
 
     RunResult res;
     res.apogee_m = y.r_L.z;
-    const auto event = [&res](const std::string& name, double t) { res.events.push_back({name, t}); };
+    const auto event = [&res, sink](const std::string& name, double t) {
+        res.events.push_back({name, t});
+        if (sink != nullptr) {
+            sink->event(res.events.back());  // Phase 10c: the live stream shows events as they happen
+        }
+    };
 
     // Phase 8c fault state.
     bool fault_was_on = false;

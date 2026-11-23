@@ -1,4 +1,6 @@
+import hashlib
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -68,3 +70,22 @@ def fsw_exe(sim_exe) -> Path:
     if not exe.is_file():
         pytest.skip("vtvl_fsw not built next to vtvl_sim")
     return exe
+
+
+@pytest.fixture()
+def fake_viewer(repo_root, tmp_path):
+    """The repository's viewer files with stand-in vendor files and matching hashes, so the
+    server can be tested where Three.js has not been downloaded."""
+    d = tmp_path / "viewer"
+    (d / "vendor").mkdir(parents=True)
+    for f in ("index.html", "viewer.js", "viewer.css", "replay_math.js"):
+        shutil.copy(repo_root / "viewer" / f, d / f)
+    lines = []
+    for name in ("OrbitControls.js", "three.core.js", "three.module.min.js", "THREE_LICENSE.txt"):
+        data = f"// stand-in for {name}\n".encode()
+        (d / "vendor" / name).write_bytes(data)
+        lines.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
+    (d / "vendor" / "SHA256SUMS").write_text("# test\n" + "\n".join(lines) + "\n")
+    return d
+
+

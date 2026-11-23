@@ -373,3 +373,13 @@ section 25.
 | P10-09 | Leg drawing | A straight line from the lowest body station at body radius to the foot; the foot raised by its logged compression | Model the leg strut geometry | The vehicle file has no strut geometry (legs are springs at the feet, M-15); the foot position is the meaningful part and is exact |
 | P10-10 | Plume | A translucent cone, length 1 + 9 T/T_max m, when thrust > 1 N and the engine is not off | No plume; a physical plume model | Shows throttle and gimbal at a glance; labelled a display choice so nobody reads it as a plume model |
 | P10-11 | Three.js files | 0.187.0 from jsDelivr, four files vendored with SHA-256 in `viewer/vendor/SHA256SUMS`, checked by the server before serving | Check only at download | A file changed by accident (an editor, a merge) is caught every time the viewer starts |
+
+## 2026-11-23 - Phase 10c decisions: live stream details (Proposed, need review)
+
+Results: MATHEMATICAL_MODEL.md section 26. With 10c the approved Phase 10 plan is implemented.
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P10-12 | Stream format | `vtvl-stream` v1: JSON, one object per line (header, sample, event, end); samples as value arrays in the header's column order | The binary frames of Phase 9 | Text passes straight into Server-Sent Events and can be read in a terminal; the numbers are the replay file's exactly. About 0.6 kB per sample at 50 Hz is nothing for a pipe |
+| P10-13 | Sample timing | Each sample written one sample period (20 ms simulated) late, when the next row arrives | Write at once, estimate from the frame before | The stream then carries exactly the replay's estimate, which a test can check; 20 ms of delay is invisible |
+| P10-14 | Start and history | The bridge waits for the browser before starting the run (`--start-now` to skip) and keeps every message for browsers that connect late or reload | Start at once; send only new messages | The flight is seen from the beginning; a reload does not lose the run |

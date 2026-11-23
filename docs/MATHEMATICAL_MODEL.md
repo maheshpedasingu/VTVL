@@ -1869,3 +1869,70 @@ ignored); the fifth (`<` for `<=` in `locate`) is equivalent: at an exact sample
 the previous interval with u = 1, the same state.
 
 By hand (not testable without a screen): the check list in `docs/learning/PHASE10B_WALKTHROUGH.md`.
+
+## 26. Phase 10c: the live stream
+
+`python -m vtvl.live <scenario.toml> [--speed 1] [--out DIR]` runs the simulation and shows it in
+the viewer while it flies, paced at `speed` times real time (decisions P10-06, P10-07, P10-12 to
+P10-14).
+
+```
+vtvl_sim <scenario> --stream [--out DIR]  --stdout, one JSON object per line-->  python -m vtvl.live
+   (the simulation, unchanged)                                                  (paces, keeps the history)
+                                                                                       |
+                                              browser  <--Server-Sent Events, /live----+
+                                              (viewer.js, ?live)                 127.0.0.1 only
+```
+
+### The stream (`vtvl-stream`, version 1)
+
+One JSON object per line on the simulator's standard output (the summary moves to standard error):
+
+| Record | Content |
+| --- | --- |
+| `header` | as replay.json without events, touchdown and series (scenario, vehicle, frame, geometry, site, flight computer, phase and engine-mode names), plus `columns` (the series names, in order), `sample_period_s`, `max_time_s`, `thrust_vacuum_max_n` |
+| `sample` | `v`: one value per column, in that order (the same numbers as the replay file; null for no estimate) |
+| `event` | `t_s`, `name`, written when the event is recorded |
+| `end` | `termination`, `t_end_s`, `touchdown` (as replay.json) |
+
+A sample is written when the next telemetry row arrives (or at the end), 20 ms of simulated time
+later, so that every navigation frame up to its time has arrived and its estimate is the one the
+replay file holds. Consequence: an event can appear up to one sample before the sample of its own
+time; the viewer orders by time, so nothing shows.
+
+`vtvl_sim <scenario> --stream` alone writes no files; with `--out DIR` it writes the usual files
+too. The stream writer forwards everything to the file writers unchanged.
+
+### Pacing and the no-influence rule (VIS-07)
+
+The bridge reads the stream line by line and holds each sample until the wall clock reaches
+wall_0 + (t - t_0) / speed, where wall_0 and t_0 belong to the first sample. While it holds a
+sample it reads nothing, so the pipe fills and the simulator waits at its next write. Waiting
+cannot change a deterministic computation, and nothing travels back from the bridge or the browser
+to the simulator, so:
+
+- the files of a streamed run are byte-identical to those of a plain run (tested for
+  telemetry, measurements, navigation, NIS, navigation errors, replay.json and run.json), also when
+  paced by the bridge;
+- the stream's samples equal the replay file's series exactly, events and touchdown included.
+
+By default the bridge starts the simulation when the browser connects (`--start-now` does not wait).
+It keeps every message, so a browser that connects late, or reloads, receives the run from the start.
+
+### The viewer in live mode
+
+Opened as `/?live`, the viewer builds the scene from the header and appends samples and events as
+they arrive. "Play" means "follow the stream": its clock advances at the live speed, never past the
+latest sample, and jumps to 0.05 s behind it if it falls more than 0.3 s behind (only logged samples
+are ever shown, VIS-01). Pause lets you look back through what has arrived; play returns to the
+latest sample. When the end record arrives the run becomes an ordinary replay, with the verdict.
+
+### Verification
+
+`python/tests/test_live.py` (6 tests) and two Node tests in `test_viewer.py`, which run viewer.js
+itself against stand-ins for Three.js and the page: in replay mode it plays, scrubs, steps,
+switches cameras and jumps to an event without an error; in live mode it follows a whole streamed
+landing to the end and becomes a replay with the green verdict. Measured: a landing at 20x takes
+t_end / 20 of wall time to within 0.6 s. Mutations: seven (sample not held back; event hook not
+called; summary on standard output; pacing ignoring the speed; a late browser missing the history;
+live samples not stored; the end record ignored). **All seven detected.**

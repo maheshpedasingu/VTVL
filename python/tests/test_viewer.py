@@ -31,23 +31,6 @@ def run_dir(sim_exe, repo_root, tmp_path_factory):
     return out
 
 
-@pytest.fixture()
-def fake_viewer(repo_root, tmp_path):
-    """The repository's viewer files with stand-in vendor files and matching hashes, so the
-    server can be tested where Three.js has not been downloaded."""
-    d = tmp_path / "viewer"
-    (d / "vendor").mkdir(parents=True)
-    for f in ("index.html", "viewer.js", "viewer.css", "replay_math.js"):
-        shutil.copy(repo_root / "viewer" / f, d / f)
-    lines = []
-    for name in ("OrbitControls.js", "three.core.js", "three.module.min.js", "THREE_LICENSE.txt"):
-        data = f"// stand-in for {name}\n".encode()
-        (d / "vendor" / name).write_bytes(data)
-        lines.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
-    (d / "vendor" / "SHA256SUMS").write_text("# test\n" + "\n".join(lines) + "\n")
-    return d
-
-
 def _serve(server):
     th = threading.Thread(target=server.serve_forever, daemon=True)
     th.start()
@@ -188,3 +171,58 @@ def test_every_vendored_import_is_vendored(repo_root):
             name = (js.parent / target).resolve()
             assert name.is_file(), f"{js.name} imports {target}, which is not vendored"
             assert name.name in sums, f"{name.name} is not in SHA256SUMS"
+
+
+# --- the viewer's own code, without a browser (Phase 10c) ---------------------------
+
+@pytest.fixture()
+def stub_layout(repo_root, tmp_path):
+    """viewer.js and replay_math.js with stand-ins for Three.js and OrbitControls, laid
+    out so Node resolves `three` as the browser's import map does."""
+    v = tmp_path / "viewer"
+    (v / "vendor").mkdir(parents=True)
+    for f in ("viewer.js", "replay_math.js"):
+        shutil.copy(repo_root / "viewer" / f, v / f)
+    (v / "vendor" / "OrbitControls.js").write_text(
+        'import { Group } from "three";\nexport class OrbitControls { constructor() { return new Group(); } }\n')
+    three = tmp_path / "node_modules" / "three"
+    three.mkdir(parents=True)
+    shutil.copy(repo_root / "viewer" / "tests" / "three_stub.mjs", three / "index.mjs")
+    (three / "package.json").write_text('{"name": "three", "type": "module", "exports": "./index.mjs"}')
+    (tmp_path / "package.json").write_text('{"type": "module"}')
+    return v / "viewer.js"
+
+
+def _smoke(repo_root, viewer_js, mode, data):
+    out = subprocess.run(["node", str(repo_root / "viewer/tests/smoke.mjs"), str(viewer_js), mode, str(data)],
+                         check=True, capture_output=True, text=True, timeout=120)
+    return json.loads(out.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
+def test_viewer_code_runs_in_replay_mode(repo_root, run_dir, stub_layout):
+    """viewer.js loads a replay, plays, scrubs, steps, switches cameras and jumps to an
+    event without an error; the HUD shows the logged values."""
+    r = _smoke(repo_root, stub_layout, "replay", run_dir / "replay.json")
+    assert r["errors"] == [] and r["message"] == ""
+    first, played, *_, last = r["snapshots"]
+    assert first["title"] == "guided_landing (VTVL-H1)" and first["h_phase"] == "PadHold"
+    assert played["h_t"] == "5.00 s" and played["h_engine"] == "Running"
+    assert last["h_phase"] == "Landed" and "within limits" in last["verdict"]
+    assert r["events_listed"] == len(json.loads((run_dir / "replay.json").read_text())["events"])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
+def test_viewer_code_runs_in_live_mode(repo_root, sim_exe, stub_layout, tmp_path):
+    """viewer.js in live mode: builds the scene from the header, follows samples and
+    events as they arrive, and becomes a replay with the verdict at the end."""
+    stream = tmp_path / "stream.ndjson"
+    with stream.open("wb") as f:
+        subprocess.run([str(sim_exe), str(repo_root / "config/scenarios/guided_landing.toml"), "--stream"],
+                       check=True, stdout=f, stderr=subprocess.DEVNULL)
+    r = _smoke(repo_root, stub_layout, "live", stream)
+    assert r["errors"] == [] and r["message"] == ""
+    s = r["snapshots"][-1]
+    assert s["title"].endswith("live run ended, now a replay") and s["h_phase"] == "Landed"
+    assert "within limits" in s["verdict"] and r["stream_closed"]
+    assert r["events_listed"] == sum(1 for line in stream.read_text().splitlines() if '"type": "event"' in line)

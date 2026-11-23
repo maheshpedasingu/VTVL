@@ -70,15 +70,45 @@ def allowed_files(viewer_dir: Path) -> dict[str, Path]:
     return files
 
 
+class LiveFeed:
+    """Messages of a live run (Phase 10c), kept in order so a browser that connects late
+    receives everything from the start. Written by one thread, read by many."""
+
+    def __init__(self):
+        self.messages: list[str] = []
+        self.done = False
+        self.clients = 0
+        self.cond = threading.Condition()
+
+    def publish(self, line: str) -> None:
+        with self.cond:
+            self.messages.append(line)
+            self.cond.notify_all()
+
+    def close(self) -> None:
+        with self.cond:
+            self.done = True
+            self.cond.notify_all()
+
+    def wait_for_client(self, timeout: float | None = None) -> bool:
+        with self.cond:
+            return self.cond.wait_for(lambda: self.clients > 0, timeout)
+
+
 class Handler(BaseHTTPRequestHandler):
-    def __init__(self, *args, files: dict[str, Path], replay_path: Path, **kw):
+    def __init__(self, *args, files: dict[str, Path], replay_path: Path | None = None,
+                 feed: LiveFeed | None = None, **kw):
         self.files = files
         self.replay_path = replay_path
+        self.feed = feed
         super().__init__(*args, **kw)
 
     def do_GET(self):  # noqa: N802 (http.server naming)
         path = self.path.split("?", 1)[0].split("#", 1)[0]
-        if path == "/replay.json":
+        if path == "/live" and self.feed is not None and ".." not in path:
+            self._stream()
+            return
+        if path == "/replay.json" and self.replay_path is not None:
             target = self.replay_path
         else:
             target = self.files.get(path)
@@ -93,8 +123,37 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _stream(self):
+        """Server-Sent Events: every message of the feed, from the first, as it comes
+        (one-way: nothing the browser sends reaches the simulation, VIS-07)."""
+        feed = self.feed
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with feed.cond:
+            feed.clients += 1
+            feed.cond.notify_all()
+        i = 0
+        try:
+            while True:
+                with feed.cond:
+                    feed.cond.wait_for(lambda: len(feed.messages) > i or feed.done, timeout=15.0)
+                    batch = feed.messages[i:]
+                    done = feed.done and len(feed.messages) == i + len(batch)
+                if batch:
+                    self.wfile.write("".join(f"data: {m}\n\n" for m in batch).encode())
+                    i += len(batch)
+                elif not done:
+                    self.wfile.write(b": keep-alive\n\n")
+                self.wfile.flush()
+                if done:
+                    return
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+
     def log_message(self, fmt, *args):  # quiet: one line per error only
-        if args and str(args[1]).startswith(("4", "5")):
+        if len(args) > 1 and str(args[1]).startswith(("4", "5")):
             sys.stderr.write("viewer: " + fmt % args + "\n")
 
 
@@ -110,7 +169,18 @@ def make_server(run_dir: str | Path, port: int = 8765, viewer_dir: Path = VIEWER
         raise ViewerError(f"{replay_path}: {e}") from e
     check_vendor(viewer_dir)
     handler = partial(Handler, files=allowed_files(viewer_dir), replay_path=replay_path)
-    return ThreadingHTTPServer((HOST, port), handler)
+    server = ThreadingHTTPServer((HOST, port), handler)
+    server.daemon_threads = True
+    return server
+
+
+def make_live_server(feed: LiveFeed, port: int = 8765, viewer_dir: Path = VIEWER_DIR) -> ThreadingHTTPServer:
+    """The viewer with a live feed at /live instead of a replay file (Phase 10c)."""
+    check_vendor(viewer_dir)
+    handler = partial(Handler, files=allowed_files(viewer_dir), feed=feed)
+    server = ThreadingHTTPServer((HOST, port), handler)
+    server.daemon_threads = True
+    return server
 
 
 def main(argv: list[str] | None = None) -> int:
