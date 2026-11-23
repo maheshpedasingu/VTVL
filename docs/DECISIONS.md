@@ -333,3 +333,16 @@ and tested; the fault campaign gives identical results in-process and in SIL (27
 
 **Proposed amendment of FM-08** (from P9-08) still awaits review. Phase 9 exit gate: all FM
 requirements implemented and tested; SIL identical to in-process; Windows and Linux builds passing.
+
+## 2026-11-23 - Phase 9 exit gate (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-23, after the Windows run of Phase 9c (178/178 C++
+tests, 123 Python tests; pushed as 8d7a44e). **Recorded by:** Claude (AI assistant).
+
+| IDs | New status | Notes |
+| --- | --- | --- |
+| P9-01 to P9-07, P9-09 to P9-13 | Approved | As recorded above |
+| P9-08 | Approved, as a recorded deviation | The proposed amendment of FM-08 is **not** adopted: FM-08 keeps its wording ("within one FSW period plus a set margin"). The SIL command deadline (wall clock, default 2 s) is a recorded deviation from FM-08, justified by lock-step SIL (the simulator waits for each reply). FM-08 as worded applies when the flight software runs in real time and must be verified then |
+
+Phase 9 (software in the loop) is complete: FM-01 to FM-12 implemented and tested (FM-08 in SIL
+with the deviation above); the fault campaign identical in-process and in SIL.
