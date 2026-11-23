@@ -1,0 +1,156 @@
+"""Orbital mechanics reference (Phase 12, ORB-V10; decisions E4, F1).
+
+An independent Python implementation of the coast propagator in src/orbit/: the same
+equations of motion (two-body, optionally with J2), integrated with SciPy's DOP853
+(scipy.integrate.solve_ivp). The C++ integrator mirrors SciPy's step-size control, so with
+equal tolerances the two should take the same steps and agree to round-off; the cross-check
+in tests/test_orbit.py runs the C++ program `vtvl_orbit` and compares.
+
+Also: classical elements, the exact Kepler solution by the universal variable, and the J2
+secular rates, all written from the textbook formulas without reference to the C++ code.
+
+    python -m vtvl.orbit            # prints a LEO and a GTO example
+"""
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from scipy.integrate import solve_ivp
+
+MU = 3.986004418e14          # m^3/s^2, EGM96/WGS 84 value
+R_EARTH = 6378137.0          # m, WGS 84 equatorial radius
+J2 = 1.0826267e-3            # EGM96 / WGS 84 (C20 normalised converted)
+OMEGA_EARTH = 7.292115e-5    # rad/s
+FLATTENING = 1 / 298.257223563
+
+
+@dataclass(frozen=True)
+class Elements:
+    a: float
+    e: float
+    i: float
+    raan: float
+    argp: float
+    nu: float
+
+
+def acceleration(r: np.ndarray, j2: bool = True, mu: float = MU) -> np.ndarray:
+    rn = float(np.linalg.norm(r))
+    a = -mu * r / rn**3
+    if j2:
+        z2 = (r[2] / rn) ** 2
+        k = -1.5 * J2 * mu * R_EARTH**2 / rn**5
+        a = a + k * np.array([r[0] * (1 - 5 * z2), r[1] * (1 - 5 * z2), r[2] * (3 - 5 * z2)])
+    return a
+
+
+def propagate(r0, v0, t0: float, times, j2: bool = True, rtol: float = 1e-12, atol: float = 1e-9):
+    """Integrate from t0 to each time in turn (restarting at each, as the C++ propagate_to
+    does), returning a list of dicts with t, r, v, steps (nfev / 12 counts the stages)."""
+    y = np.concatenate([np.asarray(r0, float), np.asarray(v0, float)])
+    t = t0
+    out = []
+    for tk in times:
+        if tk == t:
+            out.append({"t": tk, "r": y[:3].copy(), "v": y[3:].copy(), "evaluations": 0})
+            continue
+        sol = solve_ivp(lambda _t, s: np.concatenate([s[3:], acceleration(s[:3], j2)]),
+                        (t, tk), y, method="DOP853", rtol=rtol, atol=atol)
+        if not sol.success:
+            raise RuntimeError(sol.message)
+        y = sol.y[:, -1]
+        t = tk
+        out.append({"t": sol.t[-1], "r": y[:3].copy(), "v": y[3:].copy(), "evaluations": int(sol.nfev)})
+    return out
+
+
+def elements_to_state(el: Elements, mu: float = MU):
+    p = el.a * (1 - el.e**2)
+    r_pf = p / (1 + el.e * math.cos(el.nu)) * np.array([math.cos(el.nu), math.sin(el.nu), 0.0])
+    v_pf = math.sqrt(mu / p) * np.array([-math.sin(el.nu), el.e + math.cos(el.nu), 0.0])
+
+    def rz(t):
+        c, s = math.cos(t), math.sin(t)
+        return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+    def rx(t):
+        c, s = math.cos(t), math.sin(t)
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+    q = rz(el.raan) @ rx(el.i) @ rz(el.argp)
+    return q @ r_pf, q @ v_pf
+
+
+def state_to_elements(r, v, mu: float = MU) -> Elements:
+    """General (non-singular) case only: the reference for well-conditioned orbits."""
+    r = np.asarray(r, float)
+    v = np.asarray(v, float)
+    h = np.cross(r, v)
+    n = np.cross([0.0, 0.0, 1.0], h)
+    rn = np.linalg.norm(r)
+    ev = ((v @ v - mu / rn) * r - (r @ v) * v) / mu
+    e = float(np.linalg.norm(ev))
+    energy = v @ v / 2 - mu / rn
+    a = -mu / (2 * energy)
+    i = math.acos(h[2] / np.linalg.norm(h))
+    raan = math.atan2(n[1], n[0])
+    argp = math.acos(np.clip(n @ ev / (np.linalg.norm(n) * e), -1, 1))
+    if ev[2] < 0:
+        argp = 2 * math.pi - argp
+    nu = math.acos(np.clip(ev @ r / (e * rn), -1, 1))
+    if r @ v < 0:
+        nu = 2 * math.pi - nu
+    return Elements(float(a), e, i, raan % (2 * math.pi), argp, nu)
+
+
+def kepler(r0, v0, dt: float, mu: float = MU):
+    """Exact two-body solution: Kepler's equation by Newton's method on the eccentric (or
+    hyperbolic) anomaly, a different route from the C++ universal-variable solver."""
+    el = state_to_elements(r0, v0, mu)
+    e = el.e
+    if e < 1:
+        ea = 2 * math.atan(math.sqrt((1 - e) / (1 + e)) * math.tan(el.nu / 2))
+        m = ea - e * math.sin(ea) + math.sqrt(mu / el.a**3) * dt
+        x = m
+        for _ in range(100):
+            x -= (x - e * math.sin(x) - m) / (1 - e * math.cos(x))
+        nu = 2 * math.atan(math.sqrt((1 + e) / (1 - e)) * math.tan(x / 2))
+    else:
+        f = 2 * math.atanh(math.sqrt((e - 1) / (e + 1)) * math.tan(el.nu / 2))
+        m = e * math.sinh(f) - f + math.sqrt(mu / (-el.a) ** 3) * dt
+        x = math.asinh(m / e)
+        for _ in range(100):
+            x -= (e * math.sinh(x) - x - m) / (e * math.cosh(x) - 1)
+        nu = 2 * math.atan(math.sqrt((e + 1) / (e - 1)) * math.tanh(x / 2))
+    return elements_to_state(Elements(el.a, e, el.i, el.raan, el.argp, nu), mu)
+
+
+def j2_secular_rates(a: float, e: float, i: float):
+    """(dRAAN/dt, dargp/dt) in rad/s from first-order secular J2 theory."""
+    n = math.sqrt(MU / a**3)
+    k = n * J2 * (R_EARTH / (a * (1 - e * e))) ** 2
+    return -1.5 * k * math.cos(i), 0.75 * k * (5 * math.cos(i) ** 2 - 1)
+
+
+def run_cpp(exe: Path, mode: str, *args) -> dict:
+    """Run the C++ `vtvl_orbit` program; numbers pass as repr so nothing is rounded."""
+    cmd = [str(exe), mode] + [a if isinstance(a, str) else repr(float(a)) for a in args]
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=True)
+    return json.loads(done.stdout)
+
+
+if __name__ == "__main__":
+    for name, el in [("LEO 400 km, 51.6 deg", Elements(R_EARTH + 400e3, 0.0005, math.radians(51.6), 0.3, 0.2, 0.0)),
+                     ("GTO", Elements(24_396e3, 0.7306, math.radians(28.5), 1.0, 3.0, 0.5))]:
+        r, v = elements_to_state(el)
+        period = 2 * math.pi * math.sqrt(el.a**3 / MU)
+        res = propagate(r, v, 0.0, [period])[0]
+        dr, dw = j2_secular_rates(el.a, el.e, el.i)
+        print(f"{name}: period {period:.1f} s, after one orbit with J2 |dr| = "
+              f"{np.linalg.norm(res['r'] - r):.1f} m, RAAN drift {math.degrees(dr) * 86400:.3f} deg/day, "
+              f"apsidal {math.degrees(dw) * 86400:.3f} deg/day")

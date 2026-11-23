@@ -108,6 +108,21 @@ add_executable(vtvl_fsw_cli src/apps/vtvl_fsw.cpp)
 set_target_properties(vtvl_fsw_cli PROPERTIES OUTPUT_NAME vtvl_fsw)
 target_link_libraries(vtvl_fsw_cli PRIVATE vtvl_simlib vtvl_warnings)
 
+# Phase 12: the orbital module (expansion; decisions E1, E4, E5, F1). Depends on core only.
+add_library(vtvl_orbit
+  src/orbit/elements.cpp
+  src/orbit/kepler.cpp
+  src/orbit/propagator.cpp
+  src/orbit/frames.cpp
+)
+target_link_libraries(vtvl_orbit PUBLIC vtvl_core PRIVATE vtvl_warnings)
+
+# Orbit propagation from the command line (Phase 12): JSON in, JSON out; used by the
+# Python cross-check (ORB-V10) and for demonstrations.
+add_executable(vtvl_orbit_cli src/apps/vtvl_orbit.cpp)
+set_target_properties(vtvl_orbit_cli PROPERTIES OUTPUT_NAME vtvl_orbit)
+target_link_libraries(vtvl_orbit_cli PRIVATE vtvl_orbit vtvl_warnings)
+
 # Prints core-math results for the independent Python reference (QA-02).
 add_executable(vtvl_core_crosscheck src/apps/core_crosscheck.cpp)
 target_link_libraries(vtvl_core_crosscheck PRIVATE vtvl_core vtvl_warnings)

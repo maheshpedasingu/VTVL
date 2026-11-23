@@ -23,10 +23,11 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase9b_sil.cpp
   unit/test_phase9c_faults.cpp
   unit/test_phase10a_replay.cpp
+  unit/test_phase12_orbit.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})
-target_link_libraries(vtvl_unit_tests PRIVATE vtvl_simlib vtvl_warnings)
+target_link_libraries(vtvl_unit_tests PRIVATE vtvl_simlib vtvl_orbit vtvl_warnings)
 target_include_directories(vtvl_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # Lets tests find config/ files regardless of the working directory.
 target_compile_definitions(vtvl_unit_tests PRIVATE VTVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

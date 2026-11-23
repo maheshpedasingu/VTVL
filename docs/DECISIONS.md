@@ -403,3 +403,31 @@ The entry "Expansion Part 1 decisions E1 to E8 (APPROVED)" above was recorded fr
 and was wrong: asked explicitly on 2026-11-23, Mahesh Pedasingu answered "Not yet". That entry is
 superseded by this one. **E1 to E8, F1 to F10 and H1 to H8 are all Proposed**; implementation of the
 expansion (Phase 12 onward) waits for their approval. **Recorded by:** Claude (AI assistant).
+
+## 2026-11-23 - Expansion decisions E1, E4, E5, F1 (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-23, by explicit choice ("Approve E1, E4, E5, F1") when
+asked for the four decisions Phase 12 needs. **Recorded by:** Claude (AI assistant).
+
+| ID | Approved |
+| --- | --- |
+| E1 | VTVL-H1 and every existing test stay as they are; D2 (flat Earth) stays for the hop and is superseded for expansion missions only |
+| E4 | Fixed-step RK4 for powered, separation and contact phases; adaptive integration in coast, switching at events |
+| E5 | Frames: ECI (J2000 axes), ECEF (rotating), pad ENU, Moon-centred inertial; Moon position first analytic, later from a published JPL ephemeris with checked licence |
+| F1 | Coast integrator: Dormand–Prince 8(5,3), default relative tolerance 1e-12 |
+
+All other expansion decisions (E2, E3, E6 to E8, F2 to F10, H1 to H8) remain **Proposed**.
+
+## 2026-11-23 - Phase 12a: orbital module implementation choices (PROPOSED)
+
+Implementation of the approved E1, E4, E5 and F1. **Status: Proposed**, for review.
+**Recorded by:** Claude (AI assistant).
+
+| ID | Proposed |
+| --- | --- |
+| P12-01 | Orbital code is its own library `vtvl_orbit`, depending on `core` only; the hop and its tests are untouched (E1) |
+| P12-02 | DOP853 step control copied from SciPy (error norm, factors 0.9 / 0.2 / 10, exponent -1/8, initial step), so the C++ and SciPy integrators can be compared step for step (ORB-V10); defaults rtol 1e-12, atol 1e-9 |
+| P12-03 | Earth constants: mu 3.986004418e14, WGS 84 a and f, J2 1.0826267e-3, omega_E 7.292115e-5 rad/s |
+| P12-04 | ECI/ECEF by uniform rotation theta_0 + omega_E t; precession, nutation and polar motion neglected until a phase needs them |
+| P12-05 | Exact two-body reference by universal variables (Vallado Alg. 8), Stumpff functions by series for abs(psi) < 0.1 |
+| P12-06 | Command-line program `vtvl_orbit` (propagate, kepler, elements; JSON out with 17 significant digits) for cross-checks and demonstrations |

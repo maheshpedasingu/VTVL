@@ -1936,3 +1936,97 @@ landing to the end and becomes a replay with the green verdict. Measured: a land
 t_end / 20 of wall time to within 0.6 s. Mutations: seven (sample not held back; event hook not
 called; summary on standard output; pacing ignoring the speed; a late browser missing the history;
 live samples not stored; the end record ignored). **All seven detected.**
+
+## 27. Phase 12: orbital mechanics (expansion; decisions E1, E4, E5, F1)
+
+The hop simulation (sections 1 to 26) is unchanged: flat Earth, constant gravity, fixed-step
+RK4 (E1). Phase 12 adds a separate library, `vtvl_orbit` (`src/orbit/`), for the coast phases of
+the expansion missions. It depends only on `core`; nothing in the hop uses it yet.
+
+### State, frames and constants
+
+The state is position r and velocity v in an Earth-centred inertial frame with J2000 axes (ECI).
+Earth constants (`orbit/constants.hpp`): mu = 3.986004418e14 m^3/s^2, equatorial radius
+R = 6378137 m and flattening f = 1/298.257223563 (WGS 84), J2 = 1.0826267e-3,
+omega_E = 7.292115e-5 rad/s.
+
+ECI to Earth-fixed (ECEF) is a uniform rotation about z by theta(t) = theta_0 + omega_E t:
+
+    r_ecef = R3(theta) r_eci,   v_ecef = R3(theta) v_eci - omega_E z x r_ecef
+
+Precession, nutation and polar motion are neglected (a stated simplification; precession is about
+1e-4 rad per decade). Geodetic latitude, longitude and height on the WGS 84 ellipsoid: direct by the
+prime-vertical radius N = a / sqrt(1 - e^2 sin^2 lat); inverse by fixed-point iteration
+lat = atan2(z + e^2 N sin lat, p), p = sqrt(x^2 + y^2), to 1e-14 rad, with the height formula chosen
+by latitude so that it is well conditioned at the equator and at the poles.
+
+### Gravity (fidelity levels G0 and G1)
+
+    G0:  a = -mu r / r^3
+    G1:  a += -(3/2) J2 mu R^2 / r^5 [x (1 - 5 z^2/r^2), y (1 - 5 z^2/r^2), z (3 - 5 z^2/r^2)]
+
+G1 is the gradient of U = -(mu/r) [1 - J2 (R/r)^2 (3 sin^2 phi - 1)/2], phi the geocentric latitude.
+It is conservative and symmetric about z, so the energy v^2/2 + U and h_z are constants of motion;
+the tests use both. First-order secular theory gives the drifts the tests compare against:
+
+    dRAAN/dt  = -(3/2) n J2 (R/p)^2 cos i
+    domega/dt =  (3/4) n J2 (R/p)^2 (5 cos^2 i - 1)
+
+### Integration (F1)
+
+Dormand–Prince 8(5,3) (`orbit/dop853.hpp`), coefficients copied with full precision from SciPy
+1.18.1 (`dop853_coefficients.hpp`, generated). The step control is SciPy's: the error norm
+`|h| e5^2 / sqrt((e5^2 + 0.01 e3^2) N)` with scale atol + rtol max(|y_n|, |y_n+1|), the step accepted
+if it is below 1, new step h clamp(0.9 err^(-1/8), 0.2, 10) (no growth straight after a rejection),
+Hairer's initial step, and the last step shortened to land exactly on t1. Defaults rtol = 1e-12,
+atol = 1e-9 (metres and metres per second share one atol; at LEO scale rtol dominates).
+
+### Exact two-body reference
+
+`kepler_propagate` solves Kepler's problem by the universal variable chi (Vallado, Algorithm 8),
+with alpha = 2/r0 - v0^2/mu, psi = alpha chi^2 and the Stumpff functions
+
+    c2(psi) = (1 - cos sqrt psi)/psi,   c3(psi) = (sqrt psi - sin sqrt psi)/psi^(3/2)
+
+(hyperbolic forms for psi < 0). For |psi| < 0.1 they are evaluated by their Taylor series (ten
+terms): the closed forms lose up to five digits to cancellation there, which a test found at the
+first switch point tried (1e-6). Beyond it c2 is written 2 sin^2(sqrt(psi)/2)/psi. Then
+r = f r0 + g v0, v = fdot r0 + gdot v0 with the Lagrange coefficients. An elliptic dt is reduced
+modulo the period first.
+
+### Classical elements
+
+`state_to_elements` and `elements_to_state` follow Vallado, Algorithm 9, with the singular cases
+(tolerance 1e-11 on e and on sin i): circular inclined orbits use the argument of latitude,
+elliptic equatorial orbits the longitude of periapsis, circular equatorial orbits the true longitude.
+Parabolic elements, an a of the wrong sign for e, and a true anomaly beyond a hyperbola's asymptote
+are refused.
+
+### Verification (ORB-V1 to ORB-V6, ORB-V10)
+
+C++ (`tests/unit/test_phase12_orbit.cpp`, 14 tests):
+- integrator on closed-form problems (oscillator over 10 periods to 1e-10, exponential decay),
+  backward integration, zero span, step limit;
+- ORB-V1: point-mass propagation against Kepler for LEO (10 orbits, < 5 cm), GTO (3 orbits) and a
+  hyperbola (< 0.5 m); the Kepler solver advances the mean anomaly by n dt to 1e-11 rad;
+- ORB-V2: energy and angular momentum over 100 orbits (relative 1e-10); with J2, energy including
+  the J2 potential and h_z over one day (1e-10);
+- ORB-V3: RAAN drift over 30 days at 700 km, 63 deg, against secular theory, orbit-averaged at both
+  ends: within 1 %; no secular change in inclination; the drift changes sign beyond 90 deg; the J2
+  acceleration equals minus the numerical gradient of U;
+- ORB-V4: element round trips for general, circular, equatorial, retrograde, hyperbolic and
+  near-singular orbits; invalid elements refused;
+- ORB-V5: ECI/ECEF round trips, a point on the equator moving at omega_E R (465.1 m/s) in ECI,
+  geodetic round trips from -90 to +90 deg and -100 m to 35 786 km (1e-12 rad, 1 um);
+- ORB-V6: Stumpff functions against a 40-term long-double series and continuous across the switch.
+
+Python (`python/tests/test_orbit.py`, 6 tests) against `python/vtvl/orbit.py`, written from the
+textbook formulas: the C++ program `vtvl_orbit` and SciPy's DOP853, given the same problem and
+tolerances, take the same steps (identical function-evaluation counts in 11 of 12 segments tried;
+one segment differed by one step whose acceptance sat within round-off of the limit, so one step
+is allowed) and agree to 1 mm after a day; the C++ universal-variable solver agrees with a
+Python eccentric/hyperbolic-anomaly solver to 0.1 mm; elements agree to 1e-10 rad.
+
+Mutations (ten): J2 sign; J2 z factor; c3 series sign; fdot using c2; wrong period reduction;
+ECEF transport term sign; geodetic z without (1 - e^2); step safety factor 0.95; step exponent
+-1/7 (the last two found by the SciPy step-count check). **All ten detected.**
