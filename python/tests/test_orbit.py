@@ -136,3 +136,40 @@ def test_cpp_cr3bp_matches_scipy_step_for_step(orbit_exe):
         assert abs(cpp["evaluations"] - nfev) <= 12
         assert np.max(np.abs(np.array(cpp["s"]) - py)) < 1e-8
         assert cpp["jacobi"] == pytest.approx(orbit.cr3bp_jacobi(s0), rel=1e-10)  # ORB-V9
+
+
+# --- Phase 12c (F3, F4, G2) -------------------------------------------------------------
+
+def test_cpp_time_matches_python_calendar(orbit_exe):
+    import random
+    rng = random.Random(12)
+    cases = [(2000, 1, 1, 11, 58, 55.816), (2016, 12, 31, 23, 59, 60.5), (2017, 1, 1, 0, 0, 0.0),
+             (1972, 6, 30, 23, 59, 59.0), (2026, 11, 23, 17, 30, 0.0)]
+    for _ in range(40):
+        cases.append((rng.randint(1972, 2026), rng.randint(1, 12), rng.randint(1, 28), rng.randint(0, 23),
+                      rng.randint(0, 59), round(rng.uniform(0, 59.999), 3)))
+    for c in cases:
+        cpp = orbit.run_cpp(orbit_exe, "time", *[str(x) for x in c])
+        assert cpp["tt_s"] == pytest.approx(orbit.tt_from_utc(*c), abs=1e-6), c
+
+
+def test_cpp_moon_matches_python(orbit_exe):
+    for t in (0.0, 1.0e8, 8.48727e8, -3.0e8):
+        cpp = orbit.run_cpp(orbit_exe, "moon", t)
+        assert "ANALYTIC" in cpp["model"]
+        r, v = orbit.moon_state(t)
+        assert np.linalg.norm(np.array(cpp["r"]) - r) < 1e-3          # 1 mm of 384,000 km
+        assert np.linalg.norm(np.array(cpp["v"]) - v) < 1e-5
+
+
+def test_cpp_g2_matches_scipy(orbit_exe):
+    # A GEO satellite for two days from 2026-11-23 00:00 UTC under J2 and the analytic Moon.
+    epoch = orbit.tt_from_utc(2026, 11, 23)
+    r0, v0 = orbit.elements_to_state(orbit.Elements(42_164e3, 0.001, math.radians(0.5), 1.0, 0.5, 0.0))
+    cpp = orbit.run_cpp(orbit_exe, "propagate", f"earthmoon:{epoch!r}", 1e-12, 1e-9, *r0, *v0, 0.0, 172_800.0)
+    assert cpp["ok"] and "ANALYTIC" in cpp["moon"]
+    r, v, nfev = orbit.propagate_g2(r0, v0, epoch, 172_800.0)
+    s = cpp["samples"][0]
+    assert np.linalg.norm(np.array(s["r"]) - r) < 1e-2
+    assert np.linalg.norm(np.array(s["v"]) - v) < 1e-6
+    assert abs(s["evaluations"] - nfev) <= 24

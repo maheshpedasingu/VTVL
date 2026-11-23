@@ -2110,3 +2110,92 @@ sign; Jacobi mu term; Lagrange equation sign; Moon's z attraction dropped. **All
 the C++ tests.** The Python checks first missed the two Lambert direction mutations (shooting
 accepts an arc that arrives on time going the other way round); after adding a check of the
 sense of motion they detect all eight as well.
+
+## 29. Phase 12c: time scales, the analytic Moon and gravity level G2 (decisions F2, F3, F4)
+
+### Time (F4)
+
+Mission time is TT seconds since J2000.0 (2000-01-01 12:00:00 TT), a double. From UTC:
+
+    TT = UTC + (TAI - UTC) + 32.184 s
+
+(TAI - UTC) is the IERS leap-second table, copied from IANA `leap-seconds.list` (updated through
+Bulletin C 72, which announced no leap second for the end of 2026; the list expires 2027-06-28).
+28 entries from 10 s (1972-01-01) to 37 s (2017-01-01). Dates before 1972, or on or after the
+expiry, are refused unless extrapolation is asked for. A leap second (23:59:60.x) is accepted on
+input and produced on output; the day containing one is 86 401 s long. Days are counted in the
+proleptic Gregorian calendar (Hinnant's days-from-civil algorithm).
+
+TDB is taken equal to TT. The difference is periodic with an amplitude of about 1.7 ms; the
+analytic Moon moves about 2 m in that time, a millionth of its own error. It is to be added with the
+JPL ephemeris.
+
+Earth rotation angle, with UT1 approximated by UTC (|UT1 - UTC| < 0.9 s, so at most 0.004 deg):
+
+    ERA = 2 pi (0.7790572732640 + 1.00273781191135448 Du),   Du = days since J2000.0 (UT1)
+
+(Astronomical Almanac constants, IERS 2003). This gives theta_0 for ECI/ECEF (section 27) at a date.
+Its rate agrees with omega_E = 7.292115e-5 rad/s to 1.2e-7 relative.
+
+### The analytic Moon (F3: "analytic Moon now, labelled")
+
+A precessing ellipse with JPL's mean ecliptic elements of the Moon at 2000-01-01.5 TDB, fitted to
+DE405/LE405 (JPL Solar System Dynamics, Planetary Satellite Mean Elements):
+a = 384 400 km, e = 0.0554, omega = 318.15 deg, M = 135.27 deg, i = 5.16 deg, node = 125.08 deg,
+sidereal period 27.322 d, period of omega 5.997 yr, nodal period 18.600 yr (Julian years).
+
+    dOmega/dt = -2 pi / 18.600 yr (regression),  domega/dt = +2 pi / 5.997 yr,
+    dM/dt = 2 pi / 27.322 d - dOmega/dt - domega/dt   (anomalistic period: 27.55 d, derived)
+
+Positions are rotated from the J2000 ecliptic to the J2000 equator by epsilon_0 = 84 381.406 arcsec
+(IAU 2006). The velocity is the exact time derivative of the precessing ellipse.
+
+**This is not an ephemeris.** JPL notes that mean elements are not meant for computing
+ephemerides. Against JPL Horizons (DE441, geocentric, ICRF), the error measured at three dates is:
+
+| TDB | Position error | Distance error | Direction error |
+| --- | --- | --- | --- |
+| 2000-01-01 12:00 | 4 432 km | -2 368 km | 0.53 deg |
+| 2025-01-01 00:00 | 19 401 km | +1 317 km | 2.90 deg |
+| 2026-11-23 00:00 | 13 093 km | +6 629 km | 1.75 deg |
+
+The error comes from the missing periodic terms and from the 5-digit period, which alone drifts by
+about 2 deg over 25 years. Every output that uses this Moon is labelled "ANALYTIC".
+
+### Gravity level G2 (F2)
+
+G1 plus the Moon as a point mass, mu_M = 4.9028e12 m^3/s^2. The frame is centred on the Earth,
+which the Moon also accelerates, so the indirect term appears:
+
+    a = a_G1(r) - mu_M [ (r - r_M)/|r - r_M|^3 + r_M/|r_M|^3 ],   r_M = r_M(epoch_TDB + t)
+
+### Verification
+
+C++ (`tests/unit/test_phase12c_moon_time.cpp`, 10 tests):
+- J2000.0 = 11:58:55.816 UTC; leap years 2000 and 2100; the table's steps (1972, 2016/2017) and
+  limits; the 2016 leap second (three instants, two SI seconds); TT - UTC = 69.184 s now; UTC round
+  trips, including inside the leap second; invalid dates refused; ERA at J2000.0 and its daily gain.
+- Moon: equal distance one anomalistic period apart; perigee and apogee bounds; velocity
+  against a central difference.
+- Moon, independent check: the lunar standstills. The node passes the equinox every 18.6 years.
+  The Moon's declination reaches beyond 28.3 deg in 2006 and 2025 (major standstills) and stays
+  below 18.7 deg in 2015 (minor standstill). This checks the node's epoch value, its rate, its sign
+  and the obliquity rotation together.
+- GRAV-V2 (bounded): within 3.5 deg in direction and 10 000 km in distance of the three Horizons
+  vectors above.
+- GRAV-V1: the Moon's term equals the tidal approximation near the Earth, to O(r/d); 2000 km above
+  the Moon it equals mu_M/d^2 to 1 %.
+- GRAV-V4: with the Moon on a circle (e = 0, no precession, n^2 = (mu_E + mu_M)/a^3), G0 + Moon
+  reproduces the CR3BP (section 28). The comparison maps a 3-D state at half the lunar distance into
+  ECI and flies it for 8.7 days in both models: they agree within 50 m and 0.1 mm/s.
+- G2 against G1: a day in GEO differs by 1 to 50 km; one LEO orbit differs by less than 20 m.
+
+Python (`python/tests/test_orbit.py`, 3 more tests):
+- TT from UTC with the standard library's calendar, for 45 dates including the leap second;
+- the analytic Moon, written independently with rotation matrices and a numerical derivative,
+  agrees to 1 mm and 10 um/s;
+- G2 for a GEO satellite over two days against SciPy's DOP853: within 1 cm, and within two steps.
+
+Mutations (seven): obliquity sign; node advancing instead of regressing; indirect term dropped;
+TT - TAI = 32 s; the 2017 leap second missing; velocity without the apsidal rate; a wrong ERA epoch
+value. **All seven are detected by the C++ tests.** Python detects six: it has no ERA reference.

@@ -2,9 +2,12 @@
 //
 // Equations of motion in an Earth-centred inertial frame (J2000 axes):
 //   dr/dt = v,  dv/dt = a_grav(r)
-// Gravity models (fidelity levels G0, G1 of the expansion plan):
+// Gravity models (fidelity levels G0, G1, G2 of the expansion plan, decision F2):
 //   G0 point mass:  a = -mu r / |r|^3
 //   G1 + J2:        a += -(3/2) J2 mu R^2 / |r|^5 [x (1 - 5 z^2/r^2), y (1 - 5 z^2/r^2), z (3 - 5 z^2/r^2)]
+//   G2 G1 + Moon:   a += -mu_M [ (r - r_M)/|r - r_M|^3 + r_M/|r_M|^3 ]
+//                   (direct pull, minus the pull on the Earth, since the frame is Earth-centred);
+//                   r_M from the ANALYTIC Moon (moon.hpp) at TDB = epoch_tdb_s + t.
 // integrated with DOP853 (dop853.hpp). Coast only: no thrust, no drag yet.
 #pragma once
 
@@ -14,19 +17,25 @@
 #include "orbit/constants.hpp"
 #include "orbit/dop853.hpp"
 #include "orbit/elements.hpp"
+#include "orbit/moon.hpp"
 
 namespace vtvl::orbit {
 
-enum class Gravity { PointMass, J2 };
+enum class Gravity { PointMass, J2, EarthMoon };
 
 struct GravityModel {
     Gravity kind{Gravity::J2};
     double mu{earth::kMu};
     double radius{earth::kRadius};
     double j2{earth::kJ2};
+    // G2 only: the analytic Moon, and the TDB seconds since J2000 at propagation time t = 0.
+    moon::MeanOrbit moon{};
+    double moon_gm{moon::kGm};
+    double epoch_tdb_s{0.0};
 };
 
-[[nodiscard]] core::Vec3 gravity_acceleration(const GravityModel& g, const core::Vec3& r);
+// t: propagation time [s] (used by G2 for the Moon's position).
+[[nodiscard]] core::Vec3 gravity_acceleration(const GravityModel& g, const core::Vec3& r, double t = 0.0);
 
 struct PropagationResult {
     State state;

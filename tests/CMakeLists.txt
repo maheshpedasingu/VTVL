@@ -25,6 +25,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase10a_replay.cpp
   unit/test_phase12_orbit.cpp
   unit/test_phase12b_transfer.cpp
+  unit/test_phase12c_moon_time.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

@@ -7,6 +7,9 @@
 //   vtvl_orbit lambert x1 y1 z1 x2 y2 z2 tof [prograde|retrograde]
 //   vtvl_orbit lagrange mu
 //   vtvl_orbit cr3bp mu rtol atol x y z vx vy vz t1        (non-dimensional, rotating frame)
+//   vtvl_orbit time YYYY MM DD hh mm ss.s                  (UTC in: TT seconds since J2000, ERA)
+//   vtvl_orbit moon tdb_seconds                            (ANALYTIC Moon, ECI)
+// propagate models: pointmass (G0), j2 (G1), earthmoon:<epoch TDB seconds since J2000> (G2).
 // SI units, Earth-centred inertial frame, Earth constants of orbit/constants.hpp. Prints one
 // JSON object on stdout with every number written to 17 significant digits, so the Python
 // cross-check (python/vtvl/orbit.py, ORB-V10) compares exact binary values.
@@ -21,7 +24,9 @@
 #include "orbit/constants.hpp"
 #include "orbit/cr3bp.hpp"
 #include "orbit/kepler.hpp"
+#include "orbit/moon.hpp"
 #include "orbit/propagator.hpp"
+#include "orbit/time.hpp"
 #include "orbit/transfer.hpp"
 
 namespace {
@@ -37,7 +42,10 @@ int usage() {
                  "  vtvl_orbit hohmann r1 r2\n"
                  "  vtvl_orbit lambert x1 y1 z1 x2 y2 z2 tof [prograde|retrograde]\n"
                  "  vtvl_orbit lagrange mu\n"
-                 "  vtvl_orbit cr3bp mu rtol atol x y z vx vy vz t1\n");
+                 "  vtvl_orbit cr3bp mu rtol atol x y z vx vy vz t1\n"
+                 "  vtvl_orbit time YYYY MM DD hh mm ss.s\n"
+                 "  vtvl_orbit moon tdb_seconds\n"
+                 "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000>\n");
     return 2;
 }
 
@@ -75,6 +83,9 @@ int main(int argc, char** argv) {
                 g.kind = vtvl::orbit::Gravity::PointMass;
             } else if (model == "j2") {
                 g.kind = vtvl::orbit::Gravity::J2;
+            } else if (model.rfind("earthmoon:", 0) == 0) {
+                g.kind = vtvl::orbit::Gravity::EarthMoon;
+                g.epoch_tdb_s = num(model.c_str() + 10);
             } else {
                 return usage();
             }
@@ -97,7 +108,8 @@ int main(int argc, char** argv) {
                             res[k].rejected, res[k].evaluations);
                 ok = ok && res[k].ok;
             }
-            std::printf("], \"ok\": %s}\n", ok && res.size() == times.size() ? "true" : "false");
+            std::printf("], \"ok\": %s%s}\n", ok && res.size() == times.size() ? "true" : "false",
+                        g.kind == vtvl::orbit::Gravity::EarthMoon ? ", \"moon\": \"ANALYTIC (mean elements, not an ephemeris)\"" : "");
             return ok ? 0 : 1;
         }
         if (mode == "kepler") {
@@ -183,6 +195,30 @@ int main(int argc, char** argv) {
                         r.t, r.y[0], r.y[1], r.y[2], r.y[3], r.y[4], r.y[5], vtvl::orbit::cr3bp::jacobi(mu, r.y),
                         r.steps, r.evaluations, r.ok ? "true" : "false");
             return r.ok ? 0 : 1;
+        }
+        if (mode == "time") {
+            if (argc != 8) {
+                return usage();
+            }
+            namespace ts = vtvl::orbit::timescale;
+            const ts::UtcDate u{static_cast<int>(num(argv[2])), static_cast<int>(num(argv[3])),
+                                static_cast<int>(num(argv[4])), static_cast<int>(num(argv[5])),
+                                static_cast<int>(num(argv[6])), num(argv[7])};
+            const double tt = ts::tt_from_utc(u);
+            std::printf("{\"utc\": \"%s\", \"tai_minus_utc\": %d, \"tt_s\": %.17g, \"tdb_s\": %.17g, \"era_rad\": %.17g}\n",
+                        ts::format_utc(u).c_str(), ts::tai_minus_utc(u.year, u.month, u.day), tt, ts::tdb_from_tt(tt),
+                        ts::earth_rotation_angle(u));
+            return 0;
+        }
+        if (mode == "moon") {
+            if (argc != 3) {
+                return usage();
+            }
+            const auto s = vtvl::orbit::moon::state(num(argv[2]));
+            std::printf("{");
+            print_state(s);
+            std::printf(", \"model\": \"ANALYTIC (mean elements, not an ephemeris)\"}\n");
+            return 0;
         }
         return usage();
     } catch (const std::exception& e) {

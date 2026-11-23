@@ -454,3 +454,27 @@ E2, E3, E6 to E8, F3 to F9 and H1 to H8 remain **Proposed**.
 | P12-08 | CR3BP mass parameter from GM_Moon 4.9028e12 and GM_Earth 3.986004418e14 (0.0121505839), provisional until the ephemeris constants (F3) |
 | P12-09 | Lagrange points by guarded Newton from Hill-sphere starting values; Python reference by the classical quintics |
 | P12-10 | `vtvl_orbit` gains hohmann, lambert, lagrange and cr3bp commands |
+
+## 2026-11-23 - Expansion decisions F3, F4 (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-23, by explicit choice ("Approve F3 as proposed",
+"Approve F4 as proposed") when asked before Phase 12c. **Recorded by:** Claude (AI assistant).
+
+| ID | Approved |
+| --- | --- |
+| F3 | Ephemeris: analytic Moon (G2) first, labelled as such in every result; later a JPL DE440 (or later) extract vendored with source and hash |
+| F4 | Time: mission time in seconds from an epoch; UTC for display, TDB for the ephemeris, the conversion explicit and tested |
+
+E2, E3, E6 to E8, F5 to F9 and H1 to H8 remain **Proposed**.
+
+## 2026-11-23 - Phase 12c: time, analytic Moon and G2 implementation choices (PROPOSED)
+
+**Status: Proposed**, for review. **Recorded by:** Claude (AI assistant).
+
+| ID | Proposed |
+| --- | --- |
+| P12-11 | Mission time = TT seconds since J2000.0 (double); TDB taken equal to TT (difference below 2 ms, bounded and documented) until the JPL ephemeris |
+| P12-12 | Leap-second table copied from IANA leap-seconds.list (through Bulletin C 72, expires 2027-06-28); outside 1972 to the expiry, conversions refuse unless extrapolation is requested |
+| P12-13 | UT1 approximated by UTC for the Earth rotation angle (error below 0.004 deg) |
+| P12-14 | Analytic Moon = JPL mean ecliptic elements (DE405/LE405 fit, J2000) as a precessing ellipse, ecliptic to equator by 84381.406 arcsec; outputs labelled ANALYTIC; measured error vs Horizons DE441 0.5 to 2.9 deg kept as a bounded regression test |
+| P12-15 | G2 adds the Moon as a point mass with the indirect term (Earth-centred frame); epoch given as TDB seconds; G0/G1 unchanged |

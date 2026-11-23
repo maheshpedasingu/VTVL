@@ -207,6 +207,84 @@ def lagrange_points(mu: float = EARTH_MOON_MU):
     return 1 - mu - g1, 1 - mu + g2, -mu - g3
 
 
+# --- Phase 12c: time scales (F4), analytic Moon (F3), gravity level G2 (F2) ------------------
+
+# IANA leap-seconds.list (IERS Bulletin C), expires 2027-06-28: (first UTC date, TAI - UTC).
+LEAP_SECONDS = [
+    ((1972, 1, 1), 10), ((1972, 7, 1), 11), ((1973, 1, 1), 12), ((1974, 1, 1), 13), ((1975, 1, 1), 14),
+    ((1976, 1, 1), 15), ((1977, 1, 1), 16), ((1978, 1, 1), 17), ((1979, 1, 1), 18), ((1980, 1, 1), 19),
+    ((1981, 7, 1), 20), ((1982, 7, 1), 21), ((1983, 7, 1), 22), ((1985, 7, 1), 23), ((1988, 1, 1), 24),
+    ((1990, 1, 1), 25), ((1991, 1, 1), 26), ((1992, 7, 1), 27), ((1993, 7, 1), 28), ((1994, 7, 1), 29),
+    ((1996, 1, 1), 30), ((1997, 7, 1), 31), ((1999, 1, 1), 32), ((2006, 1, 1), 33), ((2009, 1, 1), 34),
+    ((2012, 7, 1), 35), ((2015, 7, 1), 36), ((2017, 1, 1), 37),
+]
+
+
+def tt_from_utc(year, month, day, hour=0, minute=0, second=0.0) -> float:
+    """TT seconds since J2000.0, with the standard library's calendar (datetime) doing the
+    day counting: independent of the C++ days-from-civil routine."""
+    import bisect
+    import datetime as dt
+    d = dt.date(year, month, day)
+    if d < dt.date(1972, 1, 1) or d >= dt.date(2027, 6, 28):
+        raise ValueError("outside the leap-second table")
+    k = bisect.bisect_right([dt.date(*x[0]) for x in LEAP_SECONDS], d) - 1
+    days = (d - dt.date(2000, 1, 1)).days
+    return days * 86400.0 - 43200.0 + hour * 3600 + minute * 60 + second + LEAP_SECONDS[k][1] + 32.184
+
+
+MOON_GM = 4.9028e12
+OBLIQUITY_J2000 = math.radians(84381.406 / 3600)
+
+
+def moon_state(tdb_s: float):
+    """The analytic Moon (JPL mean ecliptic elements, DE405/LE405 fit, epoch J2000 TDB), written
+    with rotation matrices and a numerical derivative: independent of the C++ formulas."""
+    year, day = 365.25 * 86400, 86400.0
+    w_node = -2 * math.pi / (18.600 * year)
+    w_argp = 2 * math.pi / (5.997 * year)
+    w_m = 2 * math.pi / (27.322 * day) - w_node - w_argp
+
+    def pos(t):
+        m = math.radians(135.27) + w_m * t
+        e = 0.0554
+        big_e = m
+        for _ in range(30):
+            big_e -= (big_e - e * math.sin(big_e) - m) / (1 - e * math.cos(big_e))
+        a = 384_400e3
+        p_orb = np.array([a * (math.cos(big_e) - e), a * math.sqrt(1 - e * e) * math.sin(big_e), 0.0])
+
+        def rz(x):
+            c, s = math.cos(x), math.sin(x)
+            return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+        def rx(x):
+            c, s = math.cos(x), math.sin(x)
+            return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+        q = rx(OBLIQUITY_J2000) @ rz(math.radians(125.08) + w_node * t) @ rx(math.radians(5.16)) \
+            @ rz(math.radians(318.15) + w_argp * t)
+        return q @ p_orb
+
+    h = 20.0
+    return pos(tdb_s), (pos(tdb_s + h) - pos(tdb_s - h)) / (2 * h)
+
+
+def propagate_g2(r0, v0, epoch_tdb_s: float, t1: float, rtol: float = 1e-12, atol: float = 1e-9):
+    """G2 (Earth with J2, plus the analytic Moon) with SciPy's DOP853."""
+    def rhs(t, s):
+        r = s[:3]
+        rm, _ = moon_state(epoch_tdb_s + t)
+        d = r - rm
+        am = -MOON_GM * (d / np.linalg.norm(d) ** 3 + rm / np.linalg.norm(rm) ** 3)
+        return np.concatenate([s[3:], acceleration(r, True) + am])
+
+    sol = solve_ivp(rhs, (0.0, t1), np.concatenate([r0, v0]), method="DOP853", rtol=rtol, atol=atol)
+    if not sol.success:
+        raise RuntimeError(sol.message)
+    return sol.y[:3, -1], sol.y[3:, -1], int(sol.nfev)
+
+
 def run_cpp(exe: Path, mode: str, *args) -> dict:
     """Run the C++ `vtvl_orbit` program; numbers pass as repr so nothing is rounded."""
     cmd = [str(exe), mode] + [a if isinstance(a, str) else repr(float(a)) for a in args]

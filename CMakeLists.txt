@@ -116,6 +116,8 @@ add_library(vtvl_orbit
   src/orbit/frames.cpp
   src/orbit/transfer.cpp
   src/orbit/cr3bp.cpp
+  src/orbit/time.cpp
+  src/orbit/moon.cpp
 )
 target_link_libraries(vtvl_orbit PUBLIC vtvl_core PRIVATE vtvl_warnings)
 
