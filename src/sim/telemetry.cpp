@@ -69,7 +69,8 @@ CsvTelemetry::CsvTelemetry(std::ostream& out) : out_(out) {
             "qw,qx,qy,qz,wx_rad_s,wy_rad_s,wz_rad_s,tilt_deg,alpha_deg,gimbal_pitch_deg,gimbal_yaw_deg,"
             "x_cm_m,j_roll_kg_m2,j_transverse_kg_m2,mx_n_m,my_n_m,mz_n_m,"
             "gimbal_pitch_actual_deg,gimbal_yaw_actual_deg,rcs_torque_n_m,rcs_gas_kg,legs_in_contact,contact_normal_n,"
-            "max_leg_compression_m,wind_x_m_s,wind_y_m_s,wind_z_m_s,on_pad,final\n";
+            "max_leg_compression_m,wind_x_m_s,wind_y_m_s,wind_z_m_s,on_pad,final,"
+            "leg1_compression_m,leg2_compression_m,leg3_compression_m,leg4_compression_m\n";
 }
 
 void CsvTelemetry::row(const TelemetryRow& r) {
@@ -94,7 +95,13 @@ void CsvTelemetry::row(const TelemetryRow& r) {
          << num(r.forces.contact.normal_total_n) << ','
          << num(*std::max_element(r.forces.contact.compression_m.begin(), r.forces.contact.compression_m.end()))
          << ',' << num(r.forces.wind_L.x) << ',' << num(r.forces.wind_L.y) << ',' << num(r.forces.wind_L.z)
-         << ',' << (r.on_pad ? 1 : 0) << ',' << (r.final_row ? 1 : 0) << '\n';
+         << ',' << (r.on_pad ? 1 : 0) << ',' << (r.final_row ? 1 : 0);
+    // Phase 10a (P10-03): the compression of each of the first four legs (VTVL-H1 has
+    // four; zero for legs a vehicle does not have).
+    for (std::size_t i = 0; i < 4; ++i) {
+        out_ << ',' << num(r.forces.contact.compression_m[i]);
+    }
+    out_ << '\n';
 }
 
 CsvMeasurements::CsvMeasurements(std::ostream& out) : out_(out) {
@@ -228,6 +235,163 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
     }
     out << (res.events.empty() ? "]\n" : "\n  ]\n");
     out << "}\n";
+}
+
+// ---------------------------------------------------------------------------
+// Replay file (Phase 10a)
+
+void ReplayRecorder::row(const TelemetryRow& r) {
+    const auto& s = r.state;
+    Sample x{};
+    x.t_s = r.t_s;
+    x.x_cm_m = r.forces.mass.x_cm_m;
+    x.eta = s.eta;
+    x.thrust_n = r.forces.engine.thrust_n;
+    x.gimbal_pitch_rad = s.gimbal_pitch;
+    x.gimbal_yaw_rad = s.gimbal_yaw;
+    x.propellant_kg = r.usable_propellant_kg;
+    x.tilt_deg = vtvl::core::tilt_from_vertical(s.q_LB) * (180.0 / std::numbers::pi);  // as telemetry.csv
+    x.phase = static_cast<int>(r.phase);
+    x.engine_mode = static_cast<int>(r.engine_mode);
+    x.legs_in_contact = r.forces.contact.legs_in_contact;
+    x.r_L = s.r_L;
+    x.v_L = s.v_L;
+    x.wind_L = r.forces.wind_L;
+    x.q_LB = s.q_LB;
+    x.compression_m = r.forces.contact.compression_m;
+    rows_.push_back(x);
+    if (telemetry_ != nullptr) {
+        telemetry_->row(r);
+    }
+}
+
+void ReplayRecorder::record(const NavRecord& r) {
+    if (r.nav.valid) {
+        estimates_.push_back({r.nav.t_s, r.nav.r_L, r.nav.q_LB});
+    }
+    if (navigation_ != nullptr) {
+        navigation_->record(r);
+    }
+}
+
+namespace {
+
+template <class F>
+void series(std::ostream& out, const char* name, std::size_t n, F value, bool last = false) {
+    out << "    \"" << name << "\": [";
+    for (std::size_t i = 0; i < n; ++i) {
+        out << (i == 0 ? "" : ",") << value(i);
+    }
+    out << "]" << (last ? "\n" : ",\n");
+}
+
+}  // namespace
+
+void ReplayRecorder::write(std::ostream& out, const Scenario& sc, const RunResult& res) const {
+    const auto& legs = sc.vehicle.legs;
+    const std::size_t n = rows_.size();
+    out << "{\n  \"schema\": \"vtvl-replay\",\n  \"version\": 1,\n";
+    out << "  \"scenario\": \"" << json_escape(sc.name) << "\",\n";
+    out << "  \"vehicle\": \"" << json_escape(sc.vehicle.name) << "\",\n";
+    out << "  \"frame\": \"L: x East, y North, z Up, origin at the pad centre; q_LB (w, x, y, z) rotates body "
+           "vectors into L; body x along the vehicle axis, up when upright\",\n";
+    out << "  \"geometry\": {\n";
+    out << "    \"stations\": \"structural x along the body axis, origin at the engine gimbal pivot; a point at "
+           "station s is at r_L + R_LB (s - x_cm, y, z)\",\n";
+    out << "    \"segments\": [";
+    for (int i = 0; i < legs.structure_count; ++i) {
+        const auto& g = legs.structure[static_cast<std::size_t>(i)];
+        out << (i == 0 ? "" : ", ") << "{\"x_a_m\": " << num(g.x_a_m) << ", \"r_a_m\": " << num(g.r_a_m)
+            << ", \"x_b_m\": " << num(g.x_b_m) << ", \"r_b_m\": " << num(g.r_b_m) << "}";
+    }
+    out << "],\n";
+    out << "    \"nozzle_exit_x_m\": " << num(sc.vehicle.engine.nozzle_exit_x_m) << ",\n";
+    out << "    \"legs\": {\"count\": " << legs.count << ", \"footprint_radius_m\": " << num(legs.footprint_radius_m)
+        << ", \"foot_x_m\": " << num(legs.foot_x_m) << ", \"stroke_m\": " << num(legs.stroke_m)
+        << ", \"azimuth_deg\": [";
+    for (int i = 0; i < legs.count; ++i) {
+        // Foot i at theta = pi/4 + 2 pi i / count from body y toward body z (M-15).
+        out << (i == 0 ? "" : ", ") << num(45.0 + 360.0 * i / legs.count);
+    }
+    out << "]}\n  },\n";
+    out << "  \"site_L\": [" << num(res.touchdown.site_L.x) << ", " << num(res.touchdown.site_L.y) << ", "
+        << num(res.touchdown.site_L.z) << "],\n";
+    out << "  \"flight_computer\": \""
+        << json_escape(sc.fsw_process.empty() ? std::string("in_process") : sc.fsw_process.filename().string())
+        << "\",\n";
+    out << "  \"termination\": \"" << json_escape(res.termination) << "\",\n";
+    out << "  \"t_end_s\": " << num(res.t_end_s) << ",\n";
+    // Names by number, as interfaces::FlightPhase and world::EngineMode.
+    out << "  \"phase_names\": [\"PadHold\", \"Burn\", \"Coast\", \"Ignition\", \"VerticalRise\", \"PitchOver\", "
+           "\"PoweredAscent\", \"Descent\", \"Abort\", \"LandingBurn\", \"TerminalDescent\", \"Landed\"],\n";
+    out << "  \"engine_mode_names\": [\"Off\", \"Starting\", \"Running\", \"ShuttingDown\", \"Failed\"],\n";
+    out << "  \"events\": [";
+    for (std::size_t i = 0; i < res.events.size(); ++i) {
+        out << (i == 0 ? "\n    " : ",\n    ") << "{\"t_s\": " << num(res.events[i].t_s) << ", \"name\": \""
+            << json_escape(res.events[i].name) << "\"}";
+    }
+    out << "\n  ],\n";
+    const auto& td = res.touchdown;
+    out << "  \"touchdown\": {\"occurred\": " << (td.occurred ? "true" : "false") << ", \"t_s\": " << num(td.t_s)
+        << ", \"outcome\": \"" << json_escape(td.outcome) << "\", \"within_limits\": "
+        << (td.within_limits ? "true" : "false") << ", \"vertical_speed_m_s\": " << num(td.vertical_speed_m_s)
+        << ", \"horizontal_speed_m_s\": " << num(td.horizontal_speed_m_s)
+        << ", \"tilt_deg\": " << num(td.tilt_rad * 180.0 / std::numbers::pi)
+        << ", \"max_compression_m\": " << num(td.max_compression_m) << "},\n";
+    out << "  \"samples\": " << n << ",\n";
+    out << "  \"series\": {\n";
+    const auto& R = rows_;
+    series(out, "t_s", n, [&](std::size_t i) { return num(R[i].t_s); });
+    series(out, "phase", n, [&](std::size_t i) { return std::to_string(R[i].phase); });
+    series(out, "x_m", n, [&](std::size_t i) { return num(R[i].r_L.x); });
+    series(out, "y_m", n, [&](std::size_t i) { return num(R[i].r_L.y); });
+    series(out, "z_m", n, [&](std::size_t i) { return num(R[i].r_L.z); });
+    series(out, "vx_m_s", n, [&](std::size_t i) { return num(R[i].v_L.x); });
+    series(out, "vy_m_s", n, [&](std::size_t i) { return num(R[i].v_L.y); });
+    series(out, "vz_m_s", n, [&](std::size_t i) { return num(R[i].v_L.z); });
+    series(out, "qw", n, [&](std::size_t i) { return num(R[i].q_LB.w); });
+    series(out, "qx", n, [&](std::size_t i) { return num(R[i].q_LB.x); });
+    series(out, "qy", n, [&](std::size_t i) { return num(R[i].q_LB.y); });
+    series(out, "qz", n, [&](std::size_t i) { return num(R[i].q_LB.z); });
+    series(out, "tilt_deg", n, [&](std::size_t i) { return num(R[i].tilt_deg); });
+    series(out, "x_cm_m", n, [&](std::size_t i) { return num(R[i].x_cm_m); });
+    series(out, "throttle_actual", n, [&](std::size_t i) { return num(R[i].eta); });
+    series(out, "engine_mode", n, [&](std::size_t i) { return std::to_string(R[i].engine_mode); });
+    series(out, "thrust_n", n, [&](std::size_t i) { return num(R[i].thrust_n); });
+    series(out, "gimbal_pitch_actual_rad", n, [&](std::size_t i) { return num(R[i].gimbal_pitch_rad); });
+    series(out, "gimbal_yaw_actual_rad", n, [&](std::size_t i) { return num(R[i].gimbal_yaw_rad); });
+    series(out, "usable_propellant_kg", n, [&](std::size_t i) { return num(R[i].propellant_kg); });
+    series(out, "wind_x_m_s", n, [&](std::size_t i) { return num(R[i].wind_L.x); });
+    series(out, "wind_y_m_s", n, [&](std::size_t i) { return num(R[i].wind_L.y); });
+    series(out, "wind_z_m_s", n, [&](std::size_t i) { return num(R[i].wind_L.z); });
+    series(out, "legs_in_contact", n, [&](std::size_t i) { return std::to_string(R[i].legs_in_contact); });
+    for (int k = 0; k < legs.count; ++k) {
+        const std::string name = "leg" + std::to_string(k + 1) + "_compression_m";
+        series(out, name.c_str(), n,
+               [&](std::size_t i) { return num(R[i].compression_m[static_cast<std::size_t>(k)]); });
+    }
+    // The navigation estimate at each sample: the latest valid estimate at or before
+    // its time (absent before navigation is valid, and in ideal-sensor runs).
+    std::vector<std::ptrdiff_t> pick(n, -1);
+    std::size_t j = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        while (j < estimates_.size() && estimates_[j].t_s <= R[i].t_s + 1e-9) {
+            ++j;
+        }
+        pick[i] = j == 0 ? -1 : static_cast<std::ptrdiff_t>(j - 1);
+    }
+    const auto est = [&](std::size_t i, auto get) {
+        return pick[i] < 0 ? std::string("null") : num(get(estimates_[static_cast<std::size_t>(pick[i])]));
+    };
+    series(out, "est_x_m", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.r_L.x; }); });
+    series(out, "est_y_m", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.r_L.y; }); });
+    series(out, "est_z_m", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.r_L.z; }); });
+    series(out, "est_qw", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.q_LB.w; }); });
+    series(out, "est_qx", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.q_LB.x; }); });
+    series(out, "est_qy", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.q_LB.y; }); });
+    series(
+        out, "est_qz", n, [&](std::size_t i) { return est(i, [](const Estimate& e) { return e.q_LB.z; }); }, true);
+    out << "  }\n}\n";
 }
 
 }  // namespace vtvl::sim

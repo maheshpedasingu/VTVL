@@ -247,9 +247,13 @@ int main(int argc_in, char** argv_in) {
             err_file.open(run_dir / "nav_errors.csv", std::ios::binary);
             nav = std::make_unique<vtvl::sim::CsvNavigation>(&nav_file, &nis_file, &err_file);
         }
-        const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, &sink, meas.get(), nav.get());
+        // Phase 10a: the replay file for the viewer, recorded alongside the CSV files.
+        vtvl::sim::ReplayRecorder replay(&sink, nav.get());
+        const vtvl::sim::RunResult result = vtvl::sim::run_simulation(scenario, &replay, meas.get(), &replay);
         std::ofstream json(run_dir / "run.json", std::ios::binary);
         vtvl::sim::write_run_json(json, scenario, result);
+        std::ofstream replay_file(run_dir / "replay.json", std::ios::binary);
+        replay.write(replay_file, scenario, result);
 
         std::printf("scenario      %s (vehicle %s)\n", scenario.name.c_str(), scenario.vehicle.name.c_str());
         std::printf("termination   %s at t = %.3f s\n", result.termination.c_str(), result.t_end_s);

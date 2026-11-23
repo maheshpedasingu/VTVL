@@ -15,7 +15,9 @@
 //                  so two identical runs produce identical files.
 #pragma once
 
+#include <array>
 #include <ostream>
+#include <vector>
 #include <string>
 
 #include "sim/executive.hpp"
@@ -58,5 +60,39 @@ private:
 };
 
 void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res);
+
+// Phase 10a (P10-02): the replay file for the viewer. Records every telemetry row
+// (the logging rate, 50 Hz) and the navigation estimate, forwarding both to the
+// sinks it wraps (either may be null), then writes replay.json: schema
+// "vtvl-replay" version 1, the vehicle geometry from the vehicle file, events,
+// touchdown, and one array per quantity. The viewer only interpolates between these
+// samples (VIS-01). Schema: docs/MATHEMATICAL_MODEL.md section 24.
+class ReplayRecorder : public TelemetrySink, public NavigationSink {
+public:
+    ReplayRecorder(TelemetrySink* telemetry, NavigationSink* navigation)
+        : telemetry_(telemetry), navigation_(navigation) {}
+    void row(const TelemetryRow& r) override;
+    void record(const NavRecord& r) override;
+    void write(std::ostream& out, const Scenario& sc, const RunResult& res) const;
+    [[nodiscard]] std::size_t samples() const { return rows_.size(); }
+
+private:
+    struct Sample {
+        double t_s, x_cm_m, eta, thrust_n, gimbal_pitch_rad, gimbal_yaw_rad, propellant_kg, tilt_deg;
+        int phase, engine_mode, legs_in_contact;
+        core::Vec3 r_L, v_L, wind_L;
+        core::Quaternion q_LB;
+        std::array<double, world::kMaxLegs> compression_m;
+    };
+    struct Estimate {
+        double t_s;
+        core::Vec3 r_L;
+        core::Quaternion q_LB;
+    };
+    TelemetrySink* telemetry_;
+    NavigationSink* navigation_;
+    std::vector<Sample> rows_;
+    std::vector<Estimate> estimates_;
+};
 
 }  // namespace vtvl::sim

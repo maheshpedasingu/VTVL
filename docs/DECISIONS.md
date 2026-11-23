@@ -346,3 +346,19 @@ tests, 123 Python tests; pushed as 8d7a44e). **Recorded by:** Claude (AI assista
 
 Phase 9 (software in the loop) is complete: FM-01 to FM-12 implemented and tested (FM-08 in SIL
 with the deviation above); the fault campaign identical in-process and in SIL.
+
+## 2026-11-23 - Phase 10 plan (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-23 ("good to go"), on
+`docs/research/VISUALISATION_AND_LIVE_STREAM.md`. **Recorded by:** Claude (AI assistant).
+
+| ID | Decision | Approved choice |
+| --- | --- | --- |
+| P10-01 | Viewer requirements | VIS-01 to VIS-09 as in the research note, section 1 |
+| P10-02 | Replay format | `replay.json` written by `vtvl_sim --out` (schema with a version number, geometry included) |
+| P10-03 | Per-leg compression | Added to the telemetry record and to replay.json |
+| P10-04 | Viewer technology | Three.js, one pinned release vendored into the repository, plain ES modules, no build step |
+| P10-05 | Serving | Python standard-library server bound to 127.0.0.1 only |
+| P10-06 | Live transport | `vtvl_sim --stream` frames on standard output; Python bridge with Server-Sent Events |
+| P10-07 | Pacing | In the bridge; the simulator only waits on a full pipe, so its results do not change |
+| P10-08 | Sub-phases | 10a replay export, 10b viewer, 10c live stream |

@@ -1769,3 +1769,52 @@ Tests: 8 C++ (`test_phase9c_faults.cpp`), 1 Python (a fault subset compared flig
 SIL). Mutations: seven (backup off; verdict ignores the engine; test mode not checked; limits never
 reported; no lag shift; `vtvl_fsw` ignores test commands; the test command never sent). **All seven
 detected.**
+
+## 24. Phase 10a: the replay file for the viewer
+
+`vtvl_sim <scenario> --out DIR` now also writes `DIR/replay.json` (decision P10-02), and
+`telemetry.csv` gains four columns, `leg1_compression_m` to `leg4_compression_m` (P10-03; the largest
+of them is the existing `max_leg_compression_m`). Nothing else in any output changed. The replay
+file is recorded by `ReplayRecorder`, which sits between the executive and the CSV writers and
+forwards every row unchanged (tested: the CSV text is identical with and without it).
+
+### Schema `vtvl-replay`, version 1
+
+| Key | Content |
+| --- | --- |
+| `schema`, `version` | `"vtvl-replay"`, `1`. A reader refuses any other |
+| `scenario`, `vehicle`, `flight_computer` | names; `flight_computer` is `in_process` or the SIL program |
+| `frame` | the convention, in words: L is East-North-Up from the pad centre; q_LB (w, x, y, z) rotates body vectors into L; body x along the vehicle axis |
+| `geometry` | `segments` (the collision frusta: stations x_a, x_b and radii, m), `nozzle_exit_x_m`, `legs` (count, footprint radius, foot station, stroke, `azimuth_deg` of each foot from body y toward body z: 45, 135, 225, 315). Stations are structural (origin at the gimbal pivot); a point at station s, body (y, z), is at r_L + R_LB (s - x_cm, y, z) |
+| `site_L`, `termination`, `t_end_s` | landing site, how the run ended, when |
+| `phase_names`, `engine_mode_names` | the names of the integer codes, by number |
+| `events` | every event: `t_s`, `name` (as run.json) |
+| `touchdown` | occurred, time, outcome, within limits, speeds, tilt, largest compression |
+| `samples` | number of samples n (the telemetry rate, 50 Hz) |
+| `series` | one array of n values per quantity: `t_s`, `phase`, position and velocity (`x_m` ... `vz_m_s`), `qw qx qy qz`, `tilt_deg`, `x_cm_m`, `throttle_actual`, `engine_mode`, `thrust_n`, `gimbal_pitch_actual_rad`, `gimbal_yaw_actual_rad`, `usable_propellant_kg`, wind (3), `legs_in_contact`, `legN_compression_m` for each leg, and the navigation estimate `est_x_m est_y_m est_z_m est_qw est_qx est_qy est_qz` (null before navigation is valid and in ideal-sensor runs) |
+
+Every value is written with 17 significant digits, as in the CSV files, so the replay holds the
+logged numbers exactly. A 45 s landing gives a 1.2 MB file.
+
+The estimate at a sample is the latest valid navigation frame at or before the sample's time
+(navigation runs at 100 Hz, the samples at 50 Hz, so it is the frame of the same instant).
+
+### What the viewer may compute (VIS-01), in reference form
+
+`python/vtvl/replay.py` holds the Python reference of the viewer's only two calculations, tested
+here and copied into the viewer's JavaScript in Phase 10b:
+
+- **Interpolation** between the two samples around time t, with u = (t - t_i) / (t_i+1 - t_i):
+  position, velocity and every other scalar linearly; attitude by spherical linear interpolation
+  q(u) = [sin((1 - u) th) q_i + sin(u th) q_i+1] / sin th, cos th = q_i . q_i+1 (after flipping
+  q_i+1 if the dot product is negative, since q and -q are the same attitude; linear and normalised
+  when th is tiny). Integer codes (phase, engine mode, legs in contact) take the earlier sample.
+  Outside the run, the first or last sample.
+- **Frame map** to Three.js (y up): three = (x_E, z_U, -y_N). Its matrix has determinant +1, a
+  rotation, so an attitude maps by the same rotation: q_three = (w, x, z, -y). Checked: a vehicle
+  tilted 5 deg toward North leans toward -z in Three.js, and rotating body x by q_three gives the
+  mapped L axis.
+
+Tests: 2 C++ (`test_phase10a_replay.cpp`), 10 Python (`test_replay.py`). Mutations: five
+(navigation not forwarded; the estimate one frame late; the leg columns shifted; yaw written as
+pitch; leg azimuths off by 45 deg). **All five detected.**
