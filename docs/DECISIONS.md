@@ -383,3 +383,16 @@ Results: MATHEMATICAL_MODEL.md section 26. With 10c the approved Phase 10 plan i
 | P10-12 | Stream format | `vtvl-stream` v1: JSON, one object per line (header, sample, event, end); samples as value arrays in the header's column order | The binary frames of Phase 9 | Text passes straight into Server-Sent Events and can be read in a terminal; the numbers are the replay file's exactly. About 0.6 kB per sample at 50 Hz is nothing for a pipe |
 | P10-13 | Sample timing | Each sample written one sample period (20 ms simulated) late, when the next row arrives | Write at once, estimate from the frame before | The stream then carries exactly the replay's estimate, which a test can check; 20 ms of delay is invisible |
 | P10-14 | Start and history | The bridge waits for the browser before starting the run (`--start-now` to skip) and keeps every message for browsers that connect late or reload | Start at once; send only new messages | The flight is seen from the beginning; a reload does not lose the run |
+
+## 2026-11-23 - Expansion Part 1 decisions E1 to E8 (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-23 ("next", in answer to the request to approve E1 to E8
+as written or name changes). **Recorded by:** Claude (AI assistant). As proposed in
+`docs/expansion/EXPANSION_PART1_AUDIT_CONOPS_ARCHITECTURE_ROADMAP.md`, section 6: E1 baseline kept
+(D2 superseded for expansion missions only), E2 P3 flyby first and P4 with propellant loaded in LEO
+as an explicit assumption, E3 own sizing, E4 fixed step for powered and contact phases with
+adaptive integration in coast, E5 frames and ephemeris, E6 one flight-software program per vehicle,
+E7 documents in `docs/expansion/`, E8 December scope. If "next" was not meant as approval,
+supersede this entry.
+
+Expansion Part 2 decisions F1 to F10: Proposed (see Part 2, section 5).
