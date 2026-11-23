@@ -3,6 +3,10 @@
 //   vtvl_orbit propagate <pointmass|j2> <rtol> <atol> x y z vx vy vz t0 t1 [t2 ...]
 //   vtvl_orbit kepler x y z vx vy vz dt
 //   vtvl_orbit elements x y z vx vy vz
+//   vtvl_orbit hohmann r1 r2
+//   vtvl_orbit lambert x1 y1 z1 x2 y2 z2 tof [prograde|retrograde]
+//   vtvl_orbit lagrange mu
+//   vtvl_orbit cr3bp mu rtol atol x y z vx vy vz t1        (non-dimensional, rotating frame)
 // SI units, Earth-centred inertial frame, Earth constants of orbit/constants.hpp. Prints one
 // JSON object on stdout with every number written to 17 significant digits, so the Python
 // cross-check (python/vtvl/orbit.py, ORB-V10) compares exact binary values.
@@ -15,8 +19,10 @@
 #include <vector>
 
 #include "orbit/constants.hpp"
+#include "orbit/cr3bp.hpp"
 #include "orbit/kepler.hpp"
 #include "orbit/propagator.hpp"
+#include "orbit/transfer.hpp"
 
 namespace {
 
@@ -27,7 +33,11 @@ int usage() {
                  "usage:\n"
                  "  vtvl_orbit propagate <pointmass|j2> <rtol> <atol> x y z vx vy vz t0 t1 [t2 ...]\n"
                  "  vtvl_orbit kepler x y z vx vy vz dt\n"
-                 "  vtvl_orbit elements x y z vx vy vz\n");
+                 "  vtvl_orbit elements x y z vx vy vz\n"
+                 "  vtvl_orbit hohmann r1 r2\n"
+                 "  vtvl_orbit lambert x1 y1 z1 x2 y2 z2 tof [prograde|retrograde]\n"
+                 "  vtvl_orbit lagrange mu\n"
+                 "  vtvl_orbit cr3bp mu rtol atol x y z vx vy vz t1\n");
     return 2;
 }
 
@@ -117,6 +127,62 @@ int main(int argc, char** argv) {
                 std::printf("null}\n");
             }
             return 0;
+        }
+        if (mode == "hohmann") {
+            if (argc != 4) {
+                return usage();
+            }
+            const auto h = vtvl::orbit::hohmann(num(argv[2]), num(argv[3]), vtvl::orbit::earth::kMu);
+            std::printf("{\"dv1\": %.17g, \"dv2\": %.17g, \"time_s\": %.17g, \"a_transfer\": %.17g}\n", h.dv1,
+                        h.dv2, h.time_s, h.a_transfer);
+            return 0;
+        }
+        if (mode == "lambert") {
+            if (argc != 9 && argc != 10) {
+                return usage();
+            }
+            bool prograde = true;
+            if (argc == 10) {
+                const std::string dir = argv[9];
+                if (dir != "prograde" && dir != "retrograde") {
+                    return usage();
+                }
+                prograde = dir == "prograde";
+            }
+            const vtvl::core::Vec3 r1{num(argv[2]), num(argv[3]), num(argv[4])};
+            const vtvl::core::Vec3 r2{num(argv[5]), num(argv[6]), num(argv[7])};
+            const auto s = vtvl::orbit::lambert(r1, r2, num(argv[8]), vtvl::orbit::earth::kMu, prograde);
+            std::printf("{\"v1\": [%.17g, %.17g, %.17g], \"v2\": [%.17g, %.17g, %.17g], \"iterations\": %d}\n",
+                        s.v1.x, s.v1.y, s.v1.z, s.v2.x, s.v2.y, s.v2.z, s.iterations);
+            return 0;
+        }
+        if (mode == "lagrange") {
+            if (argc != 3) {
+                return usage();
+            }
+            const auto p = vtvl::orbit::cr3bp::lagrange_points(num(argv[2]));
+            std::printf("{\"l1\": %.17g, \"l2\": %.17g, \"l3\": %.17g, \"l45_x\": %.17g, \"l45_y\": %.17g}\n", p.l1,
+                        p.l2, p.l3, p.l45_x, p.l45_y);
+            return 0;
+        }
+        if (mode == "cr3bp") {
+            if (argc != 12) {
+                return usage();
+            }
+            const double mu = num(argv[2]);
+            vtvl::orbit::IntegrationOptions opt;
+            opt.rtol = num(argv[3]);
+            opt.atol = num(argv[4]);
+            vtvl::orbit::cr3bp::State6 s0{};
+            for (std::size_t k = 0; k < 6; ++k) {
+                s0[k] = num(argv[5 + k]);
+            }
+            const auto r = vtvl::orbit::cr3bp::propagate(mu, s0, 0.0, num(argv[11]), opt);
+            std::printf("{\"t\": %.17g, \"s\": [%.17g, %.17g, %.17g, %.17g, %.17g, %.17g], \"jacobi\": %.17g, "
+                        "\"steps\": %ld, \"evaluations\": %ld, \"ok\": %s}\n",
+                        r.t, r.y[0], r.y[1], r.y[2], r.y[3], r.y[4], r.y[5], vtvl::orbit::cr3bp::jacobi(mu, r.y),
+                        r.steps, r.evaluations, r.ok ? "true" : "false");
+            return r.ok ? 0 : 1;
         }
         return usage();
     } catch (const std::exception& e) {

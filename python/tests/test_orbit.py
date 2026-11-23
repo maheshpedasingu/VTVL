@@ -88,3 +88,51 @@ def test_cpp_rejects_bad_arguments(orbit_exe):
     done = subprocess.run([str(orbit_exe), "kepler", "1", "2", "x", "4", "5", "6", "7"],
                           capture_output=True, text=True)
     assert done.returncode == 1 and "not a number" in done.stderr
+
+
+# --- Phase 12b (F10: Python references for the transfer and three-body routines) ----------
+
+def test_cpp_hohmann_matches_vis_viva(orbit_exe):
+    for r1, r2 in [(orbit.R_EARTH + 400e3, 42_164e3), (42_164e3, orbit.R_EARTH + 300e3)]:
+        cpp = orbit.run_cpp(orbit_exe, "hohmann", r1, r2)
+        dv1, dv2, t = orbit.hohmann(r1, r2)
+        assert cpp["dv1"] == pytest.approx(dv1, rel=1e-12)
+        assert cpp["dv2"] == pytest.approx(dv2, rel=1e-12)
+        assert cpp["time_s"] == pytest.approx(t, rel=1e-14)
+
+
+def test_cpp_lambert_matches_shooting(orbit_exe):
+    # The C++ universal-variable bisection against Python shooting through the numerical
+    # two-body arc, started 3 % (and 50 m/s out of plane) away from the C++ answer (shooting has a
+    # narrow basin: from 10 % the 120 deg case nears escape speed and fsolve stalls).
+    r1 = np.array([orbit.R_EARTH + 400e3, 0.0, 0.0])
+    for ang, tof, z in [(120.0, 5 * 3600.0, 0.05), (60.0, 1500.0, 0.0), (250.0, 9000.0, -0.1)]:
+        a = math.radians(ang)
+        r2 = 20_000e3 * np.array([math.cos(a), math.sin(a), z])
+        cpp = orbit.run_cpp(orbit_exe, "lambert", *r1, *r2, tof)
+        guess = 1.03 * np.array(cpp["v1"]) + np.array([0.0, 0.0, 50.0])
+        v1, v2 = orbit.lambert_shoot(r1, r2, tof, guess)
+        # Shooting accepts any arc that arrives, including one going the other way round, so the
+        # requested sense of motion (prograde: +z angular momentum) is checked separately.
+        assert np.cross(r1, cpp["v1"])[2] > 0
+        assert np.linalg.norm(np.array(cpp["v1"]) - v1) < 1e-5
+        assert np.linalg.norm(np.array(cpp["v2"]) - v2) < 1e-5
+
+
+def test_cpp_lagrange_points_match_the_quintics(orbit_exe):
+    for mu in (orbit.EARTH_MOON_MU, 1e-6, 0.1, 0.5):
+        cpp = orbit.run_cpp(orbit_exe, "lagrange", mu)
+        l1, l2, l3 = orbit.lagrange_points(mu)
+        assert cpp["l1"] == pytest.approx(l1, abs=1e-12)
+        assert cpp["l2"] == pytest.approx(l2, abs=1e-12)
+        assert cpp["l3"] == pytest.approx(l3, abs=1e-12)
+
+
+def test_cpp_cr3bp_matches_scipy_step_for_step(orbit_exe):
+    for s0, t1 in [([0.5, 0, 0, 0, 0.5, 0], 6.28), ([-0.3, 0.2, 0.1, 0.4, -1.1, 0.2], 10.0)]:
+        cpp = orbit.run_cpp(orbit_exe, "cr3bp", orbit.EARTH_MOON_MU, 1e-12, 1e-12, *s0, t1)
+        assert cpp["ok"]
+        py, nfev = orbit.cr3bp_propagate(s0, t1, atol=1e-12)
+        assert abs(cpp["evaluations"] - nfev) <= 12
+        assert np.max(np.abs(np.array(cpp["s"]) - py)) < 1e-8
+        assert cpp["jacobi"] == pytest.approx(orbit.cr3bp_jacobi(s0), rel=1e-10)  # ORB-V9

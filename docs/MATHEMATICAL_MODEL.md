@@ -2030,3 +2030,83 @@ Python eccentric/hyperbolic-anomaly solver to 0.1 mm; elements agree to 1e-10 ra
 Mutations (ten): J2 sign; J2 z factor; c3 series sign; fdot using c2; wrong period reduction;
 ECEF transport term sign; geodetic z without (1 - e^2); step safety factor 0.95; step exponent
 -1/7 (the last two found by the SciPy step-count check). **All ten detected.**
+
+## 28. Phase 12b: transfers and the restricted three-body problem (decisions F2, F10)
+
+### Hohmann transfer (ORB-V7)
+
+Between coplanar circular orbits r1 and r2, two tangential impulses on an ellipse with
+a_t = (r1 + r2)/2:
+
+    dv1 = sqrt(mu/r1) (sqrt(2 r2/(r1 + r2)) - 1),   dv2 = sqrt(mu/r2) (1 - sqrt(2 r1/(r1 + r2))),
+    t   = pi sqrt(a_t^3 / mu)
+
+Signed: a downward transfer gives two negative (retrograde) burns. Impulsive, for design and tests;
+finite burns come with the engine model (Phase 18). Example: 400 km to geostationary radius costs
+2397.5 + 1456.5 m/s over 5.29 h.
+
+### Lambert's problem (ORB-V8)
+
+The conic from r1 to r2 in time t, by universal variables with bisection on psi (Vallado,
+Algorithm 58):
+
+    A = d sqrt(r1 r2 (1 + cos dnu)),   y = r1 + r2 + A (psi c3 - 1)/sqrt(c2),
+    t(psi) = ((y/c2)^(3/2) c3 + A sqrt(y)) / sqrt(mu),
+    f = 1 - y/r1,  g = A sqrt(y/mu),  gdot = 1 - y/r2,
+    v1 = (r2 - f r1)/g,  v2 = (gdot r2 - r1)/g
+
+d = +1 for a transfer angle below 180 deg and -1 above; the angle is measured in the requested
+sense of motion (prograde: positive z angular momentum). On the zero-revolution branch t(psi)
+increases monotonically up to psi = 4 pi^2, so bisection between a lower bound (extended until
+t(psi_low) < t) and 4 pi^2 is safe; points with y < 0 count as "too short". Converged when t
+matches to 1e-12 relative.
+
+Limits: zero-revolution solutions only. For a time longer than one period the solver returns the
+zero-revolution arc (a larger orbit), which is a correct transfer but not the multi-revolution
+one; a test documents this (the flag required by ORB-V8). Transfer angles within 1e-8 rad of 0 or
+180 deg are refused, because the transfer plane is then undefined.
+
+### Circular restricted three-body problem (ORB-V9)
+
+Rotating Earth–Moon frame, non-dimensional (length: Earth–Moon distance; time: 1/mean motion),
+mu = GM_Moon/(GM_Earth + GM_Moon) = 4.9028e12/(3.986004418e14 + 4.9028e12) = 0.0121505839
+(provisional, until the ephemeris constants of F3). Earth at (-mu, 0, 0), Moon at (1 - mu, 0, 0),
+U = (x^2 + y^2)/2 + (1 - mu)/r1 + mu/r2:
+
+    x'' - 2 y' = U_x,   y'' + 2 x' = U_y,   z'' = U_z,   Jacobi C = 2U - |v|^2 (conserved)
+
+Lagrange points: L4, L5 = (1/2 - mu, +-sqrt(3)/2) exactly; L1, L2, L3 by Newton on U_x(x, 0, 0) = 0,
+each kept inside the interval holding exactly one root, started from the Hill-sphere values
+1 - mu -+ (mu/3)^(1/3) and -1 - 5 mu/12. For the Earth–Moon mu: x(L1) = 0.836915134,
+x(L2) = 1.155682159, x(L3) = -1.005062645.
+
+A verification model and an aid to understanding free returns; mission propagation uses the
+Moon on its own orbit (G2 and later), not this model. Integrated with the same DOP853.
+
+### Verification
+
+C++ (`tests/unit/test_phase12b_transfer.cpp`, 10 tests):
+- ORB-V7: Hohmann against vis-viva at both apsides (1e-9) and half the transfer period (1e-12);
+  the transfer flown numerically from an inclined orbit arrives at r2 to 1e-6, with the velocity
+  horizontal to 1e-8, and the second burn leaves e < 1e-7 in the original plane;
+- ORB-V8: Lambert recovers the velocities of Kepler-propagated arcs to 1 um/s (short and long way,
+  GTO through perigee, hyperbola, retrograde orbit, circular equatorial); a Lambert arc flown
+  numerically reaches its target within 1 cm; the multi-revolution case is flagged; degenerate
+  inputs are refused;
+- ORB-V9: Jacobi constant over 43 days to 1e-10 relative for a planar and a 3-D state; all five
+  Lagrange points have zero derivative to 2e-15; L1, L2, L3 agree with the Hill expansions to their
+  next order; L4 stays within 1e-12 for 20 time units; the mirror symmetry
+  (x, -y, z, -vx, vy, -vz, -t) holds to 1e-9; with mu = 0 a circular orbit turns at r^(-3/2) - 1
+  in the rotating frame (1e-11).
+
+Python (F10, `python/tests/test_orbit.py`, 4 more tests): Hohmann by vis-viva (1e-12); Lambert by
+shooting through the numerically integrated arc (SciPy fsolve, started 3 % away; agreement
+1e-5 m/s, and the requested direction of motion); L1, L2, L3 against the roots of the classical
+quintics for four values of mu (1e-12); CR3BP against SciPy's DOP853 (same steps, 1e-8, Jacobi
+1e-10).
+
+Mutations (eight): Hohmann dv2; Lambert long-way sign; Lambert direction; Lambert gdot; Coriolis
+sign; Jacobi mu term; Lagrange equation sign; Moon's z attraction dropped. **All eight detected by
+the C++ tests.** The Python checks first missed the two Lambert direction mutations (shooting
+accepts an arc that arrives on time going the other way round); after adding a check of the
+sense of motion they detect all eight as well.

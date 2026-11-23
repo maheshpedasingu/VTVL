@@ -431,3 +431,26 @@ Implementation of the approved E1, E4, E5 and F1. **Status: Proposed**, for revi
 | P12-04 | ECI/ECEF by uniform rotation theta_0 + omega_E t; precession, nutation and polar motion neglected until a phase needs them |
 | P12-05 | Exact two-body reference by universal variables (Vallado Alg. 8), Stumpff functions by series for abs(psi) < 0.1 |
 | P12-06 | Command-line program `vtvl_orbit` (propagate, kepler, elements; JSON out with 17 significant digits) for cross-checks and demonstrations |
+
+## 2026-11-23 - Expansion decisions F2, F10 (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-23, by explicit choice ("Approve F2 and F10") when asked
+before Phase 12b. **Recorded by:** Claude (AI assistant).
+
+| ID | Approved |
+| --- | --- |
+| F2 | Gravity fidelity G0 to G4 as in Part 2 section 2.1, each a configuration choice with its own tests |
+| F10 | Every orbital routine gets a Python reference (NumPy/SciPy) compared with the C++ code |
+
+E2, E3, E6 to E8, F3 to F9 and H1 to H8 remain **Proposed**.
+
+## 2026-11-23 - Phase 12b: transfer and three-body implementation choices (PROPOSED)
+
+**Status: Proposed**, for review. **Recorded by:** Claude (AI assistant).
+
+| ID | Proposed |
+| --- | --- |
+| P12-07 | Lambert: universal variables with bisection on psi (Vallado Alg. 58), zero-revolution only; multi-revolution transfers flagged, not solved; 0 and 180 deg refused |
+| P12-08 | CR3BP mass parameter from GM_Moon 4.9028e12 and GM_Earth 3.986004418e14 (0.0121505839), provisional until the ephemeris constants (F3) |
+| P12-09 | Lagrange points by guarded Newton from Hill-sphere starting values; Python reference by the classical quintics |
+| P12-10 | `vtvl_orbit` gains hohmann, lambert, lagrange and cr3bp commands |

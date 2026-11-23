@@ -137,6 +137,76 @@ def j2_secular_rates(a: float, e: float, i: float):
     return -1.5 * k * math.cos(i), 0.75 * k * (5 * math.cos(i) ** 2 - 1)
 
 
+def hohmann(r1: float, r2: float, mu: float = MU):
+    """(dv1, dv2, time) by vis-viva at the two apsides of the transfer ellipse."""
+    a = (r1 + r2) / 2
+    dv1 = math.sqrt(mu * (2 / r1 - 1 / a)) - math.sqrt(mu / r1)
+    dv2 = math.sqrt(mu / r2) - math.sqrt(mu * (2 / r2 - 1 / a))
+    return dv1, dv2, math.pi * math.sqrt(a**3 / mu)
+
+
+def lambert_shoot(r1, r2, tof: float, v_guess, mu: float = MU):
+    """Lambert's problem by shooting: find v1 such that the numerically integrated two-body arc
+    (DOP853) from r1 reaches r2 after tof (scipy fsolve). A different method from the C++
+    universal-variable bisection; it needs a starting guess near the answer."""
+    from scipy.optimize import fsolve
+    r1 = np.asarray(r1, float)
+    r2 = np.asarray(r2, float)
+    scale = float(np.linalg.norm(r2))
+
+    def arc(v):
+        return propagate(r1, v, 0.0, [tof], j2=False, rtol=1e-13, atol=1e-6)[0]
+
+    def miss(v):
+        return (arc(v)["r"] - r2) / scale
+
+    # The integrated arc carries noise of about 1e-11 relative, so fsolve can stop short of
+    # its tolerance with "not making good progress"; the miss distance decides instead.
+    v1, _, _, msg = fsolve(miss, np.asarray(v_guess, float), xtol=1e-12, full_output=True)
+    if np.linalg.norm(miss(v1)) * scale > 1e-2:
+        raise RuntimeError(msg)
+    return v1, arc(v1)["v"]
+
+
+EARTH_MOON_MU = 4.9028e12 / (MU + 4.9028e12)
+
+
+def cr3bp_rhs(_t, s, mu: float = EARTH_MOON_MU):
+    x, y, z, vx, vy, vz = s
+    d1 = math.sqrt((x + mu) ** 2 + y * y + z * z)
+    d2 = math.sqrt((x - 1 + mu) ** 2 + y * y + z * z)
+    k1, k2 = (1 - mu) / d1**3, mu / d2**3
+    return [vx, vy, vz, x - k1 * (x + mu) - k2 * (x - 1 + mu) + 2 * vy, y - k1 * y - k2 * y - 2 * vx,
+            -k1 * z - k2 * z]
+
+
+def cr3bp_jacobi(s, mu: float = EARTH_MOON_MU) -> float:
+    x, y, z, vx, vy, vz = s
+    d1 = math.sqrt((x + mu) ** 2 + y * y + z * z)
+    d2 = math.sqrt((x - 1 + mu) ** 2 + y * y + z * z)
+    return x * x + y * y + 2 * (1 - mu) / d1 + 2 * mu / d2 - (vx * vx + vy * vy + vz * vz)
+
+
+def cr3bp_propagate(s0, t1: float, mu: float = EARTH_MOON_MU, rtol: float = 1e-12, atol: float = 1e-9):
+    sol = solve_ivp(cr3bp_rhs, (0.0, t1), list(s0), method="DOP853", rtol=rtol, atol=atol, args=(mu,))
+    if not sol.success:
+        raise RuntimeError(sol.message)
+    return sol.y[:, -1], int(sol.nfev)
+
+
+def lagrange_points(mu: float = EARTH_MOON_MU):
+    """x of L1, L2, L3 from the classical quintics in the distance gamma to the nearer
+    primary (L1, L2: from the Moon; L3: from the Earth), roots by numpy (companion matrix)."""
+    def root(c):
+        r = np.roots(c)
+        r = r[np.abs(r.imag) < 1e-12].real
+        return float(r[r > 0][0])
+    g1 = root([1, -(3 - mu), 3 - 2 * mu, -mu, 2 * mu, -mu])
+    g2 = root([1, 3 - mu, 3 - 2 * mu, -mu, -2 * mu, -mu])
+    g3 = root([1, 2 + mu, 1 + 2 * mu, -(1 - mu), -2 * (1 - mu), -(1 - mu)])
+    return 1 - mu - g1, 1 - mu + g2, -mu - g3
+
+
 def run_cpp(exe: Path, mode: str, *args) -> dict:
     """Run the C++ `vtvl_orbit` program; numbers pass as repr so nothing is rounded."""
     cmd = [str(exe), mode] + [a if isinstance(a, str) else repr(float(a)) for a in args]

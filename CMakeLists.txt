@@ -114,6 +114,8 @@ add_library(vtvl_orbit
   src/orbit/kepler.cpp
   src/orbit/propagator.cpp
   src/orbit/frames.cpp
+  src/orbit/transfer.cpp
+  src/orbit/cr3bp.cpp
 )
 target_link_libraries(vtvl_orbit PUBLIC vtvl_core PRIVATE vtvl_warnings)
 
