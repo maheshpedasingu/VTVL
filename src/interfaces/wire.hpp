@@ -39,7 +39,17 @@ inline constexpr std::uint16_t kWireVersion = 1;
 inline constexpr std::uint32_t kWireMagic = 0x4C565456u;  // "VTVL" read as little-endian
 inline constexpr std::size_t kFrameOverhead = 16;         // header 12 + CRC 4
 
-enum class MessageType : std::uint16_t { Sensor = 1, Command = 2 };
+// Sensor: simulator -> flight computer. Command: a bare actuator command (Phase 9a).
+// Reply: flight computer -> simulator, the command with the cycle's telemetry
+// (Phase 9b; encoded in fsw/fsw_wire.hpp). Hello: the flight computer's first
+// message, naming the configuration it loaded. Failure: the flight computer stopped
+// on an error (text), sent instead of a reply.
+enum class MessageType : std::uint16_t { Sensor = 1, Command = 2, Reply = 3, Hello = 4, Failure = 5 };
+
+// Limits that keep a corrupt length from allocating without bound.
+inline constexpr std::uint32_t kMaxPayloadBytes = 1u << 20;
+inline constexpr std::uint32_t kMaxStringBytes = 4096;
+inline constexpr std::uint32_t kMaxListItems = 1024;
 
 namespace wire {
 
@@ -80,6 +90,12 @@ public:
         put(bits, 8);
     }
     void boolean(bool v) { u8(v ? 1 : 0); }
+    // A string: u32 length, then the bytes (no terminator). Cut at kMaxStringBytes.
+    void str(const std::string& s) {
+        const auto n = static_cast<std::uint32_t>(s.size() < kMaxStringBytes ? s.size() : kMaxStringBytes);
+        u32(n);
+        bytes_.insert(bytes_.end(), s.begin(), s.begin() + static_cast<std::ptrdiff_t>(n));
+    }
     void vec3(const core::Vec3& v) {
         f64(v.x);
         f64(v.y);
@@ -126,6 +142,26 @@ public:
         }
         return b == 1;
     }
+    std::string str() {
+        const std::uint32_t n = u32();
+        if (failed_ || n > kMaxStringBytes || n > n_ - pos_) {
+            failed_ = true;
+            return {};
+        }
+        std::string s(reinterpret_cast<const char*>(data_ + pos_), n);
+        pos_ += n;
+        return s;
+    }
+    // A list length, checked against kMaxListItems.
+    std::uint32_t count() {
+        const std::uint32_t n = u32();
+        if (n > kMaxListItems) {
+            failed_ = true;
+            return 0;
+        }
+        return n;
+    }
+    void fail() { failed_ = true; }
     core::Vec3 vec3() {
         core::Vec3 v;
         v.x = f64();
@@ -270,14 +306,15 @@ inline ActuatorCommand read_command(Reader& r) {
     return c;
 }
 
-template <class T>
-[[nodiscard]] std::vector<std::uint8_t> frame(MessageType type, const T& message) {
+// A frame whose payload is written by fn(Writer&).
+template <class Fn>
+[[nodiscard]] std::vector<std::uint8_t> frame_with(MessageType type, Fn&& fn) {
     Writer w;
     w.u32(kWireMagic);
     w.u16(kWireVersion);
     w.u16(static_cast<std::uint16_t>(type));
     w.u32(0);  // payload length, patched below
-    write_payload(w, message);
+    fn(w);
     auto& b = w.bytes();
     const auto n = static_cast<std::uint32_t>(b.size() - 12);
     for (int i = 0; i < 4; ++i) {
@@ -285,6 +322,41 @@ template <class T>
     }
     w.u32(crc32(b.data(), b.size()));
     return std::move(b);
+}
+
+template <class T>
+[[nodiscard]] std::vector<std::uint8_t> frame(MessageType type, const T& message) {
+    return frame_with(type, [&](Writer& w) { write_payload(w, message); });
+}
+
+// Reading a frame from a byte stream: the 12-byte header gives the type and the
+// payload length; the rest of the frame is length + 4 bytes. Returns the number of
+// bytes still to read after the header, or an error for a header that cannot start
+// a valid frame (bad magic, version or an oversize length).
+struct HeaderInfo {
+    std::string error;
+    MessageType type{};
+    std::size_t rest{0};
+};
+[[nodiscard]] inline HeaderInfo read_header(const std::uint8_t* header12) {
+    HeaderInfo h;
+    Reader r(header12, 12);
+    if (r.u32() != kWireMagic) {
+        h.error = "bad magic";
+        return h;
+    }
+    if (r.u16() != kWireVersion) {
+        h.error = "unsupported format version";
+        return h;
+    }
+    h.type = static_cast<MessageType>(r.u16());
+    const std::uint32_t n = r.u32();
+    if (n > kMaxPayloadBytes) {
+        h.error = "payload length over the limit";
+        return h;
+    }
+    h.rest = static_cast<std::size_t>(n) + 4;
+    return h;
 }
 
 // Checks the frame and returns a reader positioned at the payload, or an error.
@@ -304,7 +376,7 @@ template <class T>
         return "unexpected message type";
     }
     payload_size = h.u32();
-    if (payload_size != bytes.size() - kFrameOverhead) {
+    if (payload_size > kMaxPayloadBytes || payload_size != bytes.size() - kFrameOverhead) {
         return "payload length does not match the frame";
     }
     Reader c(bytes.data() + 12 + payload_size, 4);
@@ -353,6 +425,35 @@ template <class T, class ReadFn>
     return d;
 }
 }  // namespace wire
+
+// Hello: the configuration the flight computer loaded, as file hashes (FNV-1a 64 of
+// the scenario and vehicle files), so the simulator can refuse a mismatch.
+struct Hello {
+    std::uint64_t scenario_hash{0};
+    std::uint64_t vehicle_hash{0};
+};
+[[nodiscard]] inline std::vector<std::uint8_t> encode(const Hello& h) {
+    return wire::frame_with(MessageType::Hello, [&](wire::Writer& w) {
+        w.u64(h.scenario_hash);
+        w.u64(h.vehicle_hash);
+    });
+}
+[[nodiscard]] inline Decoded<Hello> decode_hello(const std::vector<std::uint8_t>& bytes) {
+    return wire::decode_as<Hello>(bytes, MessageType::Hello, [](wire::Reader& r) {
+        Hello h;
+        h.scenario_hash = r.u64();
+        h.vehicle_hash = r.u64();
+        return h;
+    });
+}
+
+// Failure: why the flight computer stopped (the text of the error).
+[[nodiscard]] inline std::vector<std::uint8_t> encode_failure(const std::string& what) {
+    return wire::frame_with(MessageType::Failure, [&](wire::Writer& w) { w.str(what); });
+}
+[[nodiscard]] inline Decoded<std::string> decode_failure(const std::vector<std::uint8_t>& bytes) {
+    return wire::decode_as<std::string>(bytes, MessageType::Failure, [](wire::Reader& r) { return r.str(); });
+}
 
 [[nodiscard]] inline Decoded<SensorPacket> decode_sensor(const std::vector<std::uint8_t>& bytes) {
     return wire::decode_as<SensorPacket>(bytes, MessageType::Sensor, wire::read_sensor);

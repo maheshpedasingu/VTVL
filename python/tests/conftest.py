@@ -59,3 +59,12 @@ def sim_exe() -> Path:
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
     return ROOT
+
+
+@pytest.fixture(scope="session")
+def fsw_exe(sim_exe) -> Path:
+    """The flight-software program (Phase 9b), built next to vtvl_sim."""
+    exe = sim_exe.with_name("vtvl_fsw" + sim_exe.suffix)
+    if not exe.is_file():
+        pytest.skip("vtvl_fsw not built next to vtvl_sim")
+    return exe

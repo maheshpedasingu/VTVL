@@ -20,6 +20,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase8_conditions.cpp
   unit/test_phase8c_faults.cpp
   unit/test_phase9a_link.cpp
+  unit/test_phase9b_sil.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})
@@ -27,6 +28,9 @@ target_link_libraries(vtvl_unit_tests PRIVATE vtvl_simlib vtvl_warnings)
 target_include_directories(vtvl_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # Lets tests find config/ files regardless of the working directory.
 target_compile_definitions(vtvl_unit_tests PRIVATE VTVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# Phase 9b: the SIL tests start the flight-software program built with them.
+target_compile_definitions(vtvl_unit_tests PRIVATE VTVL_FSW_EXE="$<TARGET_FILE:vtvl_fsw_cli>")
+add_dependencies(vtvl_unit_tests vtvl_fsw_cli)
 
 if(VTVL_USE_TEST_SHIM)
   # Offline fallback only (DECISIONS P1-04). Never the sole test run for a release.

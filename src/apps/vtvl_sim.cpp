@@ -5,6 +5,9 @@
 //   vtvl_sim <scenario.toml> --mass-properties   print model M-7 at 11 propellant loads (V-09)
 //   vtvl_sim <scenario.toml> --imu-static [s]     IMU record standing on the pad (V-15)
 //   vtvl_sim <scenario.toml> --monte-carlo N --out DIR   navigation consistency campaign (NAV-02)
+//   Option for --out and --monte-carlo (Phase 9b, software in the loop):
+//     --fsw-process <vtvl_fsw>   run the flight software as that program
+//     --fsw-deadline <s>         wall-clock command deadline (default 2 s, FM-08)
 //   vtvl_sim <scenario.toml> --print-config      print every parsed value (used by the
 //                                                  Python test that checks the parser
 //                                                  against Python's tomllib)
@@ -12,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +24,7 @@
 #include <numbers>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "sim/executive.hpp"
 #include "sim/scenario.hpp"
@@ -61,13 +66,43 @@ int usage() {
                  "       vtvl_sim <scenario.toml> --print-config\n"
                  "       vtvl_sim <scenario.toml> --mass-properties\n"
                  "       vtvl_sim <scenario.toml> --imu-static [seconds]\n"
-                 "       vtvl_sim <scenario.toml> --monte-carlo N --out DIR\n";
+                 "       vtvl_sim <scenario.toml> --monte-carlo N --out DIR\n"
+                 "  with --out or --monte-carlo: [--fsw-process <vtvl_fsw>] [--fsw-deadline <s>]\n";
     return 2;
 }
 
+// Software-in-the-loop options, taken out of the argument list wherever they are.
+struct SilOptions {
+    std::filesystem::path process;
+    double deadline_s{-1.0};
+    void apply(vtvl::sim::Scenario& sc) const {
+        sc.fsw_process = process;
+        if (deadline_s > 0.0) {
+            sc.fsw_deadline_s = deadline_s;
+        }
+    }
+};
+
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc_in, char** argv_in) {
+    SilOptions sil;
+    std::vector<char*> args;
+    for (int i = 0; i < argc_in; ++i) {
+        const std::string a = argv_in[i];
+        if ((a == "--fsw-process" || a == "--fsw-deadline") && i + 1 < argc_in) {
+            if (a == "--fsw-process") {
+                sil.process = argv_in[i + 1];
+            } else {
+                sil.deadline_s = std::atof(argv_in[i + 1]);
+            }
+            ++i;
+            continue;
+        }
+        args.push_back(argv_in[i]);
+    }
+    const int argc = static_cast<int>(args.size());
+    char** argv = args.data();
     if (argc < 3) {
         return usage();
     }
@@ -91,6 +126,7 @@ int main(int argc, char** argv) {
                 return 2;
             }
             vtvl::sim::Scenario sc = vtvl::sim::load_scenario(scenario_file);
+            sil.apply(sc);
             const int n = std::stoi(argv[3]);
             const std::filesystem::path dir = argv[5];
             std::filesystem::create_directories(dir);
@@ -193,7 +229,8 @@ int main(int argc, char** argv) {
             return usage();
         }
         const std::filesystem::path run_dir = argv[3];
-        const vtvl::sim::Scenario scenario = vtvl::sim::load_scenario(scenario_file);
+        vtvl::sim::Scenario scenario = vtvl::sim::load_scenario(scenario_file);
+        sil.apply(scenario);
         std::filesystem::create_directories(run_dir);
 
         std::ofstream csv(run_dir / "telemetry.csv", std::ios::binary);

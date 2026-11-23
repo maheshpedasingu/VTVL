@@ -83,16 +83,25 @@ add_library(vtvl_simlib STATIC
   src/sim/scenario.cpp
   src/sim/executive.cpp
   src/sim/telemetry.cpp
+  src/sim/flight_computer.cpp
+  src/sim/child_process.cpp
   src/sensors/sensor_suite.cpp
 )
 target_include_directories(vtvl_simlib PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/generated)
-target_link_libraries(vtvl_simlib PUBLIC vtvl_core vtvl_fsw PRIVATE vtvl_warnings)
+find_package(Threads REQUIRED)
+target_link_libraries(vtvl_simlib PUBLIC vtvl_core vtvl_fsw Threads::Threads PRIVATE vtvl_warnings)
 
 # ---------------------------------------------------------------------------
 # Programs.
 add_executable(vtvl_sim_cli src/apps/vtvl_sim.cpp)
 set_target_properties(vtvl_sim_cli PROPERTIES OUTPUT_NAME vtvl_sim)
 target_link_libraries(vtvl_sim_cli PRIVATE vtvl_simlib vtvl_warnings)
+
+# The flight software as its own program (Phase 9b, software in the loop): reads
+# sensor packets on standard input, writes replies on standard output.
+add_executable(vtvl_fsw_cli src/apps/vtvl_fsw.cpp)
+set_target_properties(vtvl_fsw_cli PROPERTIES OUTPUT_NAME vtvl_fsw)
+target_link_libraries(vtvl_fsw_cli PRIVATE vtvl_simlib vtvl_warnings)
 
 # Prints core-math results for the independent Python reference (QA-02).
 add_executable(vtvl_core_crosscheck src/apps/core_crosscheck.cpp)

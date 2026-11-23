@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "fsw/flight_software.hpp"
 #include "fsw/navigation.hpp"
@@ -60,6 +61,13 @@ struct Scenario {
     std::filesystem::path vehicle_path;
     std::uint64_t scenario_hash{0};  // FNV-1a 64 of the scenario file bytes
     std::uint64_t vehicle_hash{0};   // FNV-1a 64 of the vehicle file bytes
+    // Software in the loop (Phase 9b): when set, the flight software runs as this
+    // program (vtvl_fsw), started with scenario_path; not a file key, set by the
+    // runner (vtvl_sim --fsw-process). fsw_deadline_s: wall-clock command deadline
+    // (FM-08). fsw_process_args: extra arguments (test hooks of vtvl_fsw).
+    std::filesystem::path fsw_process;
+    std::vector<std::string> fsw_process_args;
+    double fsw_deadline_s{2.0};
     std::int64_t seed{0};            // no randomness yet; recorded for the future
 
     // [simulation]

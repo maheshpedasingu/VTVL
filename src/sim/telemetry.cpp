@@ -170,6 +170,10 @@ void write_run_json(std::ostream& out, const Scenario& sc, const RunResult& res)
     out << "  \"vtvl_version\": \"" << kVtvlVersion << "\",\n";
     out << "  \"git_commit\": \"" << kGitCommit << "\",\n";
     out << "  \"git_dirty_at_configure\": " << (kGitDirty ? "true" : "false") << ",\n";
+    // Phase 9b: where the flight software ran ("in_process", or the program's file name).
+    out << "  \"flight_computer\": \""
+        << json_escape(sc.fsw_process.empty() ? std::string("in_process") : sc.fsw_process.filename().string())
+        << "\",\n";
     out << "  \"scenario_name\": \"" << json_escape(sc.name) << "\",\n";
     out << "  \"scenario_file\": \"" << json_escape(sc.scenario_path.generic_string()) << "\",\n";
     out << "  \"scenario_fnv1a64\": \"" << hex64(sc.scenario_hash) << "\",\n";

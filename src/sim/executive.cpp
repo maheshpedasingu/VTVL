@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <memory>
 #include <stdexcept>
 #include <limits>
 #include <string>
@@ -16,6 +17,7 @@
 #include "fsw/flight_software.hpp"
 #include "fsw/open_loop_hop.hpp"
 #include "interfaces/wire.hpp"
+#include "sim/flight_computer.hpp"
 #include "sensors/ideal_sensor.hpp"
 #include "sensors/sensor_suite.hpp"
 #include "sim/toml_subset.hpp"
@@ -153,7 +155,7 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
     std::int64_t start_tick = 0;
     double target = 0.0;
 
-    fsw::FlightSoftware flight_software(sc.program, sc.vehicle.navigation, sc.fsw_options());
+    const std::unique_ptr<FlightComputer> flight_computer = make_flight_computer(sc);
     // Recent truth states by tick, to score navigation frames (which refer to the
     // latest IMU sample, slightly in the past).
     std::deque<std::pair<std::int64_t, world::VehicleState>> truth_history;
@@ -336,23 +338,17 @@ RunResult run_simulation(const Scenario& sc, TelemetrySink* sink, sensors::Measu
             // then on nothing runs; the actuators hold the last command (Phase 8c).
             packet.seq = sensor_seq;
             packet.applied_command_seq = applied_command_seq;
-            const auto uplink = interfaces::decode_sensor(interfaces::encode(packet));
-            if (!uplink.ok) {
-                throw std::logic_error("sensor packet failed its own wire round trip: " + uplink.error);
-            }
+            // Every packet and reply crosses the boundary in the wire format, whether the
+            // flight software runs here or as its own process (Phase 9a/9b).
             fsw::FswOutput out;
-            try {
-                out = flight_software.step(uplink.value);
-            } catch (const std::exception& ex) {
-                fsw_failed = true;
-                event(std::string("flight_software_failed: ") + ex.what(), t);
-            }
-            if (!fsw_failed) {
-                const auto downlink = interfaces::decode_command(interfaces::encode(out.command));
-                if (!downlink.ok) {
-                    throw std::logic_error("command failed its own wire round trip: " + downlink.error);
+            {
+                FlightComputerStep step = flight_computer->step(packet);
+                if (step.failed) {
+                    fsw_failed = true;
+                    event("flight_software_failed: " + step.failure, t);
+                } else {
+                    out = std::move(step.out);
                 }
-                out.command = downlink.value;
             }
             if (!fsw_failed) {
                 if (navigation != nullptr && out.nav.valid) {

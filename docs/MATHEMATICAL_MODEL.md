@@ -1599,3 +1599,80 @@ without a fault), 1 C++ updated (packet loss now `link_loss`), Python campaign e
 Mutations: eight (lost packets not numbered; old packets not discarded; gimbal or engine check not
 held; a decoded field lost; CRC not checked; latency threshold 1 cycle; validator drops the
 numbers). **All eight detected.**
+
+## 22. Phase 9b: the flight software as its own process (software in the loop)
+
+The flight software can now run as a separate program, `vtvl_fsw`, that the simulator starts and
+talks to only through the messages of section 21 (decisions P9-06 to P9-09). Nothing in the flight
+software changed: the same `FlightSoftware` object runs, built from the same three parts of the
+scenario.
+
+```
+vtvl_sim (simulator)                                   vtvl_fsw (flight computer)
+  world, sensors, actuators, logging                     FlightSoftware (navigation, guidance,
+                                                          control, fault monitor)
+        |  start: vtvl_fsw <scenario.toml>                     |
+        |  <-------------------------------- Hello (file hashes)
+        |  Sensor packet (seq n) ------------------------------>|
+        |  <------------- Reply (command n, telemetry, events)  |   once per cycle (100 Hz)
+        |  ...                                                  |
+        |  end of input ---------------------------------------> exit 0
+```
+
+### Messages added to the format
+
+| Type | Direction | Content |
+| --- | --- | --- |
+| Hello (4) | flight computer -> simulator, once | FNV-1a 64 hashes of the scenario and vehicle files it loaded |
+| Reply (3) | flight computer -> simulator, each cycle | the command, then navigation telemetry (state, biases, k_a, the 19 x 19 covariance, NIS records), control telemetry, attitude setpoint, predicted apogee, and the cycle's events (strings) |
+| Failure (5) | flight computer -> simulator | the text of the error that stopped it, instead of a reply |
+
+A reply is about 3.3 kB, most of it the covariance. Strings are at most 4096 bytes, lists at most
+1024 items and a payload at most 1 MiB, so a corrupt length cannot make the receiver allocate
+without bound. NIS records carry their sensor as a code (baro, altimeter, gnss); an unknown sensor
+is a bad reply.
+
+### The simulator side
+
+The executive asks a `FlightComputer` for each cycle's reply. `InProcessComputer` runs the flight
+software in the simulator's process (with the loopback of section 21); `ProcessComputer` writes the
+packet to `vtvl_fsw`'s standard input and reads the reply from its standard output. Either way a
+flight-software error becomes the event `flight_software_failed: <error text>` and the flight
+computer is not asked again; the actuators hold the last command (P6-01, P8-10).
+
+`ProcessComputer` adds:
+
+- **Startup**: the Hello must arrive within 20 s and name the same file hashes as the simulator's
+  scenario, otherwise the run does not start (an error, not a flight outcome).
+- **Command deadline (FM-08)**: no complete, valid reply within `fsw_deadline_s` of wall-clock time
+  (default 2 s, `--fsw-deadline`) is a failure: `flight_software_failed: no reply within the 2.000 s
+  command deadline (process stopped)`, and the process is killed. A process that ends without a
+  reply: `... ended without a reply (exit code N)`. A malformed reply: `... bad reply: <reason>`.
+
+The simulator waits for each reply (lock-step), so simulated time does not depend on how fast the
+flight computer answers; the deadline is about a flight computer that stops answering, not about
+real-time performance (that belongs to a real-time or hardware-in-the-loop phase).
+
+### Results
+
+- **FM-12, bit for bit.** `guided_landing` and `guided_landing_engine_fault` (realistic sensors;
+  the second with the fault monitor detecting and responding) give identical telemetry, NIS and
+  NEES records, events with their times, and touchdown values in-process and in SIL; the same for
+  the command-line files (`telemetry.csv`, `measurements.csv`, `navigation.csv`, `nis.csv`,
+  `nav_errors.csv`, and `run.json` apart from its new `flight_computer` field) and for a 3-run
+  Monte Carlo campaign (`runs.csv`, `nis.csv`, `nees.csv`).
+- **FM-08.** A flight computer that stops answering at packet 1500 (t = 14.99 s) is recorded at
+  exactly 14.99 s after the 0.3 s deadline, once; no flight-software event follows. One that exits
+  is recorded with its exit code (4); one that throws sends its error text.
+- **Cost.** A guided landing (about 4,500 cycles) takes 0.52 s in-process and 0.89 s in SIL on the
+  Linux build machine: about 80 microseconds per exchange.
+
+Test hooks of `vtvl_fsw` only (never reaching the flight software): `--test-hang-at N`,
+`--test-exit-at N`, `--test-throw-at N`.
+
+Tests: 8 C++ (`test_phase9b_sil.cpp`), 3 Python (`test_sil.py`; one marked slow). Also clean under
+ThreadSanitizer (the reader thread). Mutations: seven (a reply field altered; the command deadline
+replaced by the startup limit; the Hello check removed; the failure text lost; the exit code not
+collected; the failure not latched; reply events dropped). **All seven detected.** One equivalent
+mutant noted: the in-process computer stepping the original packet instead of the decoded copy
+cannot be detected, because the round trip is exact.

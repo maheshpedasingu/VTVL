@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.9-dev, Phase 9a)
+## Status (v0.9-dev, Phase 9b)
 
 | Area | Status |
 | --- | --- |
@@ -25,7 +25,8 @@ no parameter is taken from any real vehicle.
 | Collision geometry: feet, engine/nozzle and body; structure contact is a crash | Implemented, unit-tested (C4.1). Placeholder shapes |
 | Trajectory optimisation and MPC (research, offline Python tools): fuel-optimal landing by convex optimisation, compared with the current guidance in closed loop | Research complete (docs/research); the current guidance is kept (proposed P8-12): the optimum is 39 % below it from apogee, mostly margin; an MPC gave no reliable saving (-2.8 % to +4 % depending on the platform's solver numerics) and was less robust to thrust loss |
 | Fault injection (sensor dropout, bias, NaN; engine underperformance; gimbal stuck/slow; command delay; packet loss; spurious leg switch; corrupted estimate) and a flight-software fault monitor with responses | Implemented, unit-tested; every injected fault detected and classified (26 cases x 10 flights), no false alarm in 110 fault-free flights; the responses save 8 fault cases that are lost without them. Not tolerated: IMU loss, gimbal faults, 200 ms command delay (no redundancy) |
-| Flight-computer messages (Phase 9a): fixed byte format with CRC, numbered packets and commands, link checks (lost, duplicate or out-of-order packets, command latency) | Implemented, unit-tested (FM-07); every exchange goes through the format, and five reference runs are byte-identical to before. The flight software still runs in the simulator's process (separate process: Phase 9b) |
+| Flight-computer messages (Phase 9a): fixed byte format with CRC, numbered packets and commands, link checks (lost, duplicate or out-of-order packets, command latency) | Implemented, unit-tested (FM-07); every exchange goes through the format, and five reference runs are byte-identical to before. |
+| Software in the loop (Phase 9b): the flight software as its own program `vtvl_fsw`, fed through pipes; Hello, Reply and Failure messages; command deadline | Implemented, unit-tested (FM-04, FM-08, FM-12): runs are bit-for-bit identical to in-process. `vtvl_sim <scenario> --fsw-process <path to vtvl_fsw> --out <dir>` |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Software tests and physical-model validation are separate: every result here is from the model,
