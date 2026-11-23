@@ -396,3 +396,10 @@ E7 documents in `docs/expansion/`, E8 December scope. If "next" was not meant as
 supersede this entry.
 
 Expansion Part 2 decisions F1 to F10: Proposed (see Part 2, section 5).
+
+## 2026-11-23 - Correction: expansion decisions are not yet approved
+
+The entry "Expansion Part 1 decisions E1 to E8 (APPROVED)" above was recorded from the word "next"
+and was wrong: asked explicitly on 2026-11-23, Mahesh Pedasingu answered "Not yet". That entry is
+superseded by this one. **E1 to E8, F1 to F10 and H1 to H8 are all Proposed**; implementation of the
+expansion (Phase 12 onward) waits for their approval. **Recorded by:** Claude (AI assistant).
