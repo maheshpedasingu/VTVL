@@ -362,3 +362,14 @@ with the deviation above); the fault campaign identical in-process and in SIL.
 | P10-06 | Live transport | `vtvl_sim --stream` frames on standard output; Python bridge with Server-Sent Events |
 | P10-07 | Pacing | In the bridge; the simulator only waits on a full pipe, so its results do not change |
 | P10-08 | Sub-phases | 10a replay export, 10b viewer, 10c live stream |
+
+## 2026-11-23 - Phase 10b decisions: viewer display choices (Proposed, need review)
+
+Display only: none of these changes a number in any output. Results: MATHEMATICAL_MODEL.md
+section 25.
+
+| ID | Decision | Choice made | Alternatives | Why |
+| --- | --- | --- | --- | --- |
+| P10-09 | Leg drawing | A straight line from the lowest body station at body radius to the foot; the foot raised by its logged compression | Model the leg strut geometry | The vehicle file has no strut geometry (legs are springs at the feet, M-15); the foot position is the meaningful part and is exact |
+| P10-10 | Plume | A translucent cone, length 1 + 9 T/T_max m, when thrust > 1 N and the engine is not off | No plume; a physical plume model | Shows throttle and gimbal at a glance; labelled a display choice so nobody reads it as a plume model |
+| P10-11 | Three.js files | 0.187.0 from jsDelivr, four files vendored with SHA-256 in `viewer/vendor/SHA256SUMS`, checked by the server before serving | Check only at download | A file changed by accident (an editor, a merge) is caught every time the viewer starts |

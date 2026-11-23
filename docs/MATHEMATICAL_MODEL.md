@@ -1818,3 +1818,54 @@ here and copied into the viewer's JavaScript in Phase 10b:
 Tests: 2 C++ (`test_phase10a_replay.cpp`), 10 Python (`test_replay.py`). Mutations: five
 (navigation not forwarded; the estimate one frame late; the leg columns shifted; yaw written as
 pitch; leg azimuths off by 45 deg). **All five detected.**
+
+## 25. Phase 10b: the replay viewer
+
+`python -m vtvl.viewer <run folder>` checks the run's `replay.json` and the vendored Three.js
+files, serves the viewer from `127.0.0.1` and opens the browser (decisions P10-04, P10-05).
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `viewer/index.html`, `viewer/viewer.css` | the page: scene, HUD, event list, playback controls; an import map resolves `three` to the vendored file |
+| `viewer/viewer.js` | builds the scene from the replay's geometry and places everything at each frame |
+| `viewer/replay_math.js` | the only calculations (VIS-01): `locate`, `slerp`, `sampleAt`, the frame map, `rotate`, `nozzleAxisB`, `stationToL`, `footL`. No imports |
+| `viewer/vendor/` | Three.js 0.187.0 (`three.module.min.js`, `three.core.js`, `OrbitControls.js`, licence), with `SHA256SUMS` |
+| `python/vtvl/viewer.py` | the server; refuses to start if a vendored file is missing or differs from its hash, or if the replay fails its schema check |
+
+### What is drawn, and from what
+
+| Element | Source |
+| --- | --- |
+| Body and engine | the collision frusta of `geometry.segments`; the segment starting at the nozzle exit is the engine, rotated about the gimbal pivot (station 0) to the nozzle axis d_B = (cos dy cos dp, sin dy cos dp, -sin dp) of the **actual** gimbal angles (as `world::nozzle_axis_B`) |
+| Position, attitude | CoM r_L and q_LB, interpolated (section 24); the structure is offset by -x_cm so stations land where the model puts them |
+| Plume | shown when thrust > 1 N and the engine is not off; its length is 1 + 9 T/T_max m (a display choice, not a physical plume) |
+| Legs, feet | foot k at station foot_x, radius R, azimuth theta_k, **raised by its logged compression**; a line from the lowest body station at body radius to the foot. Tested: after landing every drawn foot is at z = 0 (to 1e-9 m), so the drawing agrees with the contact model |
+| Ghost | the navigation estimate (position and attitude), translucent; off in ideal-sensor runs |
+| Trace | the whole CoM path faint, the flown part bright |
+| Ground | pad (5 m disc), landing site ring, grids at 10 m (200 m square) and 100 m (2 km square), a North arrow |
+| HUD | time, phase, CoM altitude, vertical and horizontal speed, tilt, throttle, engine mode, propellant, wind (speed and direction it blows toward), legs in contact, estimate error; touchdown verdict once touched down |
+
+Body-frame geometry is laid out in mapped body axes (bodyToThree) because the attitude is mapped
+by the same rotation (toThreeQuaternion): a point p_B is drawn at M R_LB p_B = (M R_LB M^T)(M p_B).
+
+Controls: play/pause (space), one sample back/forward (arrows), scrub bar, speed 0.1x to 10x,
+cameras chase / pad / free (keys 1, 2, 3; the free camera orbits and travels with the vehicle),
+estimate on/off, clicking an event jumps to it. Pixel ratio capped at 1.5, no shadows, about 2,000
+triangles for the vehicle.
+
+### Verification
+
+Automatic (`python/tests/test_viewer.py`): the JavaScript calculations run in Node and agree with
+the Python reference to 1e-12 at nine times (before the run, at and between samples, at touchdown,
+after the run), including the foot positions and the quaternion map; the drawn feet rest on the
+ground after landing; the server binds 127.0.0.1, serves the page, scripts, vendored files and the
+replay, and answers 404 to the hash file, `..` paths, other run files and unknown names; an altered
+or missing vendored file and a bad or missing replay stop it; the page contains no network URL;
+the real vendored files match their hashes (where downloaded). Mutations of the calculations:
+four of five detected (quaternion map sign, no shortest arc, phase interpolated, compression
+ignored); the fifth (`<` for `<=` in `locate`) is equivalent: at an exact sample time it picks
+the previous interval with u = 1, the same state.
+
+By hand (not testable without a screen): the check list in `docs/learning/PHASE10B_WALKTHROUGH.md`.

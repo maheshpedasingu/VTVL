@@ -1,0 +1,23 @@
+/* VTVL viewer (Phase 10b) */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; font: 13px/1.4 system-ui, sans-serif; color: #e6edf3; }
+#scene { position: absolute; inset: 0; }
+.panel { position: absolute; background: rgba(13, 17, 23, 0.82); border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; }
+.panel .title { font-weight: 600; margin-bottom: 4px; }
+.hidden { display: none; }
+#hud { top: 10px; left: 10px; min-width: 230px; }
+#hud td:first-child { color: #8b949e; padding-right: 12px; }
+#hud td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+#verdict { margin-top: 6px; font-weight: 600; }
+#verdict.ok { color: #3fb950; }
+#verdict.bad { color: #f85149; }
+#events { top: 10px; right: 10px; width: 340px; max-height: 60vh; overflow-y: auto; }
+#events ol { margin: 0; padding-left: 0; list-style: none; }
+#events li { padding: 1px 0; color: #8b949e; cursor: pointer; }
+#events li.past { color: #c9d1d9; }
+#events li.current { color: #f0b72f; font-weight: 600; }
+#events li .t { display: inline-block; width: 56px; font-variant-numeric: tabular-nums; }
+#controls { left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; }
+#controls input[type=range] { width: 40vw; }
+#controls button, #controls select { background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 4px; padding: 3px 8px; }
+#fps { color: #8b949e; font-variant-numeric: tabular-nums; min-width: 60px; }
+#message { top: 40%; left: 50%; transform: translateX(-50%); max-width: 60vw; color: #f85149; }

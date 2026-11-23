@@ -4,7 +4,7 @@ A scientifically grounded simulation of an autonomous reusable rocket, built pro
 with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
 no parameter is taken from any real vehicle.
 
-## Status (v0.10-dev, Phase 10a)
+## Status (v0.10-dev, Phase 10b)
 
 | Area | Status |
 | --- | --- |
@@ -28,7 +28,8 @@ no parameter is taken from any real vehicle.
 | Flight-computer messages (Phase 9a): fixed byte format with CRC, numbered packets and commands, link checks (lost, duplicate or out-of-order packets, command latency) | Implemented, unit-tested (FM-07); every exchange goes through the format, and five reference runs are byte-identical to before. |
 | Software in the loop (Phase 9b): the flight software as its own program `vtvl_fsw`, fed through pipes; Hello, Reply and Failure messages; command deadline | Implemented, unit-tested (FM-04, FM-08, FM-12): runs are bit-for-bit identical to in-process. `vtvl_sim <scenario> --fsw-process <path to vtvl_fsw> --out <dir>` |
 | Fault requirements complete (Phase 9c): engine cutoff when the leg switches never close; a landing verdict that requires the engine off; guidance limit reports; fault injection inside the flight software only by test command in test mode (compiled out with `-DVTVL_FLIGHT_BUILD=ON`); monitor checks against the command actually applied | Implemented, unit-tested (FM-01 to FM-12). The 27-case fault campaign gives identical results in-process and in SIL |
-| Replay file for the viewer (Phase 10a): `replay.json` beside every single run's CSV files (schema `vtvl-replay` v1: geometry, events, touchdown, states, navigation estimate); per-leg compression in telemetry.csv | Implemented, unit-tested. The viewer itself: Phase 10b |
+| Replay file for the viewer (Phase 10a): `replay.json` beside every single run's CSV files (schema `vtvl-replay` v1: geometry, events, touchdown, states, navigation estimate); per-leg compression in telemetry.csv | Implemented, unit-tested |
+| Replay viewer (Phase 10b): Three.js page (vendored 0.187.0) served on 127.0.0.1 by `python -m vtvl.viewer <run folder>`: vehicle with gimbal, plume and compressing legs, navigation ghost, trace, HUD, events, playback and cameras | Implemented; calculations and server unit-tested; appearance and frame rate checked by hand (PHASE10B_WALKTHROUGH.md). Live stream: Phase 10c |
 | CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
 
 Software tests and physical-model validation are separate: every result here is from the model,

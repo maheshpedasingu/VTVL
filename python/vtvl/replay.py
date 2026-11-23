@@ -138,3 +138,22 @@ def rotate(q, v) -> np.ndarray:
     u = np.array([x, y, z], dtype=float)
     v = np.asarray(v, dtype=float)
     return v + 2.0 * np.cross(u, np.cross(u, v) + w * v)
+
+
+def nozzle_axis_B(pitch: float, yaw: float) -> np.ndarray:
+    """The nozzle (thrust) axis in body axes, as world::nozzle_axis_B."""
+    return np.array([np.cos(yaw) * np.cos(pitch), np.sin(yaw) * np.cos(pitch), -np.sin(pitch)])
+
+
+def foot_L(geometry: dict, state: dict, k: int) -> np.ndarray:
+    """Where the viewer draws foot k (0-based) in L: the rigid vehicle's foot point
+    (station foot_x, radius R, azimuth theta_k from body y toward body z), raised by the
+    leg's logged compression (the leg strokes vertically, model M-15)."""
+    legs = geometry["legs"]
+    th = np.radians(legs["azimuth_deg"][k])
+    q = [state["qw"], state["qx"], state["qy"], state["qz"]]
+    p_B = [legs["foot_x_m"] - state["x_cm_m"], legs["footprint_radius_m"] * np.cos(th),
+           legs["footprint_radius_m"] * np.sin(th)]
+    p = np.array([state["x_m"], state["y_m"], state["z_m"]]) + rotate(q, p_B)
+    p[2] += state.get(f"leg{k + 1}_compression_m", 0.0)
+    return p

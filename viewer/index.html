@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VTVL viewer</title>
+<!--
+  VTVL viewer (Phase 10b). Shows a replay written by vtvl_sim (replay.json); it only
+  interpolates between logged samples (VIS-01). Served by `python -m vtvl.viewer <run>`
+  from 127.0.0.1 (VIS-09). Three.js 0.187.0 is vendored in ./vendor (decision P10-04);
+  the import map resolves the bare specifier "three" used by OrbitControls.
+-->
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.min.js"
+  }
+}
+</script>
+<link rel="stylesheet" href="./viewer.css">
+</head>
+<body>
+<div id="scene"></div>
+
+<div id="hud" class="panel">
+  <div class="title" id="title">VTVL viewer</div>
+  <table>
+    <tr><td>time</td><td id="h_t">-</td></tr>
+    <tr><td>phase</td><td id="h_phase">-</td></tr>
+    <tr><td>altitude (CoM)</td><td id="h_alt">-</td></tr>
+    <tr><td>vertical speed</td><td id="h_vz">-</td></tr>
+    <tr><td>horizontal speed</td><td id="h_vh">-</td></tr>
+    <tr><td>tilt</td><td id="h_tilt">-</td></tr>
+    <tr><td>throttle</td><td id="h_throttle">-</td></tr>
+    <tr><td>engine</td><td id="h_engine">-</td></tr>
+    <tr><td>propellant</td><td id="h_prop">-</td></tr>
+    <tr><td>wind</td><td id="h_wind">-</td></tr>
+    <tr><td>legs in contact</td><td id="h_legs">-</td></tr>
+    <tr><td>estimate error</td><td id="h_est">-</td></tr>
+  </table>
+  <div id="verdict"></div>
+</div>
+
+<div id="events" class="panel">
+  <div class="title">events</div>
+  <ol id="event_list"></ol>
+</div>
+
+<div id="controls" class="panel">
+  <button id="play" title="play / pause (space)">play</button>
+  <button id="back" title="one sample back (left arrow)">&#9664;</button>
+  <button id="fwd" title="one sample forward (right arrow)">&#9654;</button>
+  <input id="scrub" type="range" min="0" max="1000" value="0" step="1">
+  <select id="speed" title="playback speed">
+    <option value="0.1">0.1x</option><option value="0.25">0.25x</option><option value="0.5">0.5x</option>
+    <option value="1" selected>1x</option><option value="2">2x</option><option value="5">5x</option>
+    <option value="10">10x</option>
+  </select>
+  <select id="camera" title="camera (keys 1, 2, 3)">
+    <option value="chase">chase</option><option value="pad">pad</option><option value="free">free</option>
+  </select>
+  <label title="show the navigation estimate as a ghost"><input id="ghost" type="checkbox" checked> estimate</label>
+  <span id="fps"></span>
+</div>
+
+<div id="message" class="panel hidden"></div>
+
+<script>
+  // If a script or one of its imports fails to load, the module never runs and the
+  // page would stay blank: say so (a classic script, so it runs even then).
+  function vtvlFail(text) {
+    const m = document.getElementById("message");
+    if (m.classList.contains("hidden")) {
+      m.textContent = text;
+      m.classList.remove("hidden");
+    }
+  }
+  window.addEventListener("error", (e) => {
+    const src = e.target && (e.target.src || e.target.href);
+    if (src) vtvlFail("The viewer could not load " + src + " (see the browser console, F12).");
+  }, true);
+  setTimeout(() => {
+    if (!window.vtvlViewer) vtvlFail("The viewer did not start: a script or one of its imports failed to load. "
+                                     + "Open the browser console (F12) for the file name.");
+  }, 6000);
+</script>
+<script type="module" src="./viewer.js"></script>
+</body>
+</html>
