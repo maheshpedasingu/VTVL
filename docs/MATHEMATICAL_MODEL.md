@@ -2731,3 +2731,51 @@ Mutations (three):
 propellant as 175 / 292 / 437 t. The exact values are 3.8947 and 173.7 / 289.5 / 434.2 t (written
 3.89 and 174 / 289 / 434 t). Part 1 is corrected with a dated note, in the repository and in the
 claude.ai project; its conclusions are unchanged.
+
+### 34.1 Revision after review (2026-11-24): P17-01 and P17-02 changed, S-05 added
+
+**Reserve burns.** A reserve is now a sequence of burns, each at the Isp of its operating condition
+(S-05 table in DECISIONS). The reserve factor becomes k_r = exp(sum_i dv_i / (Isp_i g0)) - 1. The
+stage formula is otherwise unchanged.
+
+**Ascent Isp.** The booster's ascent Isp of 325.5 s stays in the sizing only as a preliminary
+approximation, and is labelled so wherever it appears. For a fixed nozzle at constant mass flow,
+F = F_vac - p_a A_e, so
+
+    Isp(p_a) = Isp_vac - (Isp_vac - Isp_SL) p_a / 101325 Pa
+
+(`isp_at_pressure`; nozzle flow separation is not modelled). The ascent phase uses this formula.
+The 325.5 s mean equals Isp at half sea-level pressure.
+
+**Revised result** (it supersedes the table, the lunar profiles and the sensitivities above):
+
+| | Booster | Spacecraft |
+| --- | --- | --- |
+| Ascent dv | 3822 m/s | 5154 m/s |
+| Propellant (all) | 2115.5 t | 484.3 t |
+| of it reserve | 99.3 t | 3.3 t |
+| Dry mass | 135.0 t | 53.8 t |
+| Stage gross | 2250.5 t | 538.1 t |
+
+**Liftoff mass 2888.7 t** (was 2865.4 t).
+
+**Lunar profiles (revised):**
+- P3 with no payload: needs 78.2 t and arrives with 78.7 t, so 0 tankers (margin 0.5 t).
+- P3 with 10 t: needs 92.7 t, arrives with 71.2 t, 1 tanker.
+- P4 with 10 t: needs 184.7 t, 2 tankers.
+The tanker counts are unchanged in every case.
+
+**Sensitivities (new ones):**
+- Booster landing dv, 300 to 500 m/s: 2851 to 2928 t.
+- Spacecraft sea-level Isp, 320 to 340 s: 2891 to 2886 t.
+- Spacecraft landing dv, 75 to 300 m/s: 2847 to 2977 t.
+The ranges of the other sensitivities are as before, shifted by about +20 t.
+
+**Tests:** now 11, with two added.
+- Isp against ambient pressure.
+- Every burn's condition and Isp, the S-05 totals, and the burn list in the vehicle file.
+The rocket-equation test flies the reserve burns in order.
+
+**Mutations:** two more, both detected:
+- the booster's landing at vacuum Isp;
+- only the first reserve burn counted.

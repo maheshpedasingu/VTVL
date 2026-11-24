@@ -20,8 +20,8 @@ The rocket equation then says how much propellant each stage needs. There's a fr
 to split the work between the booster and the spacecraft, and the tool picks the split that makes
 the whole rocket lightest at liftoff.
 
-The answer for our assumptions: a 2,865 t rocket. The booster is 2,231 t and supplies 3.8 km/s;
-the spacecraft is 535 t and supplies 5.1 km/s, and only 53.5 t of it is structure. None of these
+The answer for our assumptions: a 2,889 t rocket (after the review in section 5). The booster is 2,251 t and supplies 3.8 km/s;
+the spacecraft is 538 t and supplies 5.2 km/s, and only 53.8 t of it is structure. None of these
 numbers comes from a real vehicle. They all follow from the stated assumptions, and the tool shows
 how much each assumption matters.
 
@@ -41,7 +41,17 @@ much.
 The tool's test of the Part 1 propellant table found that its lunar-orbit row was slightly high
 (mass ratio 3.92 instead of 3.89). Part 1 is corrected, with a dated note saying so.
 
-## 5. Check list (please run once)
+## 5. After your review
 
-- `cd python; python -m pytest -q --runslow; cd ..`: 9 more tests (189 in all).
-- `python -m vtvl.sizing` prints a liftoff mass of 2,865.4 t.
+- **Landing burns:** these now use sea-level Isp, because an engine is less efficient in thick air.
+  - The booster lands with 400 m/s at 311 s.
+  - The spacecraft lands with 150 m/s at 330 s.
+  - This adds 23 t at liftoff, for 2,889 t in all.
+- **The 325.5 s booster figure:** it is labelled as a sizing shortcut only. The ascent phase works
+  the Isp out from the air pressure at each moment, so it is 311 s on the pad and rises to 340 s in
+  vacuum.
+
+## 6. Check list (please run once)
+
+- `cd python; python -m pytest -q --runslow; cd ..`: 11 more tests than Phase 16 (191 in all).
+- `python -m vtvl.sizing` prints a liftoff mass of 2,888.7 t.

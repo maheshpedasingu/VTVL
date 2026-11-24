@@ -9,9 +9,10 @@ Model (per stage, structural fraction eps = dry / (dry + all propellant of the s
 
     f = eps / (1 - eps)                         dry mass per unit of propellant
     k_a = exp(dv_ascent / (Isp_a g0)) - 1       ascent propellant per unit of mass at burnout
-    k_r = exp(dv_reserve / (Isp_r g0)) - 1      reserve propellant per unit of dry mass (the
-                                                reserve is burned after staging / payload release,
-                                                with the stage dry: return, landing)
+    k_r = prod_i exp(dv_i / (Isp_i g0)) - 1    reserve propellant per unit of dry mass; the
+                                                reserve burns (i) happen in order after staging /
+                                                payload release, with the stage dry, each at the
+                                                Isp of its operating condition (P17-02)
     propellant P = (m_above k_a) / (1 - f (1 + k_r) k_a - f k_r)
     dry D = f P;  stage gross = D + P
 
@@ -20,9 +21,13 @@ denominator means the stage cannot be built with that structural fraction: `Infe
 
 Ideal velocity to orbit: dv = v_circular(200 km) - v_rotation(28.5 deg, due east) + losses.
 
-Modelling choices that are not among the approved assumptions (recorded as Proposed, P17-01 and
-P17-02): the booster's ascent burns at the mean of its sea-level and vacuum Isp; reserves burn at
-vacuum Isp.
+Modelling choices (DECISIONS P17-01, P17-02 as changed 2026-11-24):
+- P17-01: the booster's ascent here uses the mean of its sea-level and vacuum Isp. This is a
+  PRELIMINARY SIZING APPROXIMATION only; the ascent simulation computes the Isp from the engine
+  model and the ambient pressure at every instant (`isp_at_pressure`).
+- P17-02: every reserve burn has a stated operating condition and burns at the Isp of that
+  condition: vacuum burns at vacuum Isp, burns near sea level (landing) at sea-level Isp.
+  The split of each reserve into burns is assumption S-05 (`reserve_burns`).
 
 Lunar profiles (Part 1 section 3.2, decision E2): P3 flyby 3.3 km/s and P4 lunar orbit and return
 5.0 km/s beyond LEO, at the spacecraft's Isp. Propellant in LEO, and the number of tanker flights
@@ -37,6 +42,7 @@ import math
 from dataclasses import dataclass, replace
 
 G0 = 9.80665
+P_SEA_LEVEL = 101325.0   # Pa, USSA76 sea-level pressure
 MU = 3.986004418e14
 R_EARTH = 6378137.0
 OMEGA_EARTH = 7.292115e-5
@@ -44,6 +50,25 @@ OMEGA_EARTH = 7.292115e-5
 
 class InfeasibleStage(ValueError):
     """A stage whose structural fraction leaves no room for the propellant it needs."""
+
+
+def isp_at_pressure(isp_sl: float, isp_vac: float, p_ambient: float) -> float:
+    """Isp of a fixed-nozzle engine at ambient pressure p_ambient (Pa) (P17-01).
+
+    Thrust is F = F_vac - p_ambient A_e at a fixed mass flow, so Isp falls linearly with ambient
+    pressure from its vacuum value; the slope is fixed by the stated sea-level Isp at 101325 Pa.
+    Flow separation in the nozzle at high ambient pressure is not modelled."""
+    return isp_vac - (isp_vac - isp_sl) * p_ambient / P_SEA_LEVEL
+
+
+@dataclass(frozen=True)
+class Burn:
+    """One reserve burn: its velocity, the Isp it is flown at, and the operating condition that
+    sets that Isp (P17-02)."""
+    name: str
+    dv: float
+    isp: float
+    condition: str
 
 
 @dataclass(frozen=True)
@@ -56,17 +81,37 @@ class Assumptions:
     booster_isp_sl: float = 311.0
     booster_isp_vac: float = 340.0
     booster_eps: float = 0.06
-    booster_reserve_dv: float = 1800.0   # return to launch site
+    # S-05 booster return reserve (1800 m/s in all), split by operating condition
+    booster_reserve_vac_dv: float = 1400.0   # boost-back and entry burns, high altitude
+    booster_reserve_sl_dv: float = 400.0     # landing burn, near sea level
     # S-03 spacecraft
-    ship_isp: float = 375.0
+    ship_isp_vac: float = 375.0
     ship_eps: float = 0.10
-    ship_reserve_dv: float = 200.0       # deorbit and landing
+    # S-05 spacecraft reserve (200 m/s in all), split by operating condition
+    ship_isp_sl: float = 330.0               # S-05: sea-level Isp of the spacecraft's engines
+    ship_reserve_vac_dv: float = 50.0        # deorbit, vacuum
+    ship_reserve_sl_dv: float = 150.0        # landing burn, near sea level
     # S-04 ascent losses
     losses: float = 1600.0
 
     @property
-    def booster_isp_ascent(self) -> float:   # P17-01
+    def booster_isp_ascent(self) -> float:
+        """P17-01: PRELIMINARY SIZING APPROXIMATION (mean of sea-level and vacuum Isp). The ascent
+        simulation uses `isp_at_pressure` instead."""
         return 0.5 * (self.booster_isp_sl + self.booster_isp_vac)
+
+    @property
+    def booster_reserve_burns(self) -> tuple[Burn, ...]:   # P17-02, S-05
+        return (Burn("boost-back and entry", self.booster_reserve_vac_dv, self.booster_isp_vac,
+                     "high altitude, vacuum Isp"),
+                Burn("landing", self.booster_reserve_sl_dv, self.booster_isp_sl,
+                     "near sea level, sea-level Isp"))
+
+    @property
+    def ship_reserve_burns(self) -> tuple[Burn, ...]:      # P17-02, S-05
+        return (Burn("deorbit", self.ship_reserve_vac_dv, self.ship_isp_vac, "vacuum, vacuum Isp"),
+                Burn("landing", self.ship_reserve_sl_dv, self.ship_isp_sl,
+                     "near sea level, sea-level Isp"))
 
     @property
     def dv_to_orbit(self) -> float:
@@ -90,14 +135,15 @@ class Stage:
 
 
 def size_stage(mass_above: float, dv_ascent: float, isp_ascent: float, eps: float,
-               dv_reserve: float, isp_reserve: float) -> Stage:
+               reserve_burns: tuple[Burn, ...] = ()) -> Stage:
     f = eps / (1.0 - eps)
     k_a = math.expm1(dv_ascent / (isp_ascent * G0))
-    k_r = math.expm1(dv_reserve / (isp_reserve * G0))
+    k_r = math.expm1(sum(b.dv / (b.isp * G0) for b in reserve_burns))
     denom = 1.0 - f * (1.0 + k_r) * k_a - f * k_r
     if denom <= 0.0:
+        total = sum(b.dv for b in reserve_burns)
         raise InfeasibleStage(f"structural fraction {eps} cannot deliver {dv_ascent:.0f} m/s "
-                              f"with a {dv_reserve:.0f} m/s reserve")
+                              f"with a {total:.0f} m/s reserve")
     p = mass_above * k_a / denom
     d = f * p
     return Stage(dv_ascent, p, d * k_r, d, mass_above)
@@ -115,10 +161,10 @@ class Vehicle:
 
 
 def size_vehicle(a: Assumptions, booster_dv: float) -> Vehicle:
-    ship = size_stage(a.payload, a.dv_to_orbit - booster_dv, a.ship_isp, a.ship_eps,
-                      a.ship_reserve_dv, a.ship_isp)
+    ship = size_stage(a.payload, a.dv_to_orbit - booster_dv, a.ship_isp_vac, a.ship_eps,
+                      a.ship_reserve_burns)
     booster = size_stage(a.payload + ship.gross, booster_dv, a.booster_isp_ascent, a.booster_eps,
-                         a.booster_reserve_dv, a.booster_isp_vac)
+                         a.booster_reserve_burns)
     return Vehicle(a, booster, ship)
 
 
@@ -170,10 +216,10 @@ class LunarCase:
 def lunar_case(v: Vehicle, profile: str, mission_payload: float) -> LunarCase:
     a = v.assumptions
     dry = v.ship.dry + mission_payload
-    need = lunar_propellant(dry, PROFILE_DV[profile], a.ship_isp)
+    need = lunar_propellant(dry, PROFILE_DV[profile], a.ship_isp_vac)
     # Launched with the mission payload instead of the design payload: propellant left in LEO is
     # what the sized tanks hold minus the ascent propellant for the lighter stack.
-    k_a = math.expm1(v.ship.dv_ascent / (a.ship_isp * G0))
+    k_a = math.expm1(v.ship.dv_ascent / (a.ship_isp_vac * G0))
     # m_burnout (dry + payload + left) and ascent = m_burnout k_a, with ascent + left = tank capacity.
     left = (v.ship.propellant - (v.ship.dry + mission_payload) * k_a) / (1.0 + k_a)
     left = max(0.0, left)
@@ -190,10 +236,13 @@ SWEEPS = {
     "booster_isp_sl": (300.0, 320.0),
     "booster_isp_vac": (330.0, 350.0),
     "booster_eps": (0.05, 0.07),
-    "booster_reserve_dv": (1500.0, 2100.0),
-    "ship_isp": (360.0, 380.0),
+    "booster_reserve_vac_dv": (1100.0, 1700.0),
+    "booster_reserve_sl_dv": (300.0, 500.0),
+    "ship_isp_vac": (360.0, 380.0),
     "ship_eps": (0.09, 0.12),
-    "ship_reserve_dv": (100.0, 400.0),
+    "ship_isp_sl": (320.0, 340.0),
+    "ship_reserve_vac_dv": (25.0, 100.0),
+    "ship_reserve_sl_dv": (75.0, 300.0),
     "losses": (1400.0, 1800.0),
 }
 
@@ -230,6 +279,13 @@ def report(a: Assumptions = Assumptions()) -> str:
         f"{'stage gross':22}{t(v.booster.gross):>14}{t(v.ship.gross):>14}",
         f"Liftoff mass (with payload): {t(v.liftoff_mass)}",
         "",
+        f"Booster ascent Isp {a.booster_isp_ascent:.1f} s: PRELIMINARY SIZING APPROXIMATION (P17-01);",
+        "  the ascent simulation uses pressure-dependent Isp.",
+        "Reserve burns (P17-02, S-05), in order, each at the Isp of its operating condition:",
+        *[f"  {stage:10} {b.name:22} {b.dv:6.0f} m/s at {b.isp:5.1f} s  ({b.condition})"
+          for stage, burns in (("booster", a.booster_reserve_burns), ("spacecraft", a.ship_reserve_burns))
+          for b in burns],
+        "",
         "Lunar profiles (propellant in LEO; tankers carry 100 t each, no transfer losses):",
     ]
     for prof in PROFILE_DV:
@@ -242,7 +298,7 @@ def report(a: Assumptions = Assumptions()) -> str:
     lines.append("Sensitivity (each assumption at its low / high value, others held): liftoff mass, P3 tankers (10 t):")
     for name, rows in sensitivities(a).items():
         cells = ", ".join(f"{val:g}: " + (f"{t(g)}, {n}" if g is not None else "infeasible") for val, g, n in rows)
-        lines.append(f"  {name:20} {cells}")
+        lines.append(f"  {name:23} {cells}")
     return "\n".join(lines)
 
 
@@ -253,13 +309,16 @@ def to_toml(a: Assumptions = Assumptions()) -> str:
     f = lambda x: repr(round(x, 6))  # noqa: E731
     return "\n".join([
         "# Generated by python -m vtvl.sizing --write (Phase 17, decision E3). Do not edit by hand.",
-        "# ALL VALUES REST ON STATED ASSUMPTIONS (S-01 to S-04, P17-01, P17-02); no real vehicle's numbers.",
+        "# ALL VALUES REST ON STATED ASSUMPTIONS (S-01 to S-05, P17-01, P17-02); no real vehicle's numbers.",
+        "# booster_ascent_isp_s is a PRELIMINARY SIZING APPROXIMATION (P17-01); the ascent simulation",
+        "# uses pressure-dependent Isp.",
         "",
         "[assumptions]",
         *[f"{k} = {f(getattr(a, k))}" for k in a.__dataclass_fields__],
         "",
         "[booster]",
         f"ascent_dv_mps = {f(v.booster.dv_ascent)}",
+        f"ascent_isp_s = {f(a.booster_isp_ascent)}   # preliminary sizing approximation (P17-01)",
         f"propellant_kg = {f(v.booster.propellant)}",
         f"reserve_kg = {f(v.booster.reserve)}",
         f"dry_kg = {f(v.booster.dry)}",
@@ -270,6 +329,11 @@ def to_toml(a: Assumptions = Assumptions()) -> str:
         f"reserve_kg = {f(v.ship.reserve)}",
         f"dry_kg = {f(v.ship.dry)}",
         "",
+        *[line for stage, burns in (("booster", a.booster_reserve_burns), ("spacecraft", a.ship_reserve_burns))
+          for b in burns for line in (
+              f"[[{stage}_reserve_burn]]", f"name = {b.name!r}".replace("'", '"'),
+              f"dv_mps = {f(b.dv)}", f"isp_s = {f(b.isp)}",
+              f"condition = {b.condition!r}".replace("'", '"'), "")],
         "[stack]",
         f"liftoff_kg = {f(v.liftoff_mass)}",
         "",
