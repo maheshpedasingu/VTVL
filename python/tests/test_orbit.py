@@ -285,3 +285,37 @@ def test_free_return_output_carries_the_ent01_check(orbit_exe):
     import json
     shallow = json.loads(done.stdout)
     assert shallow["converged"] and shallow["accepted"] is False
+
+
+# --- Phase 16: entry guidance (ENT-02, ENT-V2, F10) ---------------------------------------------
+
+@pytest.mark.parametrize("density", [1.0, 0.88])
+def test_guided_entry_replayed_by_scipy(orbit_exe, tmp_path, density):
+    # The C++ guided entry's logged bank angles, re-flown by SciPy with the same (dispersed) truth:
+    # the trajectory and loads follow the physics for the bank that was flown.
+    import json
+    import subprocess
+    log = tmp_path / "guided.csv"
+    done = subprocess.run([str(orbit_exe), "guided", "11000", "-6.5", "2500", "--density", repr(density),
+                           "--log", str(log)], capture_output=True, text=True, timeout=300, check=True)
+    cpp = json.loads(done.stdout)["guided"]
+    assert cpp["reached"] and cpp["miss_m"] < 5e3 and cpp["peak_g"] < 10.0
+    d = np.genfromtxt(log, delimiter=",", names=True)
+    r, v, peak = orbit.replay_bank_profile(11000.0, -6.5, d["t_s"], d["bank_rad"], density_scale=density)
+    # Measured: 2 cm and 3e-5 m/s after 425 s of entry.
+    assert np.linalg.norm(r - np.array(cpp["final"]["r"])) < 0.2
+    assert np.linalg.norm(v - np.array(cpp["final"]["v"])) < 2e-4
+    assert peak == pytest.approx(cpp["peak_g"], rel=1e-6)
+    # The flown bank respects the 15 deg/s rate limit, held over 0.5 s steps.
+    assert np.max(np.abs(np.diff(d["bank_rad"]))) <= math.radians(7.5) + 1e-12
+
+
+def test_entry_campaign_command(orbit_exe):
+    import json
+    import subprocess
+    done = subprocess.run([str(orbit_exe), "entry-campaign", "6", "7"], capture_output=True, text=True,
+                          timeout=600, check=True)
+    runs = json.loads(done.stdout)["runs"]
+    assert len(runs) == 6
+    assert all(r["reached"] and r["miss_m"] < 10e3 and r["peak_g"] < 10.0 for r in runs)
+    assert len({round(r["fpa_deg"], 9) for r in runs}) == 6  # dispersed

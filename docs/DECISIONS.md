@@ -556,3 +556,28 @@ E3, E6 to E8, F6 to F9, H1, H3 to H6 and H8 remain **Proposed**.
 | P15-06 | Flight ends captured below 25 km, or skipped out at the first sample above 120 km while climbing; loads sampled every 0.5 s with parabolic peak refinement |
 | P15-07 | Corridor edges by bisection to 1e-5 deg in -30 to -0.2 deg; without a skip-out edge (below orbital speed) the shallow side is reported as "no skip-out boundary" |
 | P15-08 | ENT-01 applied in `vtvl_orbit freereturn`: corridor computed at the design's own entry-interface state; `"accepted"` only inside it |
+
+## 2026-11-24 - Expansion decision H6 (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-24, by explicit choice ("Approve H6 and start").
+**Recorded by:** Claude (AI assistant).
+
+| ID | Approved |
+| --- | --- |
+| H6 | Entry guidance: bank-angle modulation of the lift vector, numerical predictor-corrector on the range to the landing site, constrained by g-load and heating limits |
+
+E3, E6 to E8, F6 to F9, H1, H3 to H5 and H8 remain **Proposed**.
+
+## 2026-11-24 - Phase 16: entry guidance implementation choices (PROPOSED)
+
+Implements the approved H6. **Status of the choices below: Proposed**, for review.
+**Recorded by:** Claude (AI assistant).
+
+| ID | Proposed |
+| --- | --- |
+| P16-01 | Predictor-corrector every 2 s: constant-|bank| prediction to 25 km with the guidance model; secant corrector in cos|bank| from the last answer |
+| P16-02 | Limits before range: predicted peak deceleration <= 0.95 x limit and peak heat flux <= 4 MW/m^2 (placeholder), by raising the lift |
+| P16-03 | Density estimate from the sensed deceleration (filter gain 0.3 per cycle, active above 0.05 g), scaling the predictor's density |
+| P16-04 | Bank reversals on a heading-error deadband of 0.5 + 3.5 (V/V_entry) deg; bank rate 15 deg/s, held over 0.5 s steps |
+| P16-05 | ENT-V2 dispersions (placeholders): entry angle +-0.25 deg, density +-15 %, L/D and ballistic coefficient +-5 %, uniform; acceptance (placeholder): reach the end of guidance, miss < 10 km, peak below the g and heat-flux limits |
+| P16-06 | `vtvl_orbit guided` and `vtvl_orbit entry-campaign` commands; the guided log is replayable (bank held per 0.5 s) |

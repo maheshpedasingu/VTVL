@@ -54,6 +54,8 @@ struct Options {
     double capture_altitude{25e3};     // below this the entry is captured (terminal descent next)
     double max_time{3600.0};           // give up after this long [s]
     double sample{0.5};                // sampling of loads and heating [s]
+    double rtol{1e-10};                // integration tolerance (the guidance predictor uses less)
+    double density_scale{1.0};         // multiplies the density: a dispersed "true" atmosphere
     // For verification only: replace the atmosphere by rho0 exp(-z/H) (rho0 > 0 switches it on),
     // and optionally switch off the Earth's rotation and J2.
     double test_rho0{0.0};
@@ -80,6 +82,15 @@ struct Result {
 
 // Fly from the entry-interface state s0 (ECI) at constant bank angle [rad].
 [[nodiscard]] Result fly(const State& s0, double bank, const Vehicle& v, const Options& opt);
+
+// Aerodynamic acceleration, density and air-relative speed at a state, for bank angle [rad].
+struct Loads {
+    core::Vec3 accel;
+    double rho{0.0};
+    double speed{0.0};
+};
+[[nodiscard]] Loads aero_loads(const State& s, double bank, const Vehicle& v, const Options& opt);
+[[nodiscard]] core::Vec3 air_velocity(const State& s, const Options& opt);
 
 // The reference state with its inertial flight-path angle replaced by fpa (speed, position and
 // horizontal heading kept).

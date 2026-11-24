@@ -523,6 +523,38 @@ def fly_entry(speed: float, fpa_deg: float, bank_deg: float, lift_to_drag: float
             "heat_load": float(sol.y[6, -1]), "duration": t_end}
 
 
+def replay_bank_profile(speed: float, fpa_deg: float, times, banks, step: float = 0.5, lift_to_drag: float = 0.3,
+                        beta: float = 300.0, nose_radius: float = 1.0, density_scale: float = 1.0):
+    """Re-fly a guided entry from its logged bank angles (held over each 0.5 s step), with the
+    independent SciPy dynamics and USSA-1976 of this module: the check that the C++ guided
+    trajectory follows the physics for the bank it flew. Returns (final r, final v, peak g)."""
+    w = OMEGA_EARTH
+    g = math.radians(fpa_deg)
+    y = np.concatenate([[R_EARTH + 120e3, 0.0, 0.0], speed * np.array([math.sin(g), math.cos(g), 0.0])])
+    peak = 0.0
+
+    def aero(s, cs, ss):
+        r, v = s[:3], s[3:6]
+        rho = density_scale * entry_density(geodetic_altitude(r))
+        vr = np.array([v[0] + w * r[1], v[1] - w * r[0], v[2]])
+        vn = math.sqrt(vr @ vr)
+        if rho <= 0.0:
+            return np.zeros(3)
+        vh = vr / vn
+        up = r / math.sqrt(r @ r)
+        l0 = up - (up @ vh) * vh
+        l0 /= math.sqrt(l0 @ l0)
+        return 0.5 * rho * vn * vn / beta * (-vh + lift_to_drag * (cs * l0 + ss * _cross(vh, l0)))
+
+    for t0, bank in zip(times, banks):
+        cs, ss = math.cos(bank), math.sin(bank)
+        sol = solve_ivp(lambda t, s: np.concatenate([s[3:6], acceleration(s[:3], True) + aero(s, cs, ss)]),
+                        (t0, t0 + step), y, method="DOP853", rtol=1e-10, atol=1e-6)
+        y = sol.y[:, -1]
+        peak = max(peak, float(np.linalg.norm(aero(y, cs, ss))) / 9.80665)
+    return y[:3], y[3:6], peak
+
+
 def corridor_edges(speed: float, **kw):
     """Corridor edges by brentq on the SciPy entry: (steep edge, shallow edge) in degrees."""
     from scipy.optimize import brentq

@@ -38,19 +38,6 @@ Top top() {
 
 double altitude_of(const core::Vec3& r) { return ecef_to_geodetic(r).h; }  // rotation about z keeps h
 
-core::Vec3 air_velocity(const State& s, const Options& opt) {
-    if (!opt.rotating_atmosphere) {
-        return s.v;
-    }
-    return s.v - core::cross(core::Vec3{0.0, 0.0, earth::kRotationRate}, s.r);
-}
-
-struct Loads {
-    core::Vec3 accel;  // aerodynamic acceleration
-    double rho;
-    double speed;      // air-relative
-};
-
 Loads aero(const State& s, double bank, const Vehicle& veh, const Options& opt) {
     const double h = altitude_of(s.r);
     const double rho = density(h, opt);
@@ -72,18 +59,27 @@ Loads aero(const State& s, double bank, const Vehicle& veh, const Options& opt) 
 
 }  // namespace
 
+core::Vec3 air_velocity(const State& s, const Options& opt) {
+    if (!opt.rotating_atmosphere) {
+        return s.v;
+    }
+    return s.v - core::cross(core::Vec3{0.0, 0.0, earth::kRotationRate}, s.r);
+}
+
+Loads aero_loads(const State& s, double bank, const Vehicle& v, const Options& opt) { return aero(s, bank, v, opt); }
+
 double density(double z, const Options& opt) {
     if (opt.test_rho0 > 0.0) {
-        return opt.test_rho0 * std::exp(-z / opt.test_scale_height);
+        return opt.density_scale * opt.test_rho0 * std::exp(-z / opt.test_scale_height);
     }
     if (z <= world::ussa1976::kTopGeometricM) {
-        return world::ussa1976_state(std::max(z, 0.0), kUssaRadius).density_kg_m3;
+        return opt.density_scale * world::ussa1976_state(std::max(z, 0.0), kUssaRadius).density_kg_m3;
     }
     if (opt.upper_air == UpperAir::Vacuum) {
         return 0.0;
     }
     const Top t = top();
-    return t.rho * std::exp(-(z - world::ussa1976::kTopGeometricM) / t.scale_height);
+    return opt.density_scale * t.rho * std::exp(-(z - world::ussa1976::kTopGeometricM) / t.scale_height);
 }
 
 const char* to_string(Outcome o) {
@@ -121,7 +117,7 @@ Result fly(const State& s0, double bank, const Vehicle& veh, const Options& opt)
         return std::array<double, 6>{y[3], y[4], y[5], a.x, a.y, a.z};
     };
     IntegrationOptions io;
-    io.rtol = 1e-10;
+    io.rtol = opt.rtol;
     io.atol = 1e-6;
     Result out;
     std::array<double, 6> y{s0.r.x, s0.r.y, s0.r.z, s0.v.x, s0.v.y, s0.v.z};

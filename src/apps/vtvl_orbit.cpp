@@ -15,6 +15,9 @@
 //   vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]
 //                                                         (equatorial eastward entry at 120 km)
 //   vtvl_orbit entry SPEED FPA_DEG BANK_DEG [same options]  (one constant-bank entry)
+//   vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]
+//                                                         (one guided entry; truth dispersed by the scales)
+//   vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]  (ENT-V2; default 11000 -6.5 2500)
 // Entry vehicle values are LABELLED PLACEHOLDERS (P15-02) until vehicle sizing (E3).
 // propagate models: pointmass (G0), j2 (G1), earthmoon:<epoch TDB seconds since J2000> (G2).
 // SI units, Earth-centred inertial frame, Earth constants of orbit/constants.hpp. Prints one
@@ -33,6 +36,7 @@
 #include "orbit/constants.hpp"
 #include "orbit/cr3bp.hpp"
 #include "orbit/entry.hpp"
+#include "orbit/entry_guidance.hpp"
 #include "orbit/ephemeris.hpp"
 #include "orbit/freereturn.hpp"
 #include "orbit/kepler.hpp"
@@ -62,6 +66,8 @@ int usage() {
                  "  vtvl_orbit ephemeris FILE tdb_seconds\n"
                  "  vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]\n"
                  "  vtvl_orbit entry SPEED FPA_DEG BANK_DEG [same options]\n"
+                 "  vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]\n"
+                 "  vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]\n"
                  "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000>\n");
     return 2;
 }
@@ -130,6 +136,22 @@ void print_vehicle(const en::Vehicle& v, const en::Limits& l, const en::Options&
                 "\"max_g\": %.17g, \"upper_air\": \"%s\", \"label\": \"PLACEHOLDER (P15-02) until vehicle sizing (E3)\"}",
                 v.lift_to_drag, v.ballistic_coefficient, v.nose_radius, l.max_g,
                 o.upper_air == en::UpperAir::Vacuum ? "vacuum above 86 km" : "isothermal above 86 km");
+}
+
+void print_guided_fields(const en::GuidedResult& r) {
+    std::printf("\"reached\": %s, \"outcome\": \"%s\", \"miss_m\": %.17g, \"downrange_miss_m\": %.17g, "
+                "\"crossrange_miss_m\": %.17g, \"peak_g\": %.17g, \"peak_heat_flux\": %.17g, \"heat_load\": %.17g, "
+                "\"reversals\": %d, \"predictions\": %d, \"density_estimate\": %.17g, \"duration\": %.17g",
+                r.reached ? "true" : "false", en::to_string(r.outcome), r.miss, r.downrange_miss, r.crossrange_miss, r.peak_g,
+                r.peak_heat_flux, r.heat_load, r.reversals, r.predictions, r.density_estimate, r.duration);
+}
+
+void print_guided(const en::GuidedResult& r) {
+    std::printf("{\"guided\": {");
+    print_guided_fields(r);
+    std::printf(", \"final\": {");
+    print_state(r.final_state);
+    std::printf("}}}\n");
 }
 
 // Equatorial, eastward entry-interface state at 120 km with the given inertial speed.
@@ -302,6 +324,74 @@ int main(int argc, char** argv) {
                 print_result("result", r);
             }
             std::printf("}\n");
+            return 0;
+        }
+        if (mode == "guided") {
+            std::vector<std::string> raw(argv + 2, argv + argc), rest;
+            double dens = 1.0, lds = 1.0, bets = 1.0;
+            std::string log_file;
+            for (std::size_t k = 0; k < raw.size(); ++k) {
+                if (raw[k] == "--density" && k + 1 < raw.size()) {
+                    dens = num(raw[++k].c_str());
+                } else if (raw[k] == "--ld-scale" && k + 1 < raw.size()) {
+                    lds = num(raw[++k].c_str());
+                } else if (raw[k] == "--beta-scale" && k + 1 < raw.size()) {
+                    bets = num(raw[++k].c_str());
+                } else if (raw[k] == "--log" && k + 1 < raw.size()) {
+                    log_file = raw[++k];
+                } else {
+                    rest.push_back(raw[k]);
+                }
+            }
+            if (rest.size() != 3) {
+                return usage();
+            }
+            constexpr double d = 3.14159265358979323846 / 180.0;
+            const State s0 = en::with_flight_path_angle(equatorial_entry(num(rest[0].c_str())), num(rest[1].c_str()) * d);
+            const en::GuidanceParams gp;
+            en::Vehicle truth = gp.model;
+            truth.lift_to_drag *= lds;
+            truth.ballistic_coefficient *= bets;
+            en::Options to = gp.model_options;
+            to.density_scale = dens;
+            const auto r = en::fly_guided(s0, 0.0, en::target_downrange(s0, 0.0, num(rest[2].c_str()) * 1e3), gp, truth, to);
+            print_guided(r);
+            if (!log_file.empty()) {
+                std::ofstream f(log_file);
+                if (!f) {
+                    throw std::runtime_error("cannot write " + log_file);
+                }
+                f << "t_s,bank_rad,command_rad,g,altitude_m,speed_mps\n";
+                char line[256];
+                for (const auto& row : r.log) {
+                    std::snprintf(line, sizeof line, "%.3f,%.17g,%.17g,%.9g,%.6f,%.6f\n", row.t, row.bank, row.command,
+                                  row.g, row.altitude, row.speed);
+                    f << line;
+                }
+            }
+            return r.reached ? 0 : 1;
+        }
+        if (mode == "entry-campaign") {
+            if (argc != 4 && argc != 7) {
+                return usage();
+            }
+            const int n = static_cast<int>(num(argv[2]));
+            const auto seed = static_cast<std::uint64_t>(num(argv[3]));
+            const double speed = argc == 7 ? num(argv[4]) : 11000.0;
+            const double fpa = argc == 7 ? num(argv[5]) : -6.5;
+            const double range = (argc == 7 ? num(argv[6]) : 2500.0) * 1e3;
+            const en::GuidanceParams gp;
+            const auto runs = en::campaign(equatorial_entry(speed), 0.0, fpa, range, n, seed, {}, gp);
+            std::printf("{\"limits\": {\"max_g\": %.17g, \"max_heat_flux\": %.17g, \"label\": \"PLACEHOLDER (P15-02, P16)\"},\n \"runs\": [",
+                        gp.limits.max_g, gp.max_heat_flux);
+            for (std::size_t k = 0; k < runs.size(); ++k) {
+                const auto& r = runs[k];
+                std::printf("%s\n  {\"fpa_deg\": %.17g, \"density_scale\": %.17g, \"ld_scale\": %.17g, \"beta_scale\": %.17g, ",
+                            k ? "," : "", r.fpa_deg, r.density_scale, r.ld_scale, r.beta_scale);
+                print_guided_fields(r.result);
+                std::printf("}");
+            }
+            std::printf("\n]}\n");
             return 0;
         }
         if (mode == "ephemeris") {

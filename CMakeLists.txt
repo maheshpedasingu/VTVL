@@ -121,6 +121,7 @@ add_library(vtvl_orbit
   src/orbit/freereturn.cpp
   src/orbit/ephemeris.cpp
   src/orbit/entry.cpp
+  src/orbit/entry_guidance.cpp
 )
 target_link_libraries(vtvl_orbit PUBLIC vtvl_core PRIVATE vtvl_warnings)
 

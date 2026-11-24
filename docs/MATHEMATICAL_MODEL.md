@@ -2523,3 +2523,101 @@ Mutations (four):
 and the fourth, so two tests were added. While writing the
 tests, the heating-constant test also caught 2 sqrt(101325) typed as 317.317 instead of 318.316.
 The constant is now computed.
+
+## 33. Phase 16: entry guidance (decision H6; ENT-02, ENT-V2)
+
+### Guidance law (src/orbit/entry_guidance.hpp)
+
+Bank-angle modulation by a numerical predictor-corrector, every 2 s:
+
+1. **Density estimate.** The ratio of the sensed aerodynamic acceleration (what an accelerometer
+   measures) to the model's at the same state is filtered, K <- K + 0.3 (ratio - K), whenever the
+   sensed deceleration is above 0.05 g. K scales the predictor's density, so it absorbs density
+   and drag errors together. The guidance never sees the true atmosphere or vehicle.
+2. **Predictor.** The rest of the entry is flown to 25 km with the guidance's model at a constant
+   bank magnitude |sigma| and the current sign (load sampling 4 s, rtol 1e-6). The downrange miss
+   is measured Earth-fixed along the great circle from the current position:
+   R (angle(u, end) - angle(u, target)). A prediction that skips out counts as far too long.
+3. **Corrector.** It finds c = cos|sigma| in [-1, 1] with zero predicted miss: a secant search
+   from the last cycle's answer, saturating at an end of the range when the miss doesn't change
+   sign there.
+4. **Limits first.** If the predicted peak deceleration exceeds 0.95 x 10 g, or the predicted peak
+   heat flux exceeds 4 MW/m^2 (placeholder), c is raised by bisection (8 steps) to the smallest
+   value that keeps both. The vehicle lands long rather than exceed a limit.
+5. **Lateral.** psi is the heading error: the azimuth to the target minus the heading of the
+   air-relative velocity, positive to the right. The bank sign is reversed when
+   |psi| > 0.5 + 3.5 (V/V_entry) deg and the lift points away from the target.
+6. **Actuation.** The bank is rate limited to 15 deg/s and held over each 0.5 s step of the truth
+   simulation, so a logged flight can be replayed exactly. A reversal turns through lift up.
+
+The truth is the 3-DoF model of section 32, with its own dispersed density, L/D and ballistic
+coefficient.
+
+### Tuning measured along the way
+
+| Change | Effect |
+| --- | --- |
+| Without the density estimate | air 15 % thinner sent a 2500 km entry 128 km long; air 15 % thicker reached 10.49 g at a short target |
+| With it | K converges to the true ratio (0.850, 1.150) and misses stay under 5 km |
+| Deadband 6/1 deg | worst miss 26 km over nine cases |
+| Deadband 4/0.5 deg (adopted) | worst miss 3.5 km |
+| Deadband 3/0.3 and 2/0.2 deg | worst miss 8 and 12 km: too many reversals |
+| Corrector warm start, predictor sampling 4 s | about 1100 predictions and 1.3 s per entry, without loss of accuracy |
+
+**Reach** from -6.5 deg at 11 km/s, placeholder vehicle, nominal air:
+
+| Target | Result |
+| --- | --- |
+| 1500 km | lands within 8 km |
+| 2000 to 2500 km | lands within 0.3 to 4 km |
+| 3000 km | lands within about 1.3 km |
+| 1300 km | 240 km long: the 9.5 g limit governs |
+| 1100 km | 535 km long: the 9.5 g limit governs |
+
+### ENT-V2 campaign
+
+Dispersions (placeholders, P16), all unknown to the guidance:
+- entry angle -6.5 +- 0.25 deg;
+- density x(1 +- 0.15);
+- L/D and ballistic coefficient x(1 +- 0.05);
+
+all uniform, with one random stream per run. The target is 2500 km downrange.
+
+Results:
+- **30 runs (seed 2026):** all reach the end of entry guidance; miss at most 4.9 km (mean 2.3 km);
+  peak deceleration at most 9.505 g (under the 10 g limit); peak heat flux at most 3.43 MW/m^2
+  (under 4 MW/m^2); heat load 282 to 306 MJ/m^2. The largest misses are the steepest entries,
+  where the limit governs.
+- **The C++ test runs 12:** all reached, miss < 10 km (placeholder acceptance), peak below 10 g,
+  heat flux below 4 MW/m^2, and K matching the true density over ballistic-coefficient ratio.
+
+`vtvl_orbit entry-campaign N SEED` runs any number.
+
+### Verification
+
+C++ (`tests/unit/test_phase16_entry_guidance.cpp`, 5 tests):
+- **Target geometry:** the target lies at the requested ground distance.
+- **Nominal entry:** within 2 km and within the limits; the logged bank respects the rate limit.
+- **Density estimate:** for x0.85 and x1.15 it converges to 1e-3, and the miss stays below 3 km.
+- **Limits before range:** 1100 km is out of reach, so it lands long under 9.55 g; 1500 km with
+  thick air lands.
+- **ENT-V2 campaign:** 12 runs within the acceptance above, deterministic for a seed.
+
+Python (`python/tests/test_orbit.py`, 3 tests):
+- **Replay:** the logged bank angles, re-flown by SciPy with the independent USSA-1976 and the
+  same dispersed density, end within 2 cm and 3e-5 m/s of the C++ flight after 425 s. The peak
+  deceleration agrees to 2e-8, and the rate limit holds.
+- **Campaign command:** dispersed runs, all within the acceptance.
+
+Mutations (four):
+- density estimate off;
+- bank reversal toward the wrong side;
+- limits ignored;
+- no bank rate limit.
+
+**All four are detected by the C++ tests.** Python detects three: the limit logic is not visible
+in a replay.
+
+Limitations: 3-DoF (bank changes instantly within its rate limit, with no attitude dynamics),
+placeholder vehicle and limits, one target geometry (equatorial, eastward). Skip entries are not
+guided (direct entries only); radiative heating is not modelled (H7).
