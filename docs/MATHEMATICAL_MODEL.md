@@ -2507,8 +2507,10 @@ C++ (`tests/unit/test_phase15_entry.cpp`, 9 tests):
 Python (`python/tests/test_orbit.py`, 6 tests):
 - **Independent re-flights:** SciPy re-flies four entries with the independent Python USSA-1976 and
   event location. Outcome, peak g (1e-3), peak heat flux (1e-4) and heat load (2e-3) agree.
-- **Corridor edges** (slow): SciPy brentq root-finding agrees to 4e-7 deg (steep) and 4e-6 deg
-  (shallow).
+- **Corridor edges:** SciPy brentq root-finding agrees to 4e-7 deg (steep) and 4e-6 deg
+  (shallow). The reference integrates the heat load as an extra state and finds peaks on a 0.5 s
+  grid refined by a bounded optimiser, about 0.1 s per entry. A first version sampled every
+  0.01 s and took the full suite from 9 to 25 minutes on Windows.
 - **ENT-01 in the free-return output.**
 
 Mutations (four):

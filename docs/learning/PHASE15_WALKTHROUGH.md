@@ -44,6 +44,6 @@ lunar speed the glowing air radiates heat too, and that isn't included; every re
 ## 5. Check list (please run once)
 
 - `ctest --preset windows-msvc-release`: 9 more tests than before, all passing.
-- `cd python; python -m pytest -q --runslow; cd ..`: 6 more tests (177 in all). The corridor
-  root-finding check takes about 2 minutes.
+- `cd python; python -m pytest -q --runslow; cd ..`: 6 more tests (177 in all), back to about
+  the pre-Phase 15 run time.
 - `corridor 11000` gives about −7.12 to −4.83; the free return says `"accepted": true`.

@@ -267,7 +267,6 @@ def test_cpp_entry_matches_scipy(orbit_exe, fpa, bank):
     assert cpp["heat_load"] == pytest.approx(py["heat_load"], rel=2e-3)  # trapezoid at 0.5 s vs 0.01 s
 
 
-@pytest.mark.slow  # about 2 minutes of SciPy root finding
 def test_cpp_corridor_matches_scipy_root_finding(orbit_exe):
     cpp = orbit.run_cpp(orbit_exe, "corridor", 11000.0)["corridor"]
     steep, shallow = orbit.corridor_edges(11000.0)

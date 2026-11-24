@@ -445,34 +445,47 @@ def entry_density(z: float, upper_air: str = "isothermal") -> float:
     return rho * math.exp(-(z - 86000.0) / (8.31432 * t / (0.0289644 * g)))
 
 
+def _cross(a, b):
+    """3-vector cross product written out: np.cross costs about 50 us per call on short vectors,
+    which dominated the entry reference's run time."""
+    return np.array([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]])
+
+
 def fly_entry(speed: float, fpa_deg: float, bank_deg: float, lift_to_drag: float = 0.3, beta: float = 300.0,
               nose_radius: float = 1.0, upper_air: str = "isothermal", interface: float = 120e3,
               capture: float = 25e3):
     """Constant-bank entry from an equatorial eastward interface state, with SciPy (DOP853) and
-    solve_ivp events for capture and skip-out; peak deceleration and heat flux from the dense
-    output on a 0.01 s grid. Returns a dict like the C++ `vtvl_orbit entry` result."""
-    omega = np.array([0.0, 0.0, OMEGA_EARTH])
+    solve_ivp events for capture and skip-out. The heat load is integrated as a seventh state
+    component; the peak deceleration and heat flux are found on a 0.5 s grid of the dense output
+    and refined by a bounded scalar optimiser. Returns a dict like the C++ `vtvl_orbit entry`."""
+    from scipy.optimize import minimize_scalar
+    w = OMEGA_EARTH
     g = math.radians(fpa_deg)
     sigma = math.radians(bank_deg)
+    cs, ss = math.cos(sigma), math.sin(sigma)
     r0 = np.array([R_EARTH + interface, 0.0, 0.0])
     v0 = speed * np.array([math.sin(g), math.cos(g), 0.0])
 
     def aero(s):
-        r, v = s[:3], s[3:]
+        r, v = s[:3], s[3:6]
         rho = entry_density(geodetic_altitude(r), upper_air)
-        vr = v - np.cross(omega, r)
-        vn = np.linalg.norm(vr)
+        vr = np.array([v[0] + w * r[1], v[1] - w * r[0], v[2]])  # v - omega z x r
+        vn = math.sqrt(vr @ vr)
         if rho <= 0.0:
             return np.zeros(3), rho, vn
         vh = vr / vn
-        up = r / np.linalg.norm(r)
+        up = r / math.sqrt(r @ r)
         l0 = up - (up @ vh) * vh
-        l0 /= np.linalg.norm(l0)
-        lift = math.cos(sigma) * l0 + math.sin(sigma) * np.cross(vh, l0)
+        l0 /= math.sqrt(l0 @ l0)
+        lift = cs * l0 + ss * _cross(vh, l0)
         return 0.5 * rho * vn * vn / beta * (-vh + lift_to_drag * lift), rho, vn
 
+    def heat(rho, vn):
+        return SUTTON_GRAVES * math.sqrt(rho / nose_radius) * vn ** 3 if rho > 0 else 0.0
+
     def rhs(t, s):
-        return np.concatenate([s[3:], acceleration(s[:3], True) + aero(s)[0]])
+        a, rho, vn = aero(s)
+        return np.concatenate([s[3:6], acceleration(s[:3], True) + a, [heat(rho, vn)]])
 
     def captured(t, s):
         return geodetic_altitude(s[:3]) - capture
@@ -482,16 +495,32 @@ def fly_entry(speed: float, fpa_deg: float, bank_deg: float, lift_to_drag: float
         return geodetic_altitude(s[:3]) - interface if t > 1.0 else -1.0
     skipped.terminal, skipped.direction = True, 1.0
 
-    sol = solve_ivp(rhs, (0.0, 3600.0), np.concatenate([r0, v0]), method="DOP853", rtol=1e-10, atol=1e-6,
-                    events=[captured, skipped], dense_output=True)
+    sol = solve_ivp(rhs, (0.0, 3600.0), np.concatenate([r0, v0, [0.0]]), method="DOP853", rtol=1e-10,
+                    atol=1e-6, events=[captured, skipped], dense_output=True)
     outcome = "captured" if sol.t_events[0].size else "skipped out" if sol.t_events[1].size else "time limit"
-    ts = np.arange(0.0, sol.t[-1], 0.01)
-    ys = sol.sol(ts)
-    loads = [aero(ys[:, k]) for k in range(ts.size)]
-    n = np.array([np.linalg.norm(a) / 9.80665 for a, _, _ in loads])
-    q = np.array([SUTTON_GRAVES * math.sqrt(rho / nose_radius) * vn ** 3 if rho > 0 else 0.0 for _, rho, vn in loads])
-    return {"outcome": outcome, "peak_g": float(n.max()), "peak_g_time": float(ts[n.argmax()]),
-            "peak_heat_flux": float(q.max()), "heat_load": float(np.trapezoid(q, ts)), "duration": float(sol.t[-1])}
+    t_end = float(sol.t[-1])
+
+    def g_load(t):
+        return float(np.linalg.norm(aero(sol.sol(t))[0])) / 9.80665
+
+    def q_flux(t):
+        _, rho, vn = aero(sol.sol(t))
+        return heat(rho, vn)
+
+    def peak(f):
+        grid = np.append(np.arange(0.0, t_end, 0.5), t_end)
+        vals = [f(t) for t in grid]
+        k = int(np.argmax(vals))
+        lo, hi = grid[max(k - 1, 0)], grid[min(k + 1, grid.size - 1)]
+        if hi <= lo:
+            return vals[k], float(grid[k])
+        res = minimize_scalar(lambda t: -f(t), bounds=(lo, hi), method="bounded", options={"xatol": 1e-4})
+        return (-res.fun, float(res.x)) if -res.fun > vals[k] else (vals[k], float(grid[k]))
+
+    pg, pg_t = peak(g_load)
+    pq, _ = peak(q_flux)
+    return {"outcome": outcome, "peak_g": pg, "peak_g_time": pg_t, "peak_heat_flux": pq,
+            "heat_load": float(sol.y[6, -1]), "duration": t_end}
 
 
 def corridor_edges(speed: float, **kw):
