@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -265,16 +266,22 @@ int main(int argc, char** argv) {
             std::printf(" \"moon\": \"ANALYTIC (mean elements, not an ephemeris)\", "
                         "\"entry_target\": \"placeholder until the entry corridor (ENT-01)\"}\n");
             if (!csv.empty()) {
-                std::FILE* f = std::fopen(csv.c_str(), "w");
-                if (f == nullptr) {
+                // std::ofstream, not fopen: MSVC flags fopen (C4996) and warnings are errors.
+                std::ofstream f(csv);
+                if (!f) {
                     throw std::runtime_error("cannot write " + csv);
                 }
-                std::fprintf(f, "t_s,x_m,y_m,z_m,vx_mps,vy_mps,vz_mps,moon_x_m,moon_y_m,moon_z_m\n");
+                f << "t_s,x_m,y_m,z_m,vx_mps,vy_mps,vz_mps,moon_x_m,moon_y_m,moon_z_m\n";
+                char line[400];
                 for (const auto& s : fr::trajectory({d.park.r, d.park.v + d.dv}, spec)) {
-                    std::fprintf(f, "%.6f,%.6f,%.6f,%.6f,%.9f,%.9f,%.9f,%.3f,%.3f,%.3f\n", s.t, s.earth.r.x, s.earth.r.y,
-                                 s.earth.r.z, s.earth.v.x, s.earth.v.y, s.earth.v.z, s.moon.x, s.moon.y, s.moon.z);
+                    std::snprintf(line, sizeof line, "%.6f,%.6f,%.6f,%.6f,%.9f,%.9f,%.9f,%.3f,%.3f,%.3f\n", s.t,
+                                  s.earth.r.x, s.earth.r.y, s.earth.r.z, s.earth.v.x, s.earth.v.y, s.earth.v.z,
+                                  s.moon.x, s.moon.y, s.moon.z);
+                    f << line;
                 }
-                std::fclose(f);
+                if (!f) {
+                    throw std::runtime_error("error writing " + csv);
+                }
             }
             return d.converged ? 0 : 1;
         }
