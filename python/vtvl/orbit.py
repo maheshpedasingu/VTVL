@@ -285,6 +285,63 @@ def propagate_g2(r0, v0, epoch_tdb_s: float, t1: float, rtol: float = 1e-12, ato
     return sol.y[:3, -1], sol.y[3:, -1], int(sol.nfev)
 
 
+MOON_RADIUS = 1737.4e3  # IAU WGCCRE lunar reference sphere (Archinal et al. 2018)
+
+
+def geodetic_altitude(r) -> float:
+    """WGS 84 height by Bowring's closed-form latitude followed by one refinement (independent of
+    the C++ fixed-point iteration)."""
+    x, y, z = r
+    a = R_EARTH
+    f = FLATTENING
+    b = a * (1 - f)
+    e2 = f * (2 - f)
+    ep2 = e2 / (1 - e2)
+    p = math.hypot(x, y)
+    th = math.atan2(z * a, p * b)
+    lat = math.atan2(z + ep2 * b * math.sin(th) ** 3, p - e2 * a * math.cos(th) ** 3)
+    for _ in range(3):
+        n = a / math.sqrt(1 - e2 * math.sin(lat) ** 2)
+        lat = math.atan2(z + e2 * n * math.sin(lat), p)
+    n = a / math.sqrt(1 - e2 * math.sin(lat) ** 2)
+    return p / math.cos(lat) - n if abs(math.cos(lat)) > 0.5 else z / math.sin(lat) - n * (1 - e2)
+
+
+def fly_free_return(r0, v0, tli_tdb_s: float, entry_altitude: float = 120e3, days: float = 12.0):
+    """Fly a TLI state under G2 with SciPy (DOP853, rtol 1e-12) and locate, with solve_ivp's own
+    event finder, the closest approach to the Moon and the first downward crossing of the entry
+    altitude after it. Returns (perilune altitude, perilune time, entry fpa deg, entry speed, entry time)."""
+    def rhs(t, s):
+        r = s[:3]
+        rm, _ = moon_state(tli_tdb_s + t)
+        d = r - rm
+        am = -MOON_GM * (d / np.linalg.norm(d) ** 3 + rm / np.linalg.norm(rm) ** 3)
+        return np.concatenate([s[3:], acceleration(r, True) + am])
+
+    def moon_rr(t, s):
+        rm, vm = moon_state(tli_tdb_s + t)
+        return float((s[:3] - rm) @ (s[3:] - vm))
+    moon_rr.direction = 1.0
+
+    def entry(t, s):
+        return geodetic_altitude(s[:3]) - entry_altitude
+    entry.direction = -1.0
+    entry.terminal = True
+
+    sol = solve_ivp(rhs, (0.0, days * 86400), np.concatenate([r0, v0]), method="DOP853", rtol=1e-12,
+                    atol=1e-9, events=[moon_rr, entry])
+    tp = sol.t_events[0][0]
+    sp = sol.y_events[0][0]
+    rm, _ = moon_state(tli_tdb_s + tp)
+    peri_alt = np.linalg.norm(sp[:3] - rm) - MOON_RADIUS
+    entries = [(t, s) for t, s in zip(sol.t_events[1], sol.y_events[1]) if t > tp]
+    if not entries:
+        return peri_alt, tp, None, None, None
+    te, se = entries[0]
+    fpa = math.degrees(math.asin(se[:3] @ se[3:] / (np.linalg.norm(se[:3]) * np.linalg.norm(se[3:]))))
+    return peri_alt, tp, fpa, float(np.linalg.norm(se[3:])), te
+
+
 def run_cpp(exe: Path, mode: str, *args) -> dict:
     """Run the C++ `vtvl_orbit` program; numbers pass as repr so nothing is rounded."""
     cmd = [str(exe), mode] + [a if isinstance(a, str) else repr(float(a)) for a in args]

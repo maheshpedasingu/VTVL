@@ -173,3 +173,41 @@ def test_cpp_g2_matches_scipy(orbit_exe):
     assert np.linalg.norm(np.array(s["r"]) - r) < 1e-2
     assert np.linalg.norm(np.array(s["v"]) - v) < 1e-6
     assert abs(s["evaluations"] - nfev) <= 24
+
+
+# --- Phase 13: P3 free return (TRF-V1, F10) ------------------------------------------------
+
+def test_cpp_free_return_reflown_by_scipy(orbit_exe):
+    # The C++ design, flown again by SciPy with its own event location: same perilune and entry.
+    cpp = orbit.run_cpp(orbit_exe, "freereturn", "2027", "1", "10", "0", "0", "0")
+    assert cpp["converged"] and "ANALYTIC" in cpp["moon"]
+    r0 = np.array(cpp["park"]["r"])
+    v0 = np.array(cpp["park"]["v"]) + np.array(cpp["dv"])
+    assert cpp["tli_tdb_s"] == pytest.approx(orbit.tt_from_utc(2027, 1, 10), abs=1e-6)
+    peri_alt, tp, fpa, speed, te = orbit.fly_free_return(r0, v0, cpp["tli_tdb_s"])
+    # Measured: 0.1 mm, 1e-7 s, 1.5e-6 deg, 1e-7 m/s, 8e-5 s.
+    assert peri_alt == pytest.approx(250e3, abs=1.0)
+    assert tp == pytest.approx(cpp["perilune"]["t_s"], abs=0.01)
+    assert fpa is not None
+    assert fpa == pytest.approx(-6.5, abs=1e-4)
+    assert speed == pytest.approx(cpp["entry"]["speed"], abs=1e-3)
+    assert te == pytest.approx(cpp["entry"]["t_s"], abs=0.01)
+    assert cpp["perilune"]["energy"] > 0 and cpp["perilune"]["bound"] is False
+
+
+def test_free_return_csv_and_plot(orbit_exe, tmp_path):
+    import json
+    import subprocess
+    csv, js, png = tmp_path / "fr.csv", tmp_path / "fr.json", tmp_path / "fr.png"
+    done = subprocess.run([str(orbit_exe), "freereturn", "2027", "1", "10", "0", "0", "0", "--csv", str(csv)],
+                          capture_output=True, text=True, timeout=300, check=True)
+    js.write_text(done.stdout)
+    d = np.genfromtxt(csv, delimiter=",", names=True)
+    summary = json.loads(done.stdout)
+    assert d["t_s"][0] == 0.0
+    assert d["t_s"][-1] == pytest.approx(summary["entry"]["t_s"], abs=1e-3)
+    r_end = np.array([d["x_m"][-1], d["y_m"][-1], d["z_m"][-1]])
+    assert orbit.geodetic_altitude(r_end) == pytest.approx(120e3, abs=100.0)
+    from vtvl import freereturn_plot
+    freereturn_plot.main(str(csv), str(js), str(png))
+    assert png.stat().st_size > 10_000

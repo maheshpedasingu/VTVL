@@ -1,0 +1,95 @@
+// freereturn.hpp - P3 free-return trajectory design (Phase 13; decisions E2, F5; ORB-03, TRF-V1).
+//
+// An impulsive translunar injection (TLI) from a circular parking orbit, designed so that the
+// spacecraft swings past the Moon (unbound flyby) and returns to the Earth's entry interface
+// without another burn. Gravity G2 (Earth with J2, ANALYTIC Moon). Design chain (Part 2, 3.2):
+//   0. Geometry: the parking orbit lies in the Moon's orbital plane at arrival; the TLI point
+//      is 170 deg (in the direction of motion) before the Moon's arrival position.
+//   1. For aim points around the Moon (in its orbital plane, at the target perilune radius),
+//      a Lambert arc (two-body Earth) gives the first guess, then Newton on the TLI dv vector
+//      makes the G2 trajectory pass through the aim point at the arrival time.
+//   2. The aim point whose trajectory returns closest to the target Earth perigee starts a
+//      Newton correction of the dv vector to: perilune altitude, perilune in the Moon's orbital
+//      plane, and the vacuum perigee radius of the return (flown on through the unmodelled
+//      atmosphere), aiming at the perigee that gives the target entry angle on a parabolic
+//      return: r_p = r_EI cos^2(gamma).
+//   3. The perigee target is replaced by the entry flight-path angle (inertial) at the entry
+//      interface altitude: the final design.
+// Newton uses central-difference Jacobians and step halving. Every number is computed; nothing
+// is hand-entered (ORB-03). The entry angle target is an input: its acceptance against the entry
+// corridor (ENT-01) waits for the entry model.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "orbit/propagator.hpp"
+
+namespace vtvl::orbit::freereturn {
+
+// IAU WGCCRE lunar reference sphere (Archinal et al. 2018).
+inline constexpr double kMoonRadius = 1737.4e3;
+
+struct Spec {
+    double tli_tdb_s{0.0};             // TLI instant, TDB seconds since J2000
+    double park_altitude{200e3};       // circular parking orbit (spherical altitude) [m]
+    double flight_time_s{3.0 * 86400}; // first-guess time from TLI to the Moon
+    double perilune_altitude{250e3};   // target, above the lunar reference sphere [m]
+    double entry_fpa_deg{-6.5};        // target, inertial, at the entry interface (placeholder)
+    double entry_altitude{120e3};      // entry interface, geodetic altitude [m]
+    double max_days{14.0};             // give up looking for the return after this long
+    double scan_step_deg{15.0};        // aim-point scan around the Moon
+};
+
+struct Perilune {
+    bool found{false};
+    double t{0.0};               // since TLI [s]
+    double altitude{0.0};        // above kMoonRadius [m]
+    double out_of_plane{0.0};    // perilune offset along the Moon's orbit normal [m]
+    double energy{0.0};          // specific energy relative to the Moon [J/kg] (> 0: flyby)
+    double speed{0.0};           // relative to the Moon [m/s]
+};
+
+struct Entry {
+    bool reached{false};
+    double t{0.0};               // since TLI [s]
+    double fpa_deg{0.0};         // inertial flight-path angle
+    double speed{0.0};           // inertial [m/s]
+    State state;                 // ECI
+};
+
+struct Analysis {
+    bool ok{false};
+    Perilune perilune;
+    double return_perigee_radius{0.0};  // vacuum perigee of the return (atmosphere not modelled)
+    Entry entry;
+    double min_earth_altitude_after_perilune{0.0};
+    std::string error;
+};
+
+// Fly the trajectory that starts with `s0` (ECI, just after the burn) at TLI.
+[[nodiscard]] Analysis analyse(const State& s0, const Spec& spec);
+
+struct Design {
+    bool converged{false};
+    std::string message;
+    State park;            // parking-orbit state at TLI, before the burn (ECI)
+    core::Vec3 dv{};       // TLI impulse (ECI)
+    double aim_angle_deg{0.0};
+    int newton_iterations[3]{0, 0, 0};
+    double park_inclination_deg{0.0};
+    Analysis analysis;
+};
+
+[[nodiscard]] Design design(const Spec& spec);
+
+struct Sample {
+    double t;
+    State earth;      // ECI
+    core::Vec3 moon;  // Moon position, ECI
+};
+
+// The designed trajectory every `step` seconds from TLI to the entry interface (or max_days).
+[[nodiscard]] std::vector<Sample> trajectory(const State& s0, const Spec& spec, double step = 600.0);
+
+}  // namespace vtvl::orbit::freereturn

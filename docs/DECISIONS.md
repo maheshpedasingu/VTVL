@@ -478,3 +478,27 @@ E2, E3, E6 to E8, F5 to F9 and H1 to H8 remain **Proposed**.
 | P12-13 | UT1 approximated by UTC for the Earth rotation angle (error below 0.004 deg) |
 | P12-14 | Analytic Moon = JPL mean ecliptic elements (DE405/LE405 fit, J2000) as a precessing ellipse, ecliptic to equator by 84381.406 arcsec; outputs labelled ANALYTIC; measured error vs Horizons DE441 0.5 to 2.9 deg kept as a bounded regression test |
 | P12-15 | G2 adds the Moon as a point mass with the indirect term (Earth-centred frame); epoch given as TDB seconds; G0/G1 unchanged |
+
+## 2026-11-24 - Expansion decisions E2, F5 (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-24, by explicit choice ("Approve E2 as proposed",
+"Approve F5 as proposed") when asked before the free-return work. **Recorded by:** Claude (AI assistant).
+
+| ID | Approved |
+| --- | --- |
+| E2 | P3 free-return flyby first; P4 lunar orbit later, with propellant loaded in LEO as an explicit, documented assumption sized by the tanker analysis |
+| F5 | First lunar profile: P3 free return, targeting perilune altitude and Earth entry flight-path angle |
+
+E3, E6 to E8, F6 to F9 and H1 to H8 remain **Proposed**.
+
+## 2026-11-24 - Phase 13: free-return design choices (PROPOSED)
+
+**Status: Proposed**, for review. **Recorded by:** Claude (AI assistant).
+
+| ID | Proposed |
+| --- | --- |
+| P13-01 | Impulsive TLI from a 200 km circular parking orbit placed in the Moon's orbital plane (launch-site and parking-orbit constraints are not yet modelled); finite burns come with the engine model |
+| P13-02 | Design chain: Lambert first guess over aim points every 15 deg, then Newton on the dv vector to (perilune altitude, out-of-plane offset, vacuum return perigee), then to (perilune altitude, out-of-plane offset, entry flight-path angle) |
+| P13-03 | Defaults: perilune 250 km above the 1737.4 km lunar reference sphere; entry interface 120 km geodetic; entry angle -6.5 deg inertial as a placeholder until the entry corridor (ENT-01) |
+| P13-04 | Events by the Illinois method on smooth functions (range rate to the Moon, r.v, geodetic altitude) to 1 us; trial trajectories over 20 000 steps per 30-minute piece count as failed |
+| P13-05 | `vtvl_orbit freereturn` command (JSON summary, optional CSV) and `python -m vtvl.freereturn_plot` (inertial and rotating views) |

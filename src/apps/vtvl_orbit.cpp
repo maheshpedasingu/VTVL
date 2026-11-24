@@ -9,6 +9,7 @@
 //   vtvl_orbit cr3bp mu rtol atol x y z vx vy vz t1        (non-dimensional, rotating frame)
 //   vtvl_orbit time YYYY MM DD hh mm ss.s                  (UTC in: TT seconds since J2000, ERA)
 //   vtvl_orbit moon tdb_seconds                            (ANALYTIC Moon, ECI)
+//   vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]
 // propagate models: pointmass (G0), j2 (G1), earthmoon:<epoch TDB seconds since J2000> (G2).
 // SI units, Earth-centred inertial frame, Earth constants of orbit/constants.hpp. Prints one
 // JSON object on stdout with every number written to 17 significant digits, so the Python
@@ -23,6 +24,7 @@
 
 #include "orbit/constants.hpp"
 #include "orbit/cr3bp.hpp"
+#include "orbit/freereturn.hpp"
 #include "orbit/kepler.hpp"
 #include "orbit/moon.hpp"
 #include "orbit/propagator.hpp"
@@ -45,6 +47,7 @@ int usage() {
                  "  vtvl_orbit cr3bp mu rtol atol x y z vx vy vz t1\n"
                  "  vtvl_orbit time YYYY MM DD hh mm ss.s\n"
                  "  vtvl_orbit moon tdb_seconds\n"
+                 "  vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]\n"
                  "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000>\n");
     return 2;
 }
@@ -219,6 +222,61 @@ int main(int argc, char** argv) {
             print_state(s);
             std::printf(", \"model\": \"ANALYTIC (mean elements, not an ephemeris)\"}\n");
             return 0;
+        }
+        if (mode == "freereturn") {
+            std::vector<std::string> args(argv + 2, argv + argc);
+            std::string csv;
+            if (args.size() >= 2 && args[args.size() - 2] == "--csv") {
+                csv = args.back();
+                args.resize(args.size() - 2);
+            }
+            if (args.size() != 6 && args.size() != 8) {
+                return usage();
+            }
+            namespace ts = vtvl::orbit::timescale;
+            namespace fr = vtvl::orbit::freereturn;
+            const ts::UtcDate u{static_cast<int>(num(args[0].c_str())), static_cast<int>(num(args[1].c_str())),
+                                static_cast<int>(num(args[2].c_str())), static_cast<int>(num(args[3].c_str())),
+                                static_cast<int>(num(args[4].c_str())), num(args[5].c_str())};
+            fr::Spec spec;
+            spec.tli_tdb_s = ts::tdb_from_tt(ts::tt_from_utc(u));
+            if (args.size() == 8) {
+                spec.perilune_altitude = num(args[6].c_str());
+                spec.entry_fpa_deg = num(args[7].c_str());
+            }
+            const fr::Design d = fr::design(spec);
+            const auto& a = d.analysis;
+            std::printf("{\"converged\": %s, \"message\": \"%s\", \"tli_utc\": \"%s\", \"tli_tdb_s\": %.17g,\n",
+                        d.converged ? "true" : "false", d.message.c_str(), ts::format_utc(u).c_str(), spec.tli_tdb_s);
+            std::printf(" \"park\": {");
+            print_state(d.park);
+            std::printf(", \"inclination_deg\": %.10g},\n \"dv\": [%.17g, %.17g, %.17g], \"dv_mag\": %.17g,\n",
+                        d.park_inclination_deg, d.dv.x, d.dv.y, d.dv.z, vtvl::core::norm(d.dv));
+            std::printf(" \"aim_angle_deg\": %.6g, \"newton_iterations\": [%d, %d, %d],\n", d.aim_angle_deg,
+                        d.newton_iterations[0], d.newton_iterations[1], d.newton_iterations[2]);
+            std::printf(" \"perilune\": {\"t_s\": %.17g, \"altitude_m\": %.17g, \"out_of_plane_m\": %.17g, "
+                        "\"speed\": %.17g, \"energy\": %.17g, \"bound\": %s},\n",
+                        a.perilune.t, a.perilune.altitude, a.perilune.out_of_plane, a.perilune.speed, a.perilune.energy,
+                        a.perilune.energy < 0.0 ? "true" : "false");
+            std::printf(" \"entry\": {\"reached\": %s, \"t_s\": %.17g, \"fpa_deg\": %.17g, \"speed\": %.17g, "
+                        "\"utc\": \"%s\"},\n",
+                        a.entry.reached ? "true" : "false", a.entry.t, a.entry.fpa_deg, a.entry.speed,
+                        a.entry.reached ? ts::format_utc(ts::utc_from_tt(spec.tli_tdb_s + a.entry.t)).c_str() : "");
+            std::printf(" \"moon\": \"ANALYTIC (mean elements, not an ephemeris)\", "
+                        "\"entry_target\": \"placeholder until the entry corridor (ENT-01)\"}\n");
+            if (!csv.empty()) {
+                std::FILE* f = std::fopen(csv.c_str(), "w");
+                if (f == nullptr) {
+                    throw std::runtime_error("cannot write " + csv);
+                }
+                std::fprintf(f, "t_s,x_m,y_m,z_m,vx_mps,vy_mps,vz_mps,moon_x_m,moon_y_m,moon_z_m\n");
+                for (const auto& s : fr::trajectory({d.park.r, d.park.v + d.dv}, spec)) {
+                    std::fprintf(f, "%.6f,%.6f,%.6f,%.6f,%.9f,%.9f,%.9f,%.3f,%.3f,%.3f\n", s.t, s.earth.r.x, s.earth.r.y,
+                                 s.earth.r.z, s.earth.v.x, s.earth.v.y, s.earth.v.z, s.moon.x, s.moon.y, s.moon.z);
+                }
+                std::fclose(f);
+            }
+            return d.converged ? 0 : 1;
         }
         return usage();
     } catch (const std::exception& e) {

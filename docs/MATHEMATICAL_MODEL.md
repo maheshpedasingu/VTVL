@@ -2199,3 +2199,100 @@ Python (`python/tests/test_orbit.py`, 3 more tests):
 Mutations (seven): obliquity sign; node advancing instead of regressing; indirect term dropped;
 TT - TAI = 32 s; the 2017 leap second missing; velocity without the apsidal rate; a wrong ERA epoch
 value. **All seven are detected by the C++ tests.** Python detects six: it has no ERA reference.
+
+## 30. Phase 13: the P3 free return (decisions E2, F5; ORB-03, TRF-V1)
+
+### Problem
+
+From a 200 km circular parking orbit, one impulsive translunar injection (TLI) dv (3 components)
+is chosen. The spacecraft must then pass the Moon at a target perilune altitude (above the lunar
+reference sphere of 1737.4 km, IAU WGCCRE, Archinal et al. 2018), with the perilune in the Moon's
+orbital plane, and come back to the Earth's entry interface (120 km geodetic) at a target inertial
+flight-path angle, with no other burn. Gravity G2 (section 29): Earth with J2 and the ANALYTIC Moon.
+The defaults are perilune 250 km and entry -6.5 deg. Both are hypothetical inputs. The entry angle
+is a placeholder until the entry corridor of Part 3 exists (ENT-01: a return is accepted only
+inside the corridor, which is not yet computed).
+
+### Analysis of one trajectory
+
+The trajectory is flown in 30-minute pieces. Events are the zeros of smooth functions, found by
+the Illinois method (regula falsi with halving) to 1 us:
+- perilune: the zero of the range rate to the Moon, (r - r_M).(v - v_M), going from - to +;
+- vacuum perigee of the return: the zero of r.v going from - to + (flown through the atmosphere,
+  which is not modelled here);
+- entry interface: the geodetic altitude crossing 120 km downward, searched between the start of
+  the piece and the perigee when the perigee falls inside it.
+
+A return can dip below 120 km and climb out again within one 30-minute piece. This was found during
+the work: five of nine launch dates failed before the fix.
+
+Reported for the perilune: altitude, its offset from the Moon's orbital plane, speed and specific
+energy relative to the Moon, E = v^2/2 - mu_M/r. E > 0 is an unbound flyby (P3 is logged as a
+flyby, never an orbit). Reported for the entry: time, inertial flight-path angle
+gamma = asin(r.v / (|r||v|)) and speed.
+
+### Design (Part 2 section 3.2)
+
+0. Geometry. The parking orbit lies in the Moon's orbital plane at the first-guess arrival time
+   (TLI + 3 days). The TLI point is 170 deg before the Moon's arrival position, in the direction of
+   motion.
+1. Aim points. Points around the Moon in its orbital plane, every 15 deg at the perilune radius. For
+   each, a Lambert arc (two-body Earth, section 28) is the first guess. Newton on the dv vector then
+   makes the G2 trajectory pass through the aim point at the arrival time. The aim point whose
+   trajectory returns closest to the target perigee is kept.
+2. Newton on dv to three targets: perilune altitude, perilune out-of-plane offset = 0, and vacuum
+   return perigee radius = r_EI cos^2(gamma_target). That is the perigee of a parabolic return
+   through the entry interface r_EI at angle gamma: from h = r_EI v cos(gamma) and
+   v^2 = 2 mu / r_EI, r_p = h^2/(2 mu).
+3. Newton on dv with the perigee replaced by the entry flight-path angle itself: the final design.
+
+Newton uses central-difference Jacobians (steps 1e-3, 1e-4 and 1e-5 m/s for stages 1 to 3), a 3x3
+solve and step halving. Residual units are 1000 km for distances and 1 deg for the angle.
+Tolerances are 1e-6 (stages 1 and 2) and 1e-7 (stage 3). A trial trajectory that needs more than
+20 000 integration steps for one piece counts as failed. That happens when it passes through the
+Moon's centre, and Newton then halves its step.
+
+### Results (2027 TLI dates, defaults)
+
+Nine dates from 3 January to 30 May 2027 all converge, in 2 to 5 s each:
+
+| Quantity | Range |
+| --- | --- |
+| TLI dv | 3156 to 3180 m/s |
+| Perilune | 250.0 km after 2.9 to 3.1 days, flyby energy +0.55 to +0.63 km^2/s^2 |
+| Entry | -6.5000 deg at 11.006 to 11.019 km/s, 5.4 to 6.2 days after TLI |
+
+Other targets also converge: perilune 120 km with entry -5.5 deg, and perilune 3000 km with
+entry -7.5 deg. In the rotating Earth–Moon frame the trajectory is the figure eight of a
+circumlunar free return (`python -m vtvl.freereturn_plot`).
+
+### Verification (TRF-V1)
+
+C++ (`tests/unit/test_phase13_freereturn.cpp`, 5 tests):
+- **Targets:** met to 1 m and 1e-6 deg.
+- **Physics:**
+  - the energy is unbound and equals v^2/2 - mu_M/r;
+  - the speed at perilune is above lunar escape speed;
+  - TLI dv is between 3.05 and 3.25 km/s and the entry speed between 10.8 and 11.2 km/s;
+  - perilune comes after 2.5 to 3.5 days and entry after 5 to 7 days;
+  - the parking orbit is circular.
+- **One uninterrupted flight:** a single propagation from TLI to each event lands on the analysis's
+  states (perilune altitude within 1 m, entry altitude within 50 m, angle within 1e-3 deg). A
+  60-second brute-force scan finds nothing closer than the reported perilune.
+- **Computed, not stored:** another date and other targets give another converged design (ORB-03).
+- **Regressions:** an entry crossing inside one piece, and a trajectory without an entry.
+
+Python (`python/tests/test_orbit.py`, 2 tests):
+- **Independent re-flight:** SciPy (DOP853, the independent analytic Moon, Bowring geodetic
+  height, solve_ivp's own event location) re-flies the C++ design. It agrees within 0.1 mm at
+  perilune and 1.5e-6 deg in entry angle; times agree within 1e-7 s and 8e-5 s.
+- **CSV and plot:** the trajectory CSV ends at the entry interface and the plot renders.
+
+Mutations (four):
+- the old entry bug (crossing searched only at the ends of a piece);
+- the flyby energy sign;
+- the entry-angle residual sign;
+- perilune measured from the Moon's centre.
+
+**All four are detected by the C++ tests.** Python detects three; the energy formula is not
+visible to it.
