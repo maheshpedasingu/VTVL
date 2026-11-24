@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import pathlib
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -333,6 +334,87 @@ def fly_free_return(r0, v0, tli_tdb_s: float, entry_altitude: float = 120e3, day
     tp = sol.t_events[0][0]
     sp = sol.y_events[0][0]
     rm, _ = moon_state(tli_tdb_s + tp)
+    peri_alt = np.linalg.norm(sp[:3] - rm) - MOON_RADIUS
+    entries = [(t, s) for t, s in zip(sol.t_events[1], sol.y_events[1]) if t > tp]
+    if not entries:
+        return peri_alt, tp, None, None, None
+    te, se = entries[0]
+    fpa = math.degrees(math.asin(se[:3] @ se[3:] / (np.linalg.norm(se[:3]) * np.linalg.norm(se[3:]))))
+    return peri_alt, tp, fpa, float(np.linalg.norm(se[3:])), te
+
+
+# --- Phase 14: JPL ephemeris tables (F3) and gravity level G3 --------------------------------
+
+EPHEMERIS_DIR = pathlib.Path(__file__).resolve().parents[2] / "data" / "ephemeris"
+MOON_TABLE = EPHEMERIS_DIR / "horizons_moon_geocentric_2026-11_2027-12_2h.txt"
+SUN_TABLE = EPHEMERIS_DIR / "horizons_sun_geocentric_2026-11_2027-12_12h.txt"
+
+
+def sha256_ok(directory: pathlib.Path = EPHEMERIS_DIR) -> dict:
+    """Check every file listed in SHA256SUMS; returns {name: True/False}."""
+    import hashlib
+    out = {}
+    for line in (directory / "SHA256SUMS").read_text().splitlines():
+        digest, name = line.split()
+        out[name] = hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest
+    return out
+
+
+class HorizonsTable:
+    """Independent reader for a Horizons CSV vector table: times from the Julian-date column
+    (a different route from the C++ reader, which uses the calendar column), states in SI, and a
+    SciPy CubicHermiteSpline through positions and velocities."""
+
+    def __init__(self, path):
+        import re
+        from scipy.interpolate import CubicHermiteSpline
+        text = pathlib.Path(path).read_text()
+        head, body = text.split("$$SOE", 1)
+        body = body.split("$$EOE", 1)[0]
+        gm = re.search(r"GM, km\^3/s\^2\s*=\s*([0-9.]+)", head)
+        self.gm = float(gm.group(1)) * 1e9
+        self.source = re.search(r"\{source: (DE\d+)\}", head).group(1)
+        rows = [line.split(",") for line in body.strip().splitlines()]
+        jd = np.array([float(r[0]) for r in rows])
+        self.t = np.round((jd - 2451545.0) * 86400.0 * 1e3) / 1e3  # to the ms the 9 decimals allow
+        xv = np.array([[float(x) for x in r[2:8]] for r in rows]) * 1e3
+        self.r, self.v = xv[:, :3], xv[:, 3:]
+        self._spline = CubicHermiteSpline(self.t, self.r, self.v, axis=0)
+
+    def state(self, tdb_s: float):
+        if not self.t[0] <= tdb_s <= self.t[-1]:
+            raise ValueError("outside the table")
+        return self._spline(tdb_s), self._spline(tdb_s, 1)
+
+
+def fly_free_return_g3(r0, v0, tli_tdb_s: float, moon: "HorizonsTable", sun: "HorizonsTable",
+                       entry_altitude: float = 120e3, days: float = 12.0):
+    """G3 re-flight with SciPy: Earth J2, Moon and Sun from HorizonsTable splines, events by
+    solve_ivp. Returns (perilune altitude, perilune time, entry fpa deg, entry speed, entry time)."""
+    def third(gm, r, rb):
+        d = r - rb
+        return -gm * (d / np.linalg.norm(d) ** 3 + rb / np.linalg.norm(rb) ** 3)
+
+    def rhs(t, s):
+        r = s[:3]
+        rm, _ = moon.state(tli_tdb_s + t)
+        rs, _ = sun.state(tli_tdb_s + t)
+        return np.concatenate([s[3:], acceleration(r, True) + third(moon.gm, r, rm) + third(sun.gm, r, rs)])
+
+    def moon_rr(t, s):
+        rm, vm = moon.state(tli_tdb_s + t)
+        return float((s[:3] - rm) @ (s[3:] - vm))
+    moon_rr.direction = 1.0
+
+    def entry(t, s):
+        return geodetic_altitude(s[:3]) - entry_altitude
+    entry.direction = -1.0
+    entry.terminal = True
+
+    sol = solve_ivp(rhs, (0.0, days * 86400), np.concatenate([r0, v0]), method="DOP853", rtol=1e-12,
+                    atol=1e-9, events=[moon_rr, entry])
+    tp, sp = sol.t_events[0][0], sol.y_events[0][0]
+    rm, _ = moon.state(tli_tdb_s + tp)
     peri_alt = np.linalg.norm(sp[:3] - rm) - MOON_RADIUS
     entries = [(t, s) for t, s in zip(sol.t_events[1], sol.y_events[1]) if t > tp]
     if not entries:

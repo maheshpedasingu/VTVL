@@ -2296,3 +2296,100 @@ Mutations (four):
 
 **All four are detected by the C++ tests.** Python detects three; the energy formula is not
 visible to it.
+
+## 31. Phase 14: the JPL ephemeris and gravity level G3 (decisions F2, F3)
+
+### The tables (F3, second half)
+
+The vendored files are JPL Horizons vector tables of the Moon (every 2 h) and of the Sun (every
+12 h) relative to the Earth's centre. They use ephemeris DE441, the ICRF frame and TDB, and run
+from 2026-11-01 to 2028-01-01. Source, request, GM values and SHA-256 are in
+`data/ephemeris/README.md` and `SHA256SUMS`.
+
+The reader:
+- checks the header: Horizons, a DE ephemeris named, centre Earth (399), ICRF, TDB, KM-S,
+  geometric states;
+- takes each record's time from the calendar column, which is exact as printed. The Julian date
+  is printed to 9 decimals (about 0.1 ms) and must agree with the calendar time to 1 ms;
+- requires a uniform step;
+- takes the body's GM from the header;
+- refuses any time outside the table.
+
+The ICRF and the J2000 axes used elsewhere differ by about 0.02 arcsec (Horizons footer), which
+is negligible here.
+
+Between records the state is a cubic Hermite interpolation of position with velocity:
+
+    p(x) = h00 p_i + h10 h v_i + h01 p_i+1 + h11 h v_i+1,   x = (t - t_i)/h,
+    h00 = 2x^3 - 3x^2 + 1, h10 = x^3 - 2x^2 + x, h01 = -2x^3 + 3x^2, h11 = x^3 - x^2
+
+The velocity is p'(x)/h. Position and velocity are both continuous at the records.
+
+Accuracy is measured by leaving out every other record and predicting it. The error is fourth
+order, so it divides by 16 when the step halves:
+
+| Body | Double-step error | At the table step |
+| --- | --- | --- |
+| Moon | 3.9 m (4 h) | about 0.25 m |
+| Sun | 91 m (24 h) | about 6 m of 1.5e11 m |
+
+### Gravity level G3 (F2)
+
+    a = a_G1(r) + sum over b in {Moon, Sun} of  -mu_b [ (r - r_b)/|r - r_b|^3 + r_b/|r_b|^3 ]
+
+Here r_b comes from the tables at TDB = epoch + t, and mu_b from their headers. At GEO the Sun's
+tide is about 3.5e-6 m/s^2, roughly half the Moon's. The free-return designer takes G3 when it is
+given both tables (`--g3`), and every result says which level it used.
+
+### What it changes
+
+**GRAV-V2 over the whole table.** The ANALYTIC Moon (section 29), compared with DE441 hourly for
+14 months, is off by up to 24 809 km in position, 3.90 deg in direction and 7310 km in distance.
+The three-date check of section 29 had seen at most 2.9 deg.
+
+**The free return of section 30 (TLI 2027-01-10 00:00 UTC) in G3:**
+
+| Quantity | G3 result | Change from G2 |
+| --- | --- | --- |
+| TLI dv | 3158.635 m/s | +0.95 m/s |
+| Perilune | 250.000 km | 48 min later |
+| Entry | -6.5000 deg at 11.018 km/s | 1.7 h later |
+
+**The G2 design flown in G3:** its perilune altitude is -946 km, so it **hits the Moon**. The
+analytic Moon finds the shape of a design; only the ephemeris can fly one.
+
+### Verification
+
+C++ (`tests/unit/test_phase14_ephemeris.cpp`, 7 tests):
+- **Headers and data:** the tables load with the expected headers, GM values, record counts,
+  steps and span.
+- **Independent queries:** the table agrees with two separate Horizons queries (1 mm and 1 m).
+- **Interpolation:** exact at the records; leave-one-out bounds as above; the velocity is the
+  derivative of the position and is continuous across a record.
+- **Refusals:** times outside the table, a missing file, a wrong frame, a wrong centre, a calendar
+  date that disagrees with its Julian date, and a truncated data block.
+- **GRAV-V2:** the full-span bound above.
+- **G3 gravity:** the Sun's term equals its tidal approximation to 1e-3; G3 uses the ephemeris
+  Moon; G3 without tables is refused.
+- **Free return:** the G3 design closes; the G2 burn is within 5 m/s of it; the G2 design flown
+  in G3 has a negative perilune altitude.
+
+Python (`python/tests/test_orbit.py`, 3 tests):
+- **Hashes:** the SHA-256 of both tables matches `SHA256SUMS` (F3).
+- **Independent reader:** times from the Julian-date column and a SciPy CubicHermiteSpline agree
+  with the C++ reader to 7e-8 m over 50 samples.
+- **SciPy G3 re-flight:** of the C++ G3 design, within 0.06 mm at perilune and 1.4e-6 deg in entry
+  angle.
+
+Mutations (five):
+- the Sun left out of G3;
+- Hermite without the step factor;
+- GM read in the wrong unit;
+- the frame check removed;
+- times taken from the rounded Julian dates.
+
+**All five are detected by the C++ tests.** Python detects four; the frame check is only
+exercised in C++.
+
+Not yet: GRAV-V3, G3 against a published spacecraft trajectory segment. It needs public
+spacecraft data and comes later.

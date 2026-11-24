@@ -211,3 +211,44 @@ def test_free_return_csv_and_plot(orbit_exe, tmp_path):
     from vtvl import freereturn_plot
     freereturn_plot.main(str(csv), str(js), str(png))
     assert png.stat().st_size > 10_000
+
+
+# --- Phase 14: JPL ephemeris and G3 (F3, F10) -------------------------------------------------
+
+def test_vendored_ephemeris_hashes_match():
+    # F3: the vendored tables are exactly the files recorded in SHA256SUMS.
+    result = orbit.sha256_ok()
+    assert set(result) == {orbit.MOON_TABLE.name, orbit.SUN_TABLE.name}
+    assert all(result.values()), result
+
+
+def test_cpp_ephemeris_matches_scipy_spline(orbit_exe):
+    import random
+    rng = random.Random(14)
+    for path in (orbit.MOON_TABLE, orbit.SUN_TABLE):
+        table = orbit.HorizonsTable(path)
+        assert table.source == "DE441"
+        for _ in range(8):
+            t = rng.uniform(table.t[0], table.t[-1])
+            cpp = orbit.run_cpp(orbit_exe, "ephemeris", str(path), t)
+            r, v = table.state(t)
+            assert cpp["source"] == "DE441" and cpp["gm"] == pytest.approx(table.gm, rel=1e-15)
+            # Python times from the Julian dates (rounded to the ms), C++ times from the calendar
+            # column; measured agreement 7e-8 m over 50 Moon samples.
+            assert np.linalg.norm(np.array(cpp["r"]) - r) < 1e-3
+            assert np.linalg.norm(np.array(cpp["v"]) - v) < 1e-8
+
+
+def test_cpp_g3_free_return_reflown_by_scipy(orbit_exe):
+    moon, sun = orbit.HorizonsTable(orbit.MOON_TABLE), orbit.HorizonsTable(orbit.SUN_TABLE)
+    cpp = orbit.run_cpp(orbit_exe, "freereturn", "2027", "1", "10", "0", "0", "0",
+                        "--g3", str(orbit.MOON_TABLE), str(orbit.SUN_TABLE))
+    assert cpp["converged"] and cpp["gravity"] == "G3" and "DE441" in cpp["moon"]
+    r0 = np.array(cpp["park"]["r"])
+    v0 = np.array(cpp["park"]["v"]) + np.array(cpp["dv"])
+    peri_alt, tp, fpa, speed, te = orbit.fly_free_return_g3(r0, v0, cpp["tli_tdb_s"], moon, sun)
+    # Measured: 0.06 mm, 3e-7 s, 1.4e-6 deg, 8e-5 s.
+    assert peri_alt == pytest.approx(250e3, abs=1.0)
+    assert tp == pytest.approx(cpp["perilune"]["t_s"], abs=0.01)
+    assert fpa == pytest.approx(-6.5, abs=1e-4)
+    assert te == pytest.approx(cpp["entry"]["t_s"], abs=0.01)

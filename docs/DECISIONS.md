@@ -502,3 +502,17 @@ E3, E6 to E8, F6 to F9 and H1 to H8 remain **Proposed**.
 | P13-03 | Defaults: perilune 250 km above the 1737.4 km lunar reference sphere; entry interface 120 km geodetic; entry angle -6.5 deg inertial as a placeholder until the entry corridor (ENT-01) |
 | P13-04 | Events by the Illinois method on smooth functions (range rate to the Moon, r.v, geodetic altitude) to 1 us; trial trajectories over 20 000 steps per 30-minute piece count as failed |
 | P13-05 | `vtvl_orbit freereturn` command (JSON summary, optional CSV) and `python -m vtvl.freereturn_plot` (inertial and rotating views) |
+
+## 2026-11-24 - Phase 14: JPL ephemeris tables and G3 implementation choices (PROPOSED)
+
+Completes F3 (approved): the JPL ephemeris is vendored with source and hash. **Status of the
+choices below: Proposed**, for review. **Recorded by:** Claude (AI assistant).
+
+| ID | Proposed |
+| --- | --- |
+| P14-01 | Ephemeris = JPL Horizons vector tables (DE441), Moon every 2 h and Sun every 12 h, geocentric ICRF TDB, 2026-11-01 to 2028-01-01, downloaded by the user, SHA-256 a2ce81da...27bd (Moon) and b65660a7...c621 (Sun) in data/ephemeris/SHA256SUMS; a new period or download is a new file and a new entry |
+| P14-02 | Cubic Hermite interpolation of position with velocity; no extrapolation outside the table |
+| P14-03 | Record times from the calendar column (exact); the 9-decimal Julian date must agree to 1 ms |
+| P14-04 | GM of the Moon and Sun read from the table headers (4902.800066 and 132712440041.93938 km^3/s^2); G2 keeps 4.9028e12 m^3/s^2 for the Moon |
+| P14-05 | G3 = G1 + Moon + Sun in the indirect form; ICRF used as J2000 axes (0.02 arcsec apart) |
+| P14-06 | `.gitattributes` stores data/ephemeris byte for byte (no line-ending conversion) |

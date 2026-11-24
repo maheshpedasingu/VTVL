@@ -119,6 +119,7 @@ add_library(vtvl_orbit
   src/orbit/time.cpp
   src/orbit/moon.cpp
   src/orbit/freereturn.cpp
+  src/orbit/ephemeris.cpp
 )
 target_link_libraries(vtvl_orbit PUBLIC vtvl_core PRIVATE vtvl_warnings)
 

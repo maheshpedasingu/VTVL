@@ -2,3 +2,6 @@
 *.ps1 text eol=crlf
 *.bat text eol=crlf
 *.png binary
+# Vendored JPL ephemeris tables: byte for byte (their SHA-256 is recorded in data/ephemeris/SHA256SUMS)
+data/ephemeris/*.txt -text
+data/ephemeris/SHA256SUMS -text

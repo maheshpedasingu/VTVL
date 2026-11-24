@@ -8,6 +8,8 @@
 //   G2 G1 + Moon:   a += -mu_M [ (r - r_M)/|r - r_M|^3 + r_M/|r_M|^3 ]
 //                   (direct pull, minus the pull on the Earth, since the frame is Earth-centred);
 //                   r_M from the ANALYTIC Moon (moon.hpp) at TDB = epoch_tdb_s + t.
+//   G3 G1 + Moon + Sun, both from tabulated JPL ephemerides (ephemeris.hpp), same indirect
+//                   form for each body; GM of each from its ephemeris header.
 // integrated with DOP853 (dop853.hpp). Coast only: no thrust, no drag yet.
 #pragma once
 
@@ -17,11 +19,12 @@
 #include "orbit/constants.hpp"
 #include "orbit/dop853.hpp"
 #include "orbit/elements.hpp"
+#include "orbit/ephemeris.hpp"
 #include "orbit/moon.hpp"
 
 namespace vtvl::orbit {
 
-enum class Gravity { PointMass, J2, EarthMoon };
+enum class Gravity { PointMass, J2, EarthMoon, EarthMoonSun };
 
 struct GravityModel {
     Gravity kind{Gravity::J2};
@@ -32,7 +35,16 @@ struct GravityModel {
     moon::MeanOrbit moon{};
     double moon_gm{moon::kGm};
     double epoch_tdb_s{0.0};
+    // G3 only: tabulated Moon and Sun (not owned; must outlive the model). Their GMs come from
+    // the ephemeris headers (moon_gm is ignored for G3).
+    const Ephemeris* moon_ephemeris{nullptr};
+    const Ephemeris* sun_ephemeris{nullptr};
 };
+
+// The Moon's state relative to the Earth that a model uses at propagation time t: the analytic
+// Moon for G0 to G2, the ephemeris for G3.
+[[nodiscard]] State moon_state(const GravityModel& g, double t);
+[[nodiscard]] double moon_gm(const GravityModel& g);
 
 // t: propagation time [s] (used by G2 for the Moon's position).
 [[nodiscard]] core::Vec3 gravity_acceleration(const GravityModel& g, const core::Vec3& r, double t = 0.0);

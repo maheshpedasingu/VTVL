@@ -10,6 +10,8 @@
 //   vtvl_orbit time YYYY MM DD hh mm ss.s                  (UTC in: TT seconds since J2000, ERA)
 //   vtvl_orbit moon tdb_seconds                            (ANALYTIC Moon, ECI)
 //   vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]
+//                         [--g3 MOON_FILE SUN_FILE]     (G3: JPL Moon and Sun; default G2)
+//   vtvl_orbit ephemeris FILE tdb_seconds                 (interpolated state from a Horizons table)
 // propagate models: pointmass (G0), j2 (G1), earthmoon:<epoch TDB seconds since J2000> (G2).
 // SI units, Earth-centred inertial frame, Earth constants of orbit/constants.hpp. Prints one
 // JSON object on stdout with every number written to 17 significant digits, so the Python
@@ -19,12 +21,14 @@
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "orbit/constants.hpp"
 #include "orbit/cr3bp.hpp"
+#include "orbit/ephemeris.hpp"
 #include "orbit/freereturn.hpp"
 #include "orbit/kepler.hpp"
 #include "orbit/moon.hpp"
@@ -49,6 +53,8 @@ int usage() {
                  "  vtvl_orbit time YYYY MM DD hh mm ss.s\n"
                  "  vtvl_orbit moon tdb_seconds\n"
                  "  vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]\n"
+                 "                        [--g3 MOON_FILE SUN_FILE]\n"
+                 "  vtvl_orbit ephemeris FILE tdb_seconds\n"
                  "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000>\n");
     return 2;
 }
@@ -214,6 +220,19 @@ int main(int argc, char** argv) {
                         ts::earth_rotation_angle(u));
             return 0;
         }
+        if (mode == "ephemeris") {
+            if (argc != 4) {
+                return usage();
+            }
+            const auto e = vtvl::orbit::Ephemeris::load(argv[2]);
+            const auto s = e.state(num(argv[3]));
+            std::printf("{");
+            print_state(s);
+            std::printf(", \"target\": \"%s\", \"source\": \"%s\", \"gm\": %.17g, \"start\": %.17g, \"end\": %.17g, "
+                        "\"step\": %.17g, \"records\": %zu}\n",
+                        e.target().c_str(), e.source().c_str(), e.gm(), e.start(), e.end(), e.step(), e.size());
+            return 0;
+        }
         if (mode == "moon") {
             if (argc != 3) {
                 return usage();
@@ -225,11 +244,17 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (mode == "freereturn") {
-            std::vector<std::string> args(argv + 2, argv + argc);
-            std::string csv;
-            if (args.size() >= 2 && args[args.size() - 2] == "--csv") {
-                csv = args.back();
-                args.resize(args.size() - 2);
+            std::vector<std::string> raw(argv + 2, argv + argc), args;
+            std::string csv, moon_file, sun_file;
+            for (std::size_t k = 0; k < raw.size(); ++k) {
+                if (raw[k] == "--csv" && k + 1 < raw.size()) {
+                    csv = raw[++k];
+                } else if (raw[k] == "--g3" && k + 2 < raw.size()) {
+                    moon_file = raw[++k];
+                    sun_file = raw[++k];
+                } else {
+                    args.push_back(raw[k]);
+                }
             }
             if (args.size() != 6 && args.size() != 8) {
                 return usage();
@@ -241,6 +266,13 @@ int main(int argc, char** argv) {
                                 static_cast<int>(num(args[4].c_str())), num(args[5].c_str())};
             fr::Spec spec;
             spec.tli_tdb_s = ts::tdb_from_tt(ts::tt_from_utc(u));
+            std::optional<vtvl::orbit::Ephemeris> moon_eph, sun_eph;
+            if (!moon_file.empty()) {
+                moon_eph = vtvl::orbit::Ephemeris::load(moon_file);
+                sun_eph = vtvl::orbit::Ephemeris::load(sun_file);
+                spec.moon_ephemeris = &*moon_eph;
+                spec.sun_ephemeris = &*sun_eph;
+            }
             if (args.size() == 8) {
                 spec.perilune_altitude = num(args[6].c_str());
                 spec.entry_fpa_deg = num(args[7].c_str());
@@ -263,8 +295,13 @@ int main(int argc, char** argv) {
                         "\"utc\": \"%s\"},\n",
                         a.entry.reached ? "true" : "false", a.entry.t, a.entry.fpa_deg, a.entry.speed,
                         a.entry.reached ? ts::format_utc(ts::utc_from_tt(spec.tli_tdb_s + a.entry.t)).c_str() : "");
-            std::printf(" \"moon\": \"ANALYTIC (mean elements, not an ephemeris)\", "
-                        "\"entry_target\": \"placeholder until the entry corridor (ENT-01)\"}\n");
+            if (moon_eph) {
+                std::printf(" \"gravity\": \"G3\", \"moon\": \"JPL %s (Horizons table)\", \"sun\": \"JPL %s (Horizons table)\", ",
+                            moon_eph->source().c_str(), sun_eph->source().c_str());
+            } else {
+                std::printf(" \"gravity\": \"G2\", \"moon\": \"ANALYTIC (mean elements, not an ephemeris)\", ");
+            }
+            std::printf("\"entry_target\": \"placeholder until the entry corridor (ENT-01)\"}\n");
             if (!csv.empty()) {
                 // std::ofstream, not fopen: MSVC flags fopen (C4996) and warnings are errors.
                 std::ofstream f(csv);

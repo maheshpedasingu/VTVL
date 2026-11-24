@@ -39,6 +39,9 @@ struct Spec {
     double entry_altitude{120e3};      // entry interface, geodetic altitude [m]
     double max_days{14.0};             // give up looking for the return after this long
     double scan_step_deg{15.0};        // aim-point scan around the Moon
+    // Gravity G3 when both are given (JPL Moon and Sun), else G2 (ANALYTIC Moon).
+    const Ephemeris* moon_ephemeris{nullptr};
+    const Ephemeris* sun_ephemeris{nullptr};
 };
 
 struct Perilune {

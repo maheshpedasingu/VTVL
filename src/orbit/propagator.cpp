@@ -7,20 +7,49 @@
 
 namespace vtvl::orbit {
 
+State moon_state(const GravityModel& g, double t) {
+    if (g.kind == Gravity::EarthMoonSun) {
+        if (g.moon_ephemeris == nullptr) {
+            throw std::invalid_argument("G3 needs a Moon ephemeris");
+        }
+        return g.moon_ephemeris->state(g.epoch_tdb_s + t);
+    }
+    return moon::state(g.epoch_tdb_s + t, g.moon);
+}
+
+double moon_gm(const GravityModel& g) {
+    return g.kind == Gravity::EarthMoonSun && g.moon_ephemeris != nullptr ? g.moon_ephemeris->gm() : g.moon_gm;
+}
+
+namespace {
+
+// Third body of gravitational parameter gm at r_b (Earth-centred): direct pull on the
+// spacecraft minus its pull on the Earth.
+core::Vec3 third_body(double gm, const core::Vec3& r, const core::Vec3& rb) {
+    const core::Vec3 d = r - rb;
+    const double dn = core::norm(d), rbn = core::norm(rb);
+    return -gm * (d / (dn * dn * dn) + rb / (rbn * rbn * rbn));
+}
+
+}  // namespace
+
 core::Vec3 gravity_acceleration(const GravityModel& g, const core::Vec3& r, double t) {
     const double r2 = core::dot(r, r);
     const double rn = std::sqrt(r2);
     core::Vec3 a = (-g.mu / (r2 * rn)) * r;
-    if (g.kind == Gravity::J2 || g.kind == Gravity::EarthMoon) {
+    if (g.kind != Gravity::PointMass) {
         const double z2 = r.z * r.z / r2;
         const double k = -1.5 * g.j2 * g.mu * g.radius * g.radius / (r2 * r2 * rn);
         a += core::Vec3{k * r.x * (1.0 - 5.0 * z2), k * r.y * (1.0 - 5.0 * z2), k * r.z * (3.0 - 5.0 * z2)};
     }
     if (g.kind == Gravity::EarthMoon) {
-        const core::Vec3 rm = moon::position(g.epoch_tdb_s + t, g.moon);
-        const core::Vec3 d = r - rm;
-        const double dn = core::norm(d), rmn = core::norm(rm);
-        a -= g.moon_gm * (d / (dn * dn * dn) + rm / (rmn * rmn * rmn));
+        a += third_body(g.moon_gm, r, moon::position(g.epoch_tdb_s + t, g.moon));
+    } else if (g.kind == Gravity::EarthMoonSun) {
+        if (g.moon_ephemeris == nullptr || g.sun_ephemeris == nullptr) {
+            throw std::invalid_argument("G3 needs Moon and Sun ephemerides");
+        }
+        a += third_body(g.moon_ephemeris->gm(), r, g.moon_ephemeris->position(g.epoch_tdb_s + t));
+        a += third_body(g.sun_ephemeris->gm(), r, g.sun_ephemeris->position(g.epoch_tdb_s + t));
     }
     return a;
 }

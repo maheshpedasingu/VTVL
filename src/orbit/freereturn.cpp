@@ -17,10 +17,12 @@ namespace {
 constexpr double kDeg = std::numbers::pi / 180.0;
 constexpr double kSample = 1800.0;  // coarse sampling of the trajectory [s]
 
-GravityModel g2(const Spec& s) {
+GravityModel g2(const Spec& s) {  // G2, or G3 when the spec carries both ephemerides
     GravityModel g;
-    g.kind = Gravity::EarthMoon;
+    g.kind = s.moon_ephemeris != nullptr && s.sun_ephemeris != nullptr ? Gravity::EarthMoonSun : Gravity::EarthMoon;
     g.epoch_tdb_s = s.tli_tdb_s;
+    g.moon_ephemeris = s.moon_ephemeris;
+    g.sun_ephemeris = s.sun_ephemeris;
     return g;
 }
 
@@ -41,7 +43,7 @@ State fly(const State& s, double t0, double t1, const GravityModel& g) {
 }
 
 double moon_range_rate(const State& s, double t, const GravityModel& g) {  // (r - rM).(v - vM)
-    const State m = moon::state(g.epoch_tdb_s + t, g.moon);
+    const State m = moon_state(g, t);
     return core::dot(s.r - m.r, s.v - m.v);
 }
 
@@ -102,7 +104,7 @@ Analysis analyse(const State& s0, const Spec& spec) {
                     const double tp = root(t, t_next, rr_prev, rr,
                                            [&](double m) { return moon_range_rate(fly(s, t, m, g), m, g); });
                     const State sp = fly(s, t, tp, g);
-                    const State mp = moon::state(g.epoch_tdb_s + tp, g.moon);
+                    const State mp = moon_state(g, tp);
                     const core::Vec3 d = sp.r - mp.r, w = sp.v - mp.v;
                     const core::Vec3 hn = core::normalized(core::cross(mp.r, mp.v));
                     out.perilune.found = true;
@@ -110,7 +112,7 @@ Analysis analyse(const State& s0, const Spec& spec) {
                     out.perilune.altitude = core::norm(d) - kMoonRadius;
                     out.perilune.out_of_plane = core::dot(d, hn);
                     out.perilune.speed = core::norm(w);
-                    out.perilune.energy = 0.5 * core::dot(w, w) - g.moon_gm / core::norm(d);
+                    out.perilune.energy = 0.5 * core::dot(w, w) - moon_gm(g) / core::norm(d);
                     past_perilune = true;
                 }
                 rr_prev = rr;
@@ -238,7 +240,7 @@ Design design(const Spec& spec) {
     const double r_park = earth::kRadius + spec.park_altitude;
 
     // 0. Geometry from the Moon at the first-guess arrival time.
-    const State ma = moon::state(spec.tli_tdb_s + spec.flight_time_s, g.moon);
+    const State ma = moon_state(g, spec.flight_time_s);
     const core::Vec3 hn = core::normalized(core::cross(ma.r, ma.v));
     const core::Vec3 uh = core::normalized(ma.r);
     const core::Vec3 wh = core::cross(hn, uh);
@@ -344,12 +346,12 @@ std::vector<Sample> trajectory(const State& s0, const Spec& spec, double step) {
     std::vector<Sample> out;
     State s = s0;
     double t = 0.0;
-    out.push_back({t, s, moon::position(g.epoch_tdb_s, g.moon)});
+    out.push_back({t, s, moon_state(g, 0.0).r});
     while (t < t_end) {
         const double tn = std::min(t + step, t_end);
         s = fly(s, t, tn, g);
         t = tn;
-        out.push_back({t, s, moon::position(g.epoch_tdb_s + t, g.moon)});
+        out.push_back({t, s, moon_state(g, t).r});
     }
     return out;
 }
