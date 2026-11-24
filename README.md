@@ -110,6 +110,17 @@ python -m pytest                  # quick: skips the long statistical campaigns 
 python -m pytest --runslow        # everything, as CI runs it (several minutes on a laptop)
 ```
 
+The Python tests call the C++ programs (`vtvl_sim`, `vtvl_fsw`, `vtvl_orbit`,
+`vtvl_core_crosscheck`), so build first. A test that needs a program **fails** if it is missing,
+or if it is older than any of its sources (a failed build leaves the old program behind). Two
+switches allow it on purpose:
+
+| Variable | Effect |
+| --- | --- |
+| `VTVL_ALLOW_MISSING_PROGRAMS=1` | skip, with the reason, instead of failing when a program is missing (Python-only work) |
+| `VTVL_ALLOW_STALE_PROGRAMS=1` | run against a program older than its sources |
+| `VTVL_SIM_EXE`, `VTVL_ORBIT_EXE`, `VTVL_CROSSCHECK_EXE` | use a program at this path instead of `build\...` |
+
 ## Layout
 
 ```

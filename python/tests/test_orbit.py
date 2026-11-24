@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from vtvl import orbit
-from conftest import find_exe
+from conftest import require_exe
 
 LEO = orbit.Elements(orbit.R_EARTH + 400e3, 0.0005, math.radians(51.6), 0.3, 0.2, 0.0)
 GTO = orbit.Elements(24_396e3, 0.7306, math.radians(28.5), 1.0, 3.0, 0.5)
@@ -16,9 +16,7 @@ HYP = orbit.Elements(-30_000e3, 1.4, math.radians(10), 2.0, 1.0, -1.0)
 
 @pytest.fixture(scope="module")
 def orbit_exe():
-    exe = find_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
-    if exe is None:
-        pytest.skip("vtvl_orbit not built")
+    exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
     return exe
 
 

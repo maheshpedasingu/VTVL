@@ -12,7 +12,7 @@ import subprocess
 
 import pytest
 
-from conftest import find_exe
+from conftest import require_exe
 
 MASK = (1 << 64) - 1
 
@@ -52,9 +52,7 @@ class Xoshiro256ss:
 
 @pytest.fixture(scope="module")
 def rows():
-    exe = find_exe("vtvl_core_crosscheck", "VTVL_CROSSCHECK_EXE")
-    if exe is None:
-        pytest.skip("vtvl_core_crosscheck not built; set VTVL_CROSSCHECK_EXE")
+    exe = require_exe("vtvl_core_crosscheck", "VTVL_CROSSCHECK_EXE")
     out = subprocess.run([str(exe), "--rng"], check=True, capture_output=True, text=True).stdout
     return list(csv.DictReader(io.StringIO(out)))
 

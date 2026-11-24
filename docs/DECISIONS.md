@@ -516,3 +516,15 @@ choices below: Proposed**, for review. **Recorded by:** Claude (AI assistant).
 | P14-04 | GM of the Moon and Sun read from the table headers (4902.800066 and 132712440041.93938 km^3/s^2); G2 keeps 4.9028e12 m^3/s^2 for the Moon |
 | P14-05 | G3 = G1 + Moon + Sun in the indirect form; ICRF used as J2000 axes (0.02 arcsec apart) |
 | P14-06 | `.gitattributes` stores data/ephemeris byte for byte (no line-ending conversion) |
+
+## 2026-11-24 - Hardening: tests fail on missing or stale C++ programs (PROPOSED)
+
+**Status: Proposed**, for review. **Recorded by:** Claude (AI assistant).
+Context: in Phase 13, `vtvl_orbit` failed to compile on MSVC, and 13 Python cross-checks were
+skipped quietly ("s") instead of failing.
+
+| ID | Proposed |
+| --- | --- |
+| H-T1 | A Python test that needs a C++ program fails when the program is missing; `VTVL_ALLOW_MISSING_PROGRAMS=1` skips instead, with the reason shown |
+| H-T2 | A Python test also fails when the program is older than any file in the source folders it is built from (2 s tolerance), since a failed build without `--clean-first` leaves the old program in place; `VTVL_ALLOW_STALE_PROGRAMS=1` turns this off |
+| H-T3 | The long statistical campaigns keep their size: the run time (about 7 to 9 minutes with `--runslow`) is theirs, and shortening them would weaken what they verify. Running tests in parallel (pytest-xdist) is an option for the user's machine, not adopted here |
