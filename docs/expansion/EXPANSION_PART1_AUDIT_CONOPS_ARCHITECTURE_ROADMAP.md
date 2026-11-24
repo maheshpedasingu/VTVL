@@ -113,7 +113,11 @@ hypothetical vacuum Isp of 375 s:
 | Profile | dv beyond LEO | Mass ratio | Propellant in LEO, dry 60 t | dry 100 t | dry 150 t |
 | --- | --- | --- | --- | --- | --- |
 | P3 free-return flyby | 3.3 km/s | 2.45 | 87 t | 145 t | 218 t |
-| P4 lunar orbit and return | 5.0 km/s | 3.92 | 175 t | 292 t | 437 t |
+| P4 lunar orbit and return | 5.0 km/s | 3.89 | 174 t | 289 t | 434 t |
+
+*Correction 2026-11-24 (Phase 17): the P4 row first read 3.92 / 175 t / 292 t / 437 t. The exact
+values are exp(5000 / (375 x 9.80665)) = 3.8947 and 173.7 / 289.5 / 434.2 t; the sizing tool's
+test (`python/tests/test_sizing.py`) found the difference. The conclusions are unchanged.*
 
 A fully reusable spacecraft reaches orbit with little propellant left, because its own dry mass
 and heat shield must climb with it. A flyby is within reach of a single launch; a lunar orbit and
