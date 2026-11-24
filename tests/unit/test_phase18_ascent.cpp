@@ -1,4 +1,5 @@
-// Phase 18: ascent of the sized vehicle to orbit (decisions E3, S-06, S-07, P17-01, P18).
+// Phase 18 (revised 18b): ascent of the sized vehicle to orbit (decisions E3, S-06, S-07, P17-01,
+// P18-01 to P18-11). Minimum throttle, separation and ignition values are UNRESOLVED placeholders.
 // Drag is a LABELLED PLACEHOLDER (S-07). The vehicle masses are read from the generated file
 // config/vehicles/expansion_sized.toml (P17-04), so these tests follow the sizing tool.
 #include <gtest/gtest.h>
@@ -6,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <sstream>
@@ -113,15 +115,19 @@ TEST(Phase18Ascent, PhasesEndExactlyOnTheirEvents) {
     EXPECT_LT(0.0, f.t_vertical);
     EXPECT_LT(f.t_vertical, f.t_pitchover);
     EXPECT_LT(f.t_pitchover, f.t_burnout);
+    // Nominal: separation at MECO, ignition at the planned time (its conditions already hold).
+    EXPECT_TRUE(f.t_separation == f.t_burnout);
     EXPECT_NEAR(f.t_ignition - f.t_burnout, m.staging_coast, 1e-12);
-    // Burnout: the booster has its dry mass and its return reserve left.
+    EXPECT_TRUE(f.t_ignition == f.t_planned_ignition);
+    // MECO: the booster has its dry mass and its return reserve left.
     EXPECT_NEAR(f.y_burnout[6], v.booster.dry + v.booster.reserve + v.ship_stack(), 1e-4);
     EXPECT_TRUE(f.y_ignition[6] == v.ship_stack());  // the booster separated; nothing burned in the coast
+    EXPECT_TRUE(f.y_booster_ignition[6] == v.booster_empty());
     // The logged samples at the end of the vertical rise and of the pitch-over.
     bool seen_vertical = false;
     for (const auto& s : f.log) {
         if (s.phase == as::Phase::Vertical && s.t == f.t_vertical) {
-            EXPECT_NEAR(s.air_speed, m.vertical_speed, 1e-6);
+            EXPECT_NEAR(s.air_speed, m.pitchover_speed, 1e-6);
             seen_vertical = true;
         }
     }
@@ -214,7 +220,8 @@ TEST(Phase18Ascent, SizedVehicleReachesTheTargetOrbitWithPropellantToSpare) {
     EXPECT_LT(losses, 2000.0);
 }
 
-TEST(Phase18Ascent, MoreSpacecraftThrustSolvesAndLeavesMore) {
+// Full validation (T-01): a campaign or sweep; runs with ctest -L full (CI runs it).
+TEST(Phase18Ascent, Full_MoreSpacecraftThrustSolvesAndLeavesMore) {
     // Regression: with thrust-to-weight 1.0 the longest possible burn is shorter than the old
     // fixed first guess (300 s), and every kick failed. The first guess now follows the vehicle.
     as::Vehicle lo = sized();
@@ -226,6 +233,173 @@ TEST(Phase18Ascent, MoreSpacecraftThrustSolvesAndLeavesMore) {
     ASSERT_TRUE(ok_or_print(a.ok, a.error));
     ASSERT_TRUE(ok_or_print(b.ok, b.error));
     EXPECT_GT(b.margin, a.margin);  // less gravity loss (measured 10.0 t against 7.5 t)
+}
+
+TEST(Phase18Ascent, ThrottleRangeIsHonouredAndShortfallsAreReported) {
+    // P18-04: the throttle never leaves [throttle_min, throttle_max]. With a minimum of 0.9 the
+    // booster cannot throttle down to 0.79 at MECO, so the 4 g limit is exceeded: the flight
+    // completes, and says so.
+    as::Vehicle v = sized();
+    v.throttle_min = 0.9;
+    const auto f = as::fly(v, {}, kNear, {}, true);
+    ASSERT_TRUE(ok_or_print(f.ok, f.error));
+    EXPECT_GE(f.min_throttle, 0.9 - 1e-12);
+    EXPECT_GT(f.max_accel_g, 4.2);
+    ASSERT_TRUE(f.violations.size() == 1);
+    EXPECT_TRUE(f.violations[0].find("thrust acceleration") != std::string::npos);
+    // The nominal 0.40 minimum does not bind: the booster's lowest throttle is about 0.79.
+    const auto n = as::fly(sized(), {}, kNear, {});
+    EXPECT_TRUE(n.violations.empty());
+    EXPECT_NEAR(n.min_throttle, 0.789, 0.005);
+    // A maximum below 1 lowers the liftoff thrust.
+    v = sized();
+    v.throttle_max = 0.9;
+    const auto lo = as::fly(v, {}, kNear, {}, true);
+    ASSERT_TRUE(!lo.log.empty());
+    EXPECT_NEAR(lo.log.front().accel_g, 1.4 * 0.9, 1e-12);
+    v.throttle_max = 0.7;  // 1.4 x 0.7 < 1: cannot lift off
+    EXPECT_TRUE(throws_invalid([&] { v.validate(); }));
+}
+
+TEST(Phase18Ascent, SeparationConservesMomentumAndPartsTheStages) {
+    const as::Vehicle v = sized();
+    const as::Mission m;
+    const auto f = as::fly(v, m, kNear, {});
+    ASSERT_TRUE(ok_or_print(f.ok, f.error));
+    const double ms = v.ship_stack();
+    const double mb = v.booster_empty();
+    for (int i = 3; i < 6; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        const double dvs = f.y_separation[k] - f.y_burnout[k];
+        const double dvb = f.y_booster_separation[k] - f.y_burnout[k];
+        EXPECT_NEAR(ms * dvs + mb * dvb, 0.0, 1e-6);  // momentum
+    }
+    const double rel = std::hypot(f.y_separation[3] - f.y_booster_separation[3], f.y_separation[4] - f.y_booster_separation[4],
+                                  f.y_separation[5] - f.y_booster_separation[5]);
+    EXPECT_NEAR(rel, m.separation_dv, 1e-9);
+    EXPECT_GE(f.clearance_at_ignition, m.min_clearance);
+    EXPECT_NEAR(f.clearance_at_ignition, 3.07, 0.01);  // measured: 1 m/s for 3 s, plus drag
+    EXPECT_LE(f.q_at_ignition, m.ignition_max_q);
+}
+
+TEST(Phase18Ascent, IgnitionWaitsForItsConditionsAndIsNeverForced) {
+    const as::Vehicle v = sized();
+    as::Mission m;
+    m.min_clearance = 5.0;  // more than the 3.07 m reached by the planned time
+    const auto a = as::fly(v, m, kNear, {}, true);
+    ASSERT_TRUE(ok_or_print(a.ok, a.error));
+    EXPECT_GT(a.t_ignition, a.t_planned_ignition + 1.0);
+    EXPECT_NEAR(a.clearance_at_ignition, 5.0, 1e-6);  // located on the event
+    bool waited = false;
+    for (const auto& s : a.log) waited = waited || s.phase == as::Phase::IgnitionWait;
+    EXPECT_TRUE(waited);
+    m = {};
+    m.ignition_max_q = 100.0;  // q is 136 Pa at the planned time
+    const auto b = as::fly(v, m, kNear, {});
+    ASSERT_TRUE(ok_or_print(b.ok, b.error));
+    EXPECT_NEAR(b.q_at_ignition, 100.0, 1e-6);
+    m = {};
+    m.min_clearance = 1000.0;  // cannot be reached in 10 s at 1 m/s
+    const auto c = as::fly(v, m, kNear, {});
+    EXPECT_TRUE(!c.ok);
+    EXPECT_TRUE(c.error.find("ignition conditions not met") != std::string::npos);
+}
+
+TEST(Phase18Ascent, EveryCandidateIsReportedAndOnlyFeasibleOnesWin) {
+    // P18-03: kicks of 4 deg and more stage so low that the dynamic pressure is still above
+    // 1 kPa 10 s after the planned ignition: infeasible, with the reason, never chosen.
+    const as::Vehicle v = sized();
+    as::Options o;
+    o.kick_min = 3.0;
+    o.kick_max = 5.0;
+    o.kick_step = 0.5;
+    const auto s = as::solve(v, {}, o);
+    ASSERT_TRUE(ok_or_print(s.ok, s.error));
+    int infeasible = 0;
+    for (const auto& c : s.candidates) {
+        if (!c.feasible) {
+            ++infeasible;
+            EXPECT_TRUE(!c.reason.empty());
+            if (c.kick_deg >= 4.0 - 1e-9) EXPECT_TRUE(c.reason.find("ignition conditions") != std::string::npos);
+        }
+    }
+    EXPECT_GE(infeasible, 3);
+    EXPECT_LT(s.steering.kick_deg, 4.0);
+    EXPECT_GT(s.margin, 0.0);
+    // A 20 kPa dynamic-pressure limit (no throttle bucket) rules out every candidate: no answer is
+    // invented.
+    as::Vehicle q = v;
+    q.q_limit = 20e3;
+    o.kick_min = 2.0;
+    o.kick_max = 3.5;
+    const auto n = as::solve(q, {}, o);
+    EXPECT_TRUE(!n.ok);
+    EXPECT_TRUE(!n.candidates.empty());
+    for (const auto& c : n.candidates) {
+        EXPECT_TRUE(!c.feasible);
+        if (c.converged) EXPECT_TRUE(c.reason.find("dynamic pressure") != std::string::npos);
+    }
+}
+
+TEST(Phase18Ascent, ExitGatesAreMeasuredNotAssumed) {
+    // P18-06: the gates pass for the nominal solution and fail on their stated conditions.
+    const as::Vehicle v = sized();
+    const as::Mission m;
+    as::Steering g = as::first_guess(v);
+    g.kick_deg = 3.162;
+    const auto s = as::solve_for_kick(v, m, {}, g);
+    ASSERT_TRUE(ok_or_print(s.ok, s.error));
+    const auto ok = as::evaluate_gates(v, m, s, 1600.0);
+    for (const auto& gate : ok) EXPECT_TRUE(ok_or_print(gate.pass, gate.id + ": " + gate.detail));
+    // AV-3 fails if the sizing had assumed less loss than was flown, or if it is not given.
+    EXPECT_TRUE(!as::evaluate_gates(v, m, s, 1400.0)[2].pass);
+    EXPECT_TRUE(!as::evaluate_gates(v, m, s, std::nan(""))[2].pass);
+    // AV-2 fails when a constraint is violated (minimum throttle 0.9 cannot hold 4 g).
+    as::Vehicle t = v;
+    t.throttle_min = 0.9;
+    const auto st = as::solve_for_kick(t, m, {}, g);
+    ASSERT_TRUE(ok_or_print(st.ok, st.error));
+    const auto bad = as::evaluate_gates(t, m, st, 1600.0);
+    EXPECT_TRUE(bad[0].pass);
+    EXPECT_TRUE(!bad[1].pass);
+    EXPECT_TRUE(bad[1].detail.find("FAILS") != std::string::npos);
+    // AV-1 fails for a flight that is not solved for the target.
+    as::Solution unsolved = s;
+    unsolved.errors[0] = 1.0;  // 1 km off
+    EXPECT_TRUE(!as::evaluate_gates(v, m, unsolved, 1600.0)[0].pass);
+}
+
+// Full validation (T-01): a campaign or sweep; runs with ctest -L full (CI runs it).
+TEST(Phase18Ascent, Full_PitchOverTriggerAndStagingCoastSensitivity) {
+    // P18-02: the preliminary 50 m/s trigger and 3 s coast, varied; every case is re-solved.
+    const as::Vehicle v = sized();
+    for (const double trigger : {30.0, 50.0, 80.0}) {
+        as::Mission m;
+        m.pitchover_speed = trigger;
+        const auto s = as::solve(v, m, {});
+        ASSERT_TRUE(ok_or_print(s.ok, s.error));
+        EXPECT_GT(s.margin, 0.0);
+    }
+    double previous = std::numeric_limits<double>::infinity();
+    for (const double coast : {1.0, 3.0, 6.0}) {
+        as::Mission m;
+        m.staging_coast = coast;
+        const auto s = as::solve(v, m, {});
+        ASSERT_TRUE(ok_or_print(s.ok, s.error));
+        EXPECT_LT(s.margin, previous);  // a longer unpowered coast loses more to gravity
+        previous = s.margin;
+    }
+}
+
+// Full validation (T-01): a campaign or sweep; runs with ctest -L full (CI runs it).
+TEST(Phase18Ascent, Full_MinimumThrottleSweep) {
+    // P18-04: feasible while the minimum throttle is below the booster's lowest need (0.79).
+    for (const double tmin : {0.4, 0.5, 0.6, 0.7, 0.8, 0.9}) {
+        as::Vehicle v = sized();
+        v.throttle_min = tmin;
+        const auto s = as::solve(v, {}, {});
+        EXPECT_TRUE(s.ok == (tmin < 0.789));
+    }
 }
 
 TEST(Phase18Ascent, FlightIsDeterministic) {
@@ -244,9 +418,16 @@ TEST(Phase18Ascent, TooLittlePropellantIsReportedNotHidden) {
     EXPECT_TRUE(f.error.find("cutoff time") != std::string::npos);
     // ... and a burn that is possible in principle (a 2 g limit would slow the flow near empty)
     // but runs dry at full flow is stopped when the propellant is gone, with a message.
+    // (Constant pitch, so it climbs: the descending steering above would reach the ground first.)
     as::Vehicle v = sized();
     v.max_accel_g = 2.0;
-    const auto g = as::fly(v, {}, s, {});
+    as::Steering climb = s;
+    climb.b = 0.0;
+    const auto g = as::fly(v, {}, climb, {});
     EXPECT_TRUE(!g.ok);
-    EXPECT_TRUE(g.error.find("ran out of propellant") != std::string::npos);
+    EXPECT_TRUE(ok_or_print(g.error.find("ran out of propellant") != std::string::npos, g.error));
+    // A trajectory that reaches the ground fails with that reason (it is never flown on below it).
+    const auto ground = as::fly(v, {}, s, {});
+    EXPECT_TRUE(!ground.ok);
+    EXPECT_TRUE(ok_or_print(ground.error.find("hit the ground") != std::string::npos, ground.error));
 }

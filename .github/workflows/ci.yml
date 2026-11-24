@@ -32,9 +32,9 @@ jobs:
         run: cmake --build --preset linux-${{ matrix.compiler }}
       - name: C++ tests
         run: ctest --preset linux-${{ matrix.compiler }}
-      - name: Python tests (includes C++ cross-checks and validation)
+      - name: Python tests, full validation (all tests, including campaigns and sweeps; T-01)
         working-directory: python
-        run: python -m pytest -rs --runslow
+        run: python -m pytest -rs --full
       - name: Example run
         run: ./build/linux-${{ matrix.compiler }}/vtvl_sim config/scenarios/hop_open_loop.toml --out runs/ci
 
@@ -72,10 +72,10 @@ jobs:
         run: cmake --build build/ci --config Release
       - name: C++ tests
         run: ctest --test-dir build/ci -C Release --output-on-failure
-      - name: Python tests
+      - name: Python tests, full validation (all tests, including campaigns and sweeps; T-01)
         working-directory: python
         env:
           VTVL_SIM_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_sim.exe
           VTVL_CROSSCHECK_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_core_crosscheck.exe
           VTVL_ORBIT_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_orbit.exe
-        run: python -m pytest -rs --runslow
+        run: python -m pytest -rs --full

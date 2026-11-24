@@ -20,9 +20,14 @@
 //   vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]  (ENT-V2; default 11000 -6.5 2500)
 //   vtvl_orbit ascent --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC --ship DRY PROP RESERVE ISP_SL ISP_VAC
 //                     [--booster-tw X] [--ship-tw X] [--gmax X] [--diameter M] [--cd X | --cd-table M:CD,M:CD,...]
-//                     [--steer KICK_DEG A B PSI_RAD T_CUT] [--log FILE]
-//                                                         (Phase 18: ascent to 200 km, 28.5 deg; without --steer the
-//                                                          guidance is solved; masses from the sizing tool, no defaults)
+//                     [--throttle-min X] [--throttle-max X] [--q-limit PA]
+//                     [--latitude DEG] [--altitude M] [--inclination DEG] [--pitchover-speed MPS]
+//                     [--separation-delay S] [--separation-dv MPS] [--staging-coast S] [--min-clearance M]
+//                     [--ignition-max-q PA] [--max-ignition-wait S] [--sizing-losses MPS]
+//                     [--kick DEG | --kick-range MIN MAX STEP] [--steer KICK_DEG A B PSI_RAD T_CUT] [--log FILE]
+//                                                         (Phase 18: ascent; without --steer the guidance is solved,
+//                                                          the kick searched over the range or fixed by --kick;
+//                                                          masses from the sizing tool, no defaults)
 // Entry vehicle values are LABELLED PLACEHOLDERS (P15-02) until vehicle sizing (E3).
 // propagate models: pointmass (G0), j2 (G1), earthmoon:<epoch TDB seconds since J2000> (G2).
 // SI units, Earth-centred inertial frame, Earth constants of orbit/constants.hpp. Prints one
@@ -77,7 +82,11 @@ int usage() {
                  "  vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]\n"
                  "  vtvl_orbit ascent --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC\n"
                  "                    --ship DRY PROP RESERVE ISP_SL ISP_VAC [--booster-tw X] [--ship-tw X] [--gmax X]\n"
-                 "                    [--diameter M] [--cd X | --cd-table M:CD,...] [--steer KICK A B PSI T_CUT] [--log FILE]\n"
+                 "                    [--diameter M] [--cd X | --cd-table M:CD,...] [--throttle-min X] [--throttle-max X]\n"
+                 "                    [--q-limit PA] [--latitude DEG] [--altitude M] [--inclination DEG] [--pitchover-speed MPS]\n"
+                 "                    [--separation-delay S] [--separation-dv MPS] [--staging-coast S] [--min-clearance M]\n"
+                 "                    [--ignition-max-q PA] [--max-ignition-wait S] [--sizing-losses MPS]\n"
+                 "                    [--kick DEG | --kick-range MIN MAX STEP] [--steer KICK A B PSI T_CUT] [--log FILE]\n"
                  "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000>\n");
     return 2;
 }
@@ -108,31 +117,72 @@ void print_y(const char* name, const as::Y& y) {
     std::printf("]");
 }
 
-void print_ascent(const as::Vehicle& v, const as::Steering& st, const as::Flight& f, const std::array<double, 4>& err,
-                  double margin, bool solved, int evals) {
+std::string json_escape(const std::string& s) {
+    std::string o;
+    for (const char ch : s) {
+        if (ch == '"' || ch == '\\') o += '\\';
+        o += ch;
+    }
+    return o;
+}
+
+void print_ascent(const as::Vehicle& v, const as::Mission& m, const as::Solution& sol, bool solved,
+                  const std::array<as::Gate, 3>& gates) {
+    const as::Flight& f = sol.flight;
+    const as::Steering& st = sol.steering;
     std::printf("{\"ascent\": {\"ok\": %s, \"error\": \"%s\", \"solved\": %s, \"kick_evaluations\": %d,\n", f.ok ? "true" : "false",
-                f.error.c_str(), solved ? "true" : "false", evals);
+                json_escape(f.ok ? sol.error : (f.error.empty() ? sol.error : f.error)).c_str(), solved ? "true" : "false",
+                sol.kick_evaluations);
     std::printf(" \"labels\": {\"drag\": \"PLACEHOLDER (S-07): constant or tabulated Cd, %.17g m diameter\", "
-                "\"booster_ascent_isp\": \"pressure-dependent (P17-01)\"},\n",
+                "\"booster_ascent_isp\": \"pressure-dependent (P17-01)\", \"throttle_min\": \"UNRESOLVED engine assumption (P18-04)\", "
+                "\"separation_and_ignition\": \"UNRESOLVED placeholders (P18-08)\"},\n",
                 v.diameter);
+    std::printf(" \"limits\": {\"max_accel_g\": %.17g, \"throttle_min\": %.17g, \"throttle_max\": %.17g, \"q_limit\": %.17g},\n",
+                v.max_accel_g, v.throttle_min, v.throttle_max, std::isinf(v.q_limit) ? -1.0 : v.q_limit);
+    std::printf(" \"mission\": {\"pitchover_speed\": %.17g, \"separation_delay\": %.17g, \"separation_dv\": %.17g, "
+                "\"staging_coast\": %.17g, \"min_clearance\": %.17g, \"ignition_max_q\": %.17g, \"max_ignition_wait\": %.17g},\n",
+                m.pitchover_speed, m.separation_delay, m.separation_dv, m.staging_coast, m.min_clearance, m.ignition_max_q,
+                m.max_ignition_wait);
     std::printf(" \"steering\": {\"kick_deg\": %.17g, \"a\": %.17g, \"b\": %.17g, \"psi\": %.17g, \"t_cut\": %.17g},\n",
                 st.kick_deg, st.a, st.b, st.psi, st.t_cut);
-    std::printf(" \"t_vertical\": %.17g, \"t_pitchover\": %.17g, \"t_burnout\": %.17g, \"t_ignition\": %.17g, \"t_cutoff\": %.17g,\n",
-                f.t_vertical, f.t_pitchover, f.t_burnout, f.t_ignition, f.t_cutoff);
-    std::printf(" ");
+    std::printf(" \"t_vertical\": %.17g, \"t_pitchover\": %.17g, \"t_burnout\": %.17g, \"t_separation\": %.17g, "
+                "\"t_planned_ignition\": %.17g, \"t_ignition\": %.17g, \"t_cutoff\": %.17g,\n",
+                f.t_vertical, f.t_pitchover, f.t_burnout, f.t_separation, f.t_planned_ignition, f.t_ignition, f.t_cutoff);
+    std::printf(" \"clearance_at_ignition\": %.17g, \"q_at_ignition\": %.17g,\n ", f.clearance_at_ignition, f.q_at_ignition);
     print_y("y_burnout", f.y_burnout);
+    std::printf(",\n ");
+    print_y("y_separation", f.y_separation);
+    std::printf(",\n ");
+    print_y("y_booster_separation", f.y_booster_separation);
     std::printf(",\n ");
     print_y("y_ignition", f.y_ignition);
     std::printf(",\n ");
+    print_y("y_booster_ignition", f.y_booster_ignition);
+    std::printf(",\n ");
     print_y("y_cutoff", f.y_cutoff);
     std::printf(",\n \"errors\": {\"radius_km\": %.17g, \"fpa_deg\": %.17g, \"speed_mps\": %.17g, \"inclination_deg\": %.17g},\n",
-                err[0], err[1], err[2], err[3]);
-    std::printf(" \"margin_kg\": %.17g, \"liftoff_mass_kg\": %.17g,\n", margin, v.liftoff_mass());
+                sol.errors[0], sol.errors[1], sol.errors[2], sol.errors[3]);
+    std::printf(" \"margin_kg\": %.17g, \"liftoff_mass_kg\": %.17g,\n", sol.margin, v.liftoff_mass());
     std::printf(" \"losses\": {\"ideal_dv\": %.17g, \"gravity\": %.17g, \"drag\": %.17g, \"steering\": %.17g, \"total\": %.17g},\n",
                 f.ideal_dv(), f.gravity_loss(), f.drag_loss(), f.steering_loss(),
                 f.gravity_loss() + f.drag_loss() + f.steering_loss());
-    std::printf(" \"max_q\": %.17g, \"max_q_time\": %.17g, \"max_q_mach\": %.17g, \"max_accel_g\": %.17g}}\n", f.max_q,
-                f.max_q_time, f.max_q_mach, f.max_accel_g);
+    std::printf(" \"max_q\": %.17g, \"max_q_time\": %.17g, \"max_q_mach\": %.17g, \"max_accel_g\": %.17g, \"min_throttle\": %.17g,\n",
+                f.max_q, f.max_q_time, f.max_q_mach, f.max_accel_g, f.min_throttle);
+    std::printf(" \"violations\": [");
+    for (std::size_t i = 0; i < f.violations.size(); ++i) std::printf("%s\"%s\"", i ? ", " : "", json_escape(f.violations[i]).c_str());
+    std::printf("],\n \"candidates\": [");
+    for (std::size_t i = 0; i < sol.candidates.size(); ++i) {
+        const auto& c = sol.candidates[i];
+        std::printf("%s\n  {\"kick_deg\": %.17g, \"converged\": %s, \"feasible\": %s, \"margin_kg\": %.17g, \"reason\": \"%s\"}",
+                    i ? "," : "", c.kick_deg, c.converged ? "true" : "false", c.feasible ? "true" : "false", c.margin,
+                    json_escape(c.reason).c_str());
+    }
+    std::printf("],\n \"warning\": \"%s\",\n \"gates\": {", json_escape(sol.warning).c_str());
+    for (std::size_t i = 0; i < gates.size(); ++i) {
+        std::printf("%s\"%s\": {\"pass\": %s, \"detail\": \"%s\"}", i ? ", " : "", gates[i].id.c_str(),
+                    gates[i].pass ? "true" : "false", json_escape(gates[i].detail).c_str());
+    }
+    std::printf("}}}\n");
 }
 
 int run_ascent(const std::vector<std::string>& a) {
@@ -140,6 +190,8 @@ int run_ascent(const std::vector<std::string>& a) {
     as::Mission m;
     as::Options o;
     std::optional<as::Steering> steer;
+    std::optional<double> fixed_kick;
+    double sizing_losses = std::nan("");
     std::string log_file;
     bool have_payload = false, have_booster = false, have_ship = false;
     const auto need = [&](std::size_t k, std::size_t n) {
@@ -193,6 +245,57 @@ int run_ascent(const std::vector<std::string>& a) {
                 v.cd_mach.emplace_back(num(item.substr(0, colon).c_str()), num(item.substr(colon + 1).c_str()));
                 pos = comma + 1;
             }
+        } else if (x == "--throttle-min") {
+            need(k, 1);
+            v.throttle_min = num(a[++k].c_str());
+        } else if (x == "--throttle-max") {
+            need(k, 1);
+            v.throttle_max = num(a[++k].c_str());
+        } else if (x == "--q-limit") {
+            need(k, 1);
+            v.q_limit = num(a[++k].c_str());
+        } else if (x == "--latitude") {
+            need(k, 1);
+            m.latitude_deg = num(a[++k].c_str());
+        } else if (x == "--altitude") {
+            need(k, 1);
+            m.target_radius = vtvl::orbit::earth::kRadius + num(a[++k].c_str());
+        } else if (x == "--inclination") {
+            need(k, 1);
+            m.inclination_deg = num(a[++k].c_str());
+        } else if (x == "--pitchover-speed") {
+            need(k, 1);
+            m.pitchover_speed = num(a[++k].c_str());
+        } else if (x == "--separation-delay") {
+            need(k, 1);
+            m.separation_delay = num(a[++k].c_str());
+        } else if (x == "--separation-dv") {
+            need(k, 1);
+            m.separation_dv = num(a[++k].c_str());
+        } else if (x == "--staging-coast") {
+            need(k, 1);
+            m.staging_coast = num(a[++k].c_str());
+        } else if (x == "--min-clearance") {
+            need(k, 1);
+            m.min_clearance = num(a[++k].c_str());
+        } else if (x == "--ignition-max-q") {
+            need(k, 1);
+            m.ignition_max_q = num(a[++k].c_str());
+        } else if (x == "--max-ignition-wait") {
+            need(k, 1);
+            m.max_ignition_wait = num(a[++k].c_str());
+        } else if (x == "--sizing-losses") {
+            need(k, 1);
+            sizing_losses = num(a[++k].c_str());
+        } else if (x == "--kick") {
+            need(k, 1);
+            fixed_kick = num(a[++k].c_str());
+        } else if (x == "--kick-range") {
+            need(k, 3);
+            o.kick_min = num(a[k + 1].c_str());
+            o.kick_max = num(a[k + 2].c_str());
+            o.kick_step = num(a[k + 3].c_str());
+            k += 3;
         } else if (x == "--steer") {
             need(k, 5);
             steer = as::Steering{num(a[k + 1].c_str()), num(a[k + 2].c_str()), num(a[k + 3].c_str()), num(a[k + 4].c_str()),
@@ -209,25 +312,48 @@ int run_ascent(const std::vector<std::string>& a) {
         throw std::invalid_argument("ascent needs --payload, --booster and --ship (from the sizing tool's vehicle file)");
     }
     v.validate();
-    as::Flight f;
-    as::Steering st;
-    std::array<double, 4> err{};
+    m.validate();
+    if (steer && fixed_kick) throw std::invalid_argument("--steer and --kick cannot be combined");
+    as::Solution sol;
     bool solved = false;
-    int evals = 0;
     if (steer) {
-        st = *steer;
-        f = as::fly(v, m, st, o, !log_file.empty());
-        if (f.ok) err = as::orbit_errors(f.y_cutoff, m);
+        // Fly the given steering as it is: nothing solved; feasibility judged on the flight.
+        sol.steering = *steer;
+        sol.flight = as::fly(v, m, *steer, o, !log_file.empty());
+        sol.ok = sol.flight.ok;
+        if (sol.flight.ok) {
+            sol.errors = as::orbit_errors(sol.flight.y_cutoff, m);
+            sol.margin = as::margin(v, sol.flight.y_cutoff);
+        } else {
+            sol.error = sol.flight.error;
+        }
     } else {
-        const auto s = as::solve(v, m, o);
-        evals = s.kick_evaluations;
-        solved = s.ok;
-        st = s.steering;
-        f = s.ok ? as::fly(v, m, st, o, !log_file.empty()) : s.flight;
-        if (!s.ok) f.error = s.error;
-        if (f.ok) err = as::orbit_errors(f.y_cutoff, m);
+        if (fixed_kick) {
+            as::Steering g = as::first_guess(v);
+            g.kick_deg = *fixed_kick;
+            sol = as::solve_for_kick(v, m, o, g);
+        } else {
+            sol = as::solve(v, m, o);
+        }
+        solved = sol.ok && !sol.candidates.empty() &&
+                 (fixed_kick ? sol.candidates.front().converged : true);
+        if (sol.ok) {
+            const auto cands = sol.candidates;
+            const auto warn = sol.warning;
+            const int evals = sol.kick_evaluations;
+            const auto err = sol.errors;
+            const double mg = sol.margin;
+            sol.flight = as::fly(v, m, sol.steering, o, !log_file.empty());  // again, with the log
+            sol.candidates = cands;
+            sol.warning = warn;
+            sol.kick_evaluations = evals;
+            sol.errors = err;
+            sol.margin = mg;
+        }
     }
-    print_ascent(v, st, f, err, f.ok ? as::margin(v, f.y_cutoff) : 0.0, solved, evals);
+    const auto gates = as::evaluate_gates(v, m, sol, sizing_losses);
+    print_ascent(v, m, sol, solved, gates);
+    const auto& f = sol.flight;
     if (!log_file.empty()) {
         std::ofstream out(log_file);
         if (!out) throw std::runtime_error("cannot write " + log_file);
@@ -240,7 +366,10 @@ int run_ascent(const std::vector<std::string>& a) {
             out << line;
         }
     }
-    return f.ok ? 0 : 1;
+    // Exit status: 0 only when a trajectory was flown to cutoff and every gate that could be
+    // judged passed; 1 otherwise (the JSON says which).
+    const bool gates_ok = gates[0].pass && gates[1].pass && (std::isnan(sizing_losses) || gates[2].pass);
+    return f.ok && gates_ok ? 0 : 1;
 }
 
 // Entry options from "--ld X --beta X --rn X --gmax X --vacuum"; the remaining arguments are returned.

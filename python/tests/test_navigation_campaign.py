@@ -43,7 +43,7 @@ import numpy as np
 import pytest
 from scipy.stats import chi2
 
-pytestmark = pytest.mark.slow  # 100 full flights
+pytestmark = pytest.mark.full  # 100 full flights
 
 N_RUNS = 100
 N_STATS = 12

@@ -2968,3 +2968,208 @@ A missing or stale `vtvl_orbit` FAILS these tests (conftest `require_exe`); it n
   matters.
 - The 4 g limit is on thrust acceleration; drag would add to the sensed load during the booster
   burn, by under 0.01 g near burnout.
+
+## 36. Phase 18b: ascent revised after review (P18-02, P18-03, P18-04, P18-06 changed; P18-08 to P18-11)
+
+This section revises section 35 where they differ. The scenario values live in
+`config/ascent/expansion_ascent.toml`, which is hand-maintained. `python/vtvl/ascent.py` reads
+it and passes every value to `vtvl_orbit ascent` (P18-07).
+
+### Staging as explicit events (P18-02, P18-08)
+
+1. **MECO:** the booster's ascent propellant is used (event on the mass, as before).
+2. **Separation:** at MECO + separation_delay (0 s). The stages part with relative speed
+   separation_dv = 1 m/s (UNRESOLVED) along the vehicle axis, taken as v_rel at zero angle of
+   attack. Momentum is conserved:
+   - spacecraft dv = +separation_dv m_b / (m_s + m_b);
+   - booster dv = -separation_dv m_s / (m_s + m_b);
+   - m_b = booster dry + return reserve.
+
+   From here the booster is flown as its own point mass, with the same drag model, coasting. The
+   change of the spacecraft's |v| is added to its ideal-dv integral, so the loss identity stays
+   exact.
+3. **Planned ignition:** at MECO + staging_coast (3 s, preliminary).
+4. **Ignition** needs both:
+   - the stages at least min_clearance = 2 m apart (centre to centre, UNRESOLVED);
+   - the dynamic pressure at most ignition_max_q = 1 kPa (UNRESOLVED).
+
+   If either fails at the planned time, the spacecraft keeps coasting (phase "ignition-wait"),
+   and ignition is the first moment both hold. This is an event, located to 1e-10 s on
+   max((d_min - d)/max(d_min, 1 m), (q - q_max)/q_max). If the conditions do not hold within
+   max_ignition_wait = 10 s, the flight fails with both values in the message. Ignition is never
+   forced.
+
+**Nominal flight:**
+- MECO at 157.25 s, and separation at the same moment.
+- Ignition at 160.25 s, on time: clearance 3.07 m, q 137 Pa.
+
+### Throttle range and limits (P18-04)
+
+- **Throttle law:** tau = clamp(4 g0 m / F_full, throttle_min, throttle_max), with
+  throttle_min = 0.40 (UNRESOLVED engine assumption) and throttle_max = 1.0.
+- **Thrust-to-weight:** S-06's values are at throttle 1, so throttle_max < 1 lowers the liftoff
+  thrust. Fewer than 1 g at full throttle is refused.
+- **Shortfalls are reported:** if the clamp stops the throttle from holding 4 g, the flight
+  completes and records the violation.
+- **Dynamic-pressure limit:** q_limit is optional (S-06: none) and is checked, not flown to. No
+  throttle bucket is modelled, so a binding q limit is reported as a violation.
+
+The nominal booster throttles down to 0.789 at MECO. Measured feasibility against the minimum
+throttle:
+
+| throttle_min | 0.4 | 0.5 | 0.6 | 0.7 | 0.8 | 0.9 |
+| --- | --- | --- | --- | --- | --- | --- |
+| feasible | yes | yes | yes | yes | no (4 g exceeded) | no |
+
+### Kick search among feasible trajectories (P18-03, P18-09)
+
+The kick angle is configurable: fixed (`--kick`) or searched (`--kick-range`). The default
+search is deterministic:
+1. A grid from 1 to 10 deg in 0.5 deg steps, each kick warm-started from the last converged one.
+2. Continuation: a kick whose guidance failed is retried from a converged neighbour, sweeping up
+   then down, until nothing changes.
+3. Golden section to 1e-4 deg around the best feasible grid point.
+
+**Feasibility.** A candidate is feasible if:
+- the guidance converged to the AV-1 tolerances;
+- no constraint is violated;
+- the margin is at least zero.
+
+Only feasible candidates compete. Every candidate is reported, with its reason if infeasible. If
+none is feasible, the program says so and exits with status 1. A best grid kick on the edge of
+the range is reported as a warning (widen the range).
+
+**Nominal candidates:**
+
+| Kicks (deg) | Outcome |
+| --- | --- |
+| 1 to 2 | the guidance does not converge |
+| 2.5 to 3.5 | feasible |
+| 4 to 6.5 | infeasible: staged too low, so q is still above 1 kPa 10 s after the planned ignition |
+| 7 to 10 | the booster hits the ground |
+
+Best: 3.162 deg, margin **9.27 t**.
+
+**Failed flights stop (P18-10):**
+- A trajectory that reaches the ground fails at that moment; it is never integrated on below it.
+- Each 1 s interval may take at most 200,000 integration steps, so a runaway flight fails
+  instead of crawling.
+
+### Sensitivity to the preliminary trigger and coast (P18-02)
+
+Each case is re-solved:
+
+| Case | Best kick (deg) | Margin (t) |
+| --- | --- | --- |
+| trigger 30 m/s | 1.11 | 9.28 |
+| trigger 50 m/s (nominal) | 3.16 | 9.27 |
+| trigger 80 m/s | 7.69 | 9.24 |
+| coast 1 s | 3.17 | 9.39 |
+| coast 3 s (nominal) | 3.16 | 9.27 |
+| coast 6 s | 3.15 | 8.94 |
+
+- **Trigger:** with the kick re-chosen, the margin hardly depends on it. At 30 m/s the best grid
+  kick is on the range's 1 deg edge, which is reported as a warning.
+- **Coast:** a longer unpowered coast costs about 0.12 t per second. At 1 s, ignition waits
+  about 1 s more for the 2 m clearance.
+
+### Exit gates (P18-06)
+
+Each gate has a measurable pass condition, a failure condition, its tests and its level:
+- **unit:** one function or property, in C++;
+- **integration:** the solved flight through the CLI or `solve`;
+- **independent validation:** the separately written Python reference agrees.
+
+The program evaluates the gates from its own flight (`evaluate_gates`, JSON "gates"). The Python
+evaluates them separately (`ascent.gates`). **The phase is verified only when all three gates
+pass in both codes AND the full-validation run (`ctest` all labels, `pytest --full`) passes on
+Windows and in CI.** A completed simulation, or a passing fast run, is not verification.
+
+#### AV-1: orbit insertion
+
+- **Pass:** at cutoff, all four of:
+  - |r - (R_E + 200 km)| <= 0.1 m;
+  - |flight-path angle| <= 1e-6 deg;
+  - |v - v_circ| <= 1e-4 m/s;
+  - |i - 28.5 deg| <= 1e-6 deg.
+- **Expected behaviour:** a continuous climb to 200 km; the spacecraft's pitch falls through
+  zero; the mass is above the empty mass at cutoff.
+- **Fails if:** the guidance does not converge, the flight fails (ground, depletion, ignition
+  conditions), or any tolerance is exceeded.
+- **Tests:**
+  - unit: `PhasesEndExactlyOnTheirEvents`, `SpacecraftBurnFollowsTheRocketEquationInVacuumIsp`;
+  - integration: `SizedVehicleReachesTheTargetOrbitWithPropellantToSpare`,
+    `ExitGatesAreMeasuredNotAssumed`;
+  - independent validation: `test_python_confirms_the_cpp_guidance_solution` (the Python, flying
+    the C++ steering, reaches the orbit within 1 m, 1e-5 deg, 1e-2 m/s and 1e-6 deg, and finds
+    the same steering itself) and `test_gates_agree_between_the_codes`.
+
+#### AV-2: the sized vehicle, within every constraint
+
+- **Pass:** AV-1 passes, and all of:
+  - the spacecraft's propellant at cutoff is at least its 3.3 t reserve (margin >= 0);
+  - the thrust acceleration is <= 4 g at every sample and event;
+  - the throttle stays within [0.40, 1.00];
+  - q <= q_limit, if one is set;
+  - ignition happened with clearance >= 2 m and q <= 1 kPa.
+- **Expected behaviour:**
+  - the booster's Isp rises from 311 to 340 s;
+  - the 4 g limit is reached late in the booster burn and held by throttling;
+  - momentum is conserved at separation;
+  - more spacecraft thrust gives more margin, and a longer coast gives less.
+- **Fails if:** any of the above is not met. Every violation is listed.
+- **Tests:**
+  - unit: `ThrottleHoldsTheAccelerationLimit`, `ThrottleRangeIsHonouredAndShortfallsAreReported`,
+    `SeparationConservesMomentumAndPartsTheStages`,
+    `IgnitionWaitsForItsConditionsAndIsNeverForced`, `TooLittlePropellantIsReportedNotHidden`;
+  - integration: `EveryCandidateIsReportedAndOnlyFeasibleOnesWin`, and the full tests
+    `Full_MinimumThrottleSweep`, `Full_PitchOverTriggerAndStagingCoastSensitivity`,
+    `Full_MoreSpacecraftThrustSolvesAndLeavesMore`;
+  - independent validation: `test_cpp_and_python_fly_the_same_trajectory`,
+    `test_separation_conserves_momentum_in_both_codes`,
+    `test_ignition_waits_for_its_conditions_in_both_codes`,
+    `test_throttle_shortfall_is_reported_by_both_codes`,
+    `test_infeasible_searches_are_reported_not_hidden`, the full
+    `test_pitchover_and_coast_sensitivity_in_both_codes`, and
+    `test_python_finds_the_same_kick_angle_independently`.
+- **Tolerances between the codes:**
+  - events within 1e-6 s;
+  - positions within 1 m (measured 2 cm);
+  - velocities within 1 mm/s;
+  - masses within 1 g;
+  - margin within 1 kg;
+  - clearance within 1e-6 m;
+  - max-q within 1e-5 relative;
+  - thrust acceleration within 1e-9 g;
+  - minimum throttle within 1e-6.
+
+#### AV-3: loss accounting, and the sizing's assumption
+
+- **Pass:** AV-1 passes, and all of:
+  - |ideal dv - (gravity + drag + steering) - (|v_cutoff| - |v_pad|)| <= 1e-4 m/s;
+  - gravity loss > 0, drag loss >= 0, steering loss >= 0;
+  - total flown losses <= the sizing's S-04 (1600 m/s).
+- **Expected behaviour:** gravity is the largest loss; drag is small for this heavy vehicle;
+  steering includes turning the pad's 409 m/s.
+- **Fails if:** the identity does not close (an accounting error), or the flown losses exceed
+  S-04 (the sizing is then not conservative and must be redone). AV-3 cannot pass without the
+  sizing's value (`--sizing-losses`).
+- **Tests:**
+  - unit: `LossesAddUpToTheSpeedGained`;
+  - integration: `ExitGatesAreMeasuredNotAssumed` (fails at an assumed 1400 m/s);
+  - independent validation: the losses compared within 1 mm/s in
+    `test_cpp_and_python_fly_the_same_trajectory`, the identity in the reference
+    (`test_reference_losses_add_up...`), and `test_gates_agree_between_the_codes` (both fail at
+    1400 m/s).
+
+**Status in this workspace (Linux, gcc and clang):** all three gates pass in both codes for the
+nominal scenario: AV-1 to 6 mm, AV-2 with 9.27 t of margin, AV-3 at 1488 m/s against 1600. The
+full run passes. The gates are not yet confirmed on the Windows laptop or in CI.
+
+**Mutations (18b):** six more deliberate bugs, each caught by the fast Python tests:
+- the momentum split wrong;
+- ignition forced;
+- the minimum throttle ignored;
+- an acceleration violation not reported;
+- an infeasible candidate accepted;
+- AV-3 ignoring the sizing.

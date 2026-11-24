@@ -47,7 +47,11 @@ if(VTVL_USE_TEST_SHIM)
   message(WARNING "VTVL: building tests against the offline GoogleTest shim, not GoogleTest.")
   target_sources(vtvl_unit_tests PRIVATE support/mini_gtest/mini_gtest_main.cpp)
   target_include_directories(vtvl_unit_tests PRIVATE support/mini_gtest)
-  add_test(NAME vtvl_unit_tests COMMAND vtvl_unit_tests)
+  # Fast and full-validation groups (T-01): tests named Full_* are campaigns and sweeps.
+  add_test(NAME vtvl_unit_tests_fast COMMAND vtvl_unit_tests --gtest_filter=-*.Full_*)
+  add_test(NAME vtvl_unit_tests_full COMMAND vtvl_unit_tests --gtest_filter=*.Full_*)
+  set_tests_properties(vtvl_unit_tests_fast PROPERTIES LABELS "fast")
+  set_tests_properties(vtvl_unit_tests_full PROPERTIES LABELS "full")
 else()
   include(FetchContent)
   # GoogleTest v1.17.0 (DECISIONS P1-03). After the first successful download,
@@ -64,9 +68,14 @@ else()
   FetchContent_MakeAvailable(googletest)
   target_link_libraries(vtvl_unit_tests PRIVATE GTest::gtest_main)
   include(GoogleTest)
-  gtest_discover_tests(vtvl_unit_tests)
+  # Fast and full-validation groups (T-01): tests named Full_* are campaigns and sweeps, labelled
+  # "full"; every other test is labelled "fast". `ctest -LE full` is the everyday run; plain
+  # `ctest` (as CI) runs both.
+  gtest_discover_tests(vtvl_unit_tests TEST_FILTER "-*.Full_*" PROPERTIES LABELS "fast")
+  gtest_discover_tests(vtvl_unit_tests TEST_FILTER "*.Full_*" PROPERTIES LABELS "full")
 endif()
 
 # V-14: flight software isolation, checked on the source files themselves.
 add_test(NAME V14_fsw_isolation
   COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${PROJECT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/check_fsw_isolation.cmake)
+set_tests_properties(V14_fsw_isolation PROPERTIES LABELS "fast")

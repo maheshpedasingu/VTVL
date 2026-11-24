@@ -54,7 +54,7 @@ def test_every_case_has_an_expectation():
     assert set(EXPECTED) == set(fc.CASES)
 
 
-@pytest.mark.slow  # 162 flights
+@pytest.mark.full  # 162 flights
 def test_fault_campaign(sim_exe):
     flights = fc.campaign(sim_exe, range(1, 4))
     print("\n" + fc.table(flights))
@@ -67,7 +67,7 @@ def test_fault_campaign(sim_exe):
         assert ok == (len(on) if landing == "all" else 0), (case, ok)
 
 
-@pytest.mark.slow
+@pytest.mark.full
 def test_responses_change_the_outcome(sim_exe):
     """The responses, not the detection alone, save these flights: without the monitor
     they are lost in every seed (MATHEMATICAL_MODEL.md section 19)."""
@@ -80,7 +80,7 @@ def test_responses_change_the_outcome(sim_exe):
         assert all(on) and not any(off), case
 
 
-@pytest.mark.slow  # 30 flights
+@pytest.mark.full  # 30 flights
 def test_no_false_alarm_without_a_fault(sim_exe, repo_root, tmp_path):
     subprocess.run([str(sim_exe), str(repo_root / "config/scenarios/guided_landing.toml"), "--monte-carlo", "30",
                     "--out", str(tmp_path)], check=True, capture_output=True, text=True)
@@ -90,7 +90,7 @@ def test_no_false_alarm_without_a_fault(sim_exe, repo_root, tmp_path):
     assert np.all(r["td_within_limits"] == 1)
 
 
-@pytest.mark.slow  # 5 flights
+@pytest.mark.full  # 5 flights
 def test_weak_engine_detection_is_not_a_false_alarm(sim_exe, repo_root, tmp_path):
     """Review 2026-11-22: a TRUE engine 10 % weak (below the 0.92 threshold) is correctly
     detected without an injected fault; it is counted apart from false alarms."""

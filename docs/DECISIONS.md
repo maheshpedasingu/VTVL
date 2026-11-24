@@ -666,3 +666,45 @@ losses are 1488 m/s against the 1600 m/s assumed.
 
 **Also changed:** CI's Windows job now passes `VTVL_ORBIT_EXE`. Its build folder is not one of
 the folders the tests search, so the existing orbit cross-checks would have failed there.
+
+## 2026-11-24 - T-01: fast runs and full validation
+
+**Asked by:** Mahesh Pedasingu. Separate fast everyday tests from full validation without
+deleting or weakening any test; clear commands; CI keeps running everything; counts, times,
+failures and skips reported separately; the fast run about two minutes on the laptop where
+practical; a passing fast run is not called validation. **Recorded by:** Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| T-01 | Proposed | The two workflows and the list of full-validation tests in docs/TESTING.md. C++: `Full_` test names, ctest label `full`, the presets `*-fast` (label excluded, 4 jobs) and `windows-msvc-full`. Python: marker `full` (was `slow`), deselected (not skipped) unless `--full`, plus an automatic `crosscheck` marker and a per-group summary. CI runs everything. |
+
+Three C++ tests were renamed with the `Full_` prefix; their contents are unchanged. The Python
+`slow` marker was renamed `full`, and `--runslow` still works. Five more Python tests or cases
+were marked `full`, as listed in docs/TESTING.md.
+
+## 2026-11-24 - Phase 18 review and Phase 18b changes
+
+**Decided by:** Mahesh Pedasingu (AskUserQuestion). **Recorded by:** Claude (AI assistant).
+The Phase 18 entry above stays as written; this entry supersedes it where it differs.
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| P18-01 | **Approved** | 9 m drag diameter, preliminary |
+| P18-05 | **Approved** | Losses along the inertial velocity, with the force projections documented (MATHEMATICAL_MODEL sections 35 and 36) |
+| P18-07 | **Approved** | The vehicle, and now the whole scenario, reach the C++ program only as command-line arguments |
+| P18-02 | Proposed (modified) | Vertical rise, pitch-over, gravity turn kept. The 50 m/s trigger and the 3 s coast are preliminary and configurable (`config/ascent/expansion_ascent.toml`, CLI), with sensitivity tests. MECO, separation and spacecraft ignition are explicit events; ignition is never forced (P18-08) |
+| P18-03 | Proposed (modified) | Linear-tangent steering kept. The kick is configurable (fixed or searched); the search is deterministic (grid, continuation, golden section, P18-09); the margin is maximised only among feasible trajectories; every candidate is reported with its reason; no feasible trajectory means none is offered |
+| P18-04 | Proposed (modified) | The 4 g limit kept; throttle range [throttle_min, throttle_max] = [0.40 (UNRESOLVED engine assumption), 1.0]; shortfalls (the acceleration limit, an optional q limit) are reported as violations, never hidden |
+| P18-06 | Proposed (modified) | AV-1 to AV-3 with tolerances, tests, expected behaviour, failure conditions and level (MATHEMATICAL_MODEL section 36). Verified only when all gates pass in both codes and the full-validation run passes on Windows and in CI |
+| P18-08 | Proposed | Separation at MECO + 0 s with a 1 m/s relative impulse (momentum conserved); ignition needs at least 2 m of clearance and at most 1 kPa of q, waiting up to 10 s after MECO + 3 s, else the flight fails. Values chosen by the user as UNRESOLVED placeholders |
+| P18-09 | Proposed | Kick search 1 to 10 deg in 0.5 deg steps (was 1 to 6: an 80 m/s trigger needs 7.7 deg), continuation for kicks whose guidance failed, and a warning when the best grid kick is on the range's edge |
+| P18-10 | Proposed | A trajectory that reaches the ground fails at once; at most 200,000 integration steps per 1 s interval |
+| P18-11 | Proposed | `config/ascent/expansion_ascent.toml`: the hand-maintained ascent scenario (mission, engine, aero, guidance search, staging), read by the Python wrapper |
+
+**Found while doing this:**
+- With the kick range widened, the solver crawled through trajectories that had gone below
+  ground (P18-10).
+- A C++ test case had always been flying underground before running dry; it now climbs, and a
+  separate test checks the ground failure.
+- A Python closure bug put the booster at its separation state when measuring clearance; caught
+  by the cross-check.

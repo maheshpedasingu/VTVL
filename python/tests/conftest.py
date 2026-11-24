@@ -12,23 +12,111 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 ROOT = Path(__file__).resolve().parents[2]
 
 
-# Long statistical campaigns are marked `slow`. A plain `python -m pytest` skips them
-# (quick local runs); `--runslow` (as in CI) or VTVL_RUN_SLOW=1 runs everything.
+# Two workflows (docs/TESTING.md; decision T-01):
+#   python -m pytest              FAST: unit, essential integration and regression tests, and the
+#                                 C++/Python cross-checks that are quick. NOT full validation.
+#   python -m pytest --full       FULL VALIDATION: everything, including the tests marked `full`
+#                                 (statistical campaigns, sensitivity sweeps, convergence
+#                                 studies). CI always runs this.
+#   python -m pytest --full -m crosscheck   only the tests that run a C++ program.
+# In a fast run the `full` tests are DESELECTED, not skipped: pytest reports them as
+# "deselected", and the summary at the end names the count and the command that runs them.
+# `--runslow` and VTVL_RUN_SLOW=1 (the names before T-01) still mean --full; so does VTVL_FULL=1.
 def pytest_addoption(parser):
-    parser.addoption("--runslow", action="store_true", default=False, help="also run tests marked slow")
+    parser.addoption("--full", action="store_true", default=False,
+                     help="full validation: also run the tests marked full (campaigns, sweeps)")
+    parser.addoption("--runslow", action="store_true", default=False, help="same as --full (older name)")
+
+
+def full_run(config) -> bool:
+    return bool(config.getoption("--full") or config.getoption("--runslow")
+                or os.environ.get("VTVL_FULL") == "1" or os.environ.get("VTVL_RUN_SLOW") == "1")
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "slow: long statistical campaign (skipped unless --runslow)")
+    config.addinivalue_line("markers", "full: full-validation campaign, sweep or convergence study "
+                                       "(deselected unless --full)")
+    config.addinivalue_line("markers", "crosscheck: runs a C++ program (set automatically)")
+    config._vtvl = {"deselected": [], "reports": {}}
+
+
+_EXE_WORDS = ("require_exe(", "sim_exe", "fsw_exe")
+
+
+def _uses_cpp(item) -> bool:
+    """True if the test, or any fixture it requests (directly or through other fixtures), needs a
+    built C++ program: it requests sim_exe / fsw_exe, or its source or a fixture's calls require_exe."""
+    import inspect
+    if any(w in getattr(item, "fixturenames", ()) for w in _EXE_WORDS[1:]):
+        return True
+    funcs = [getattr(item, "function", None)]
+    info = getattr(item, "_fixtureinfo", None)
+    if info is not None:
+        for defs in info.name2fixturedefs.values():
+            funcs += [d.func for d in defs]
+    for f in funcs:
+        try:
+            if f is not None and "require_exe(" in inspect.getsource(f):
+                return True
+        except (OSError, TypeError):
+            continue
+    return False
 
 
 def pytest_collection_modifyitems(config, items):
-    if config.getoption("--runslow") or os.environ.get("VTVL_RUN_SLOW") == "1":
-        return
-    skip = pytest.mark.skip(reason="slow campaign: run with --runslow (CI always does)")
     for item in items:
-        if "slow" in item.keywords:
-            item.add_marker(skip)
+        if _uses_cpp(item):
+            item.add_marker(pytest.mark.crosscheck)
+    if full_run(config):
+        return
+    keep, drop = [], []
+    for item in items:
+        (drop if "full" in item.keywords else keep).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
+        config._vtvl["deselected"] = drop
+
+
+def pytest_runtest_logreport(report):
+    # Count each test once: its call outcome, or its setup outcome if setup failed or skipped.
+    st = getattr(pytest_runtest_logreport, "_state", None)
+    if st is None:
+        return
+    rec = st.setdefault(report.nodeid, {"outcome": "passed", "duration": 0.0, "keywords": report.keywords})
+    rec["duration"] += report.duration
+    if report.failed:
+        rec["outcome"] = "failed"
+    elif report.skipped and rec["outcome"] != "failed":
+        rec["outcome"] = "skipped"
+
+
+def pytest_sessionstart(session):
+    pytest_runtest_logreport._state = session.config._vtvl["reports"]
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    reports = config._vtvl["reports"]
+    if not reports:
+        return
+    groups = {"fast (unit, integration, regression)": lambda k: "full" not in k and "crosscheck" not in k,
+              "C++/Python cross-checks (fast)": lambda k: "crosscheck" in k and "full" not in k,
+              "full-validation campaigns and sweeps": lambda k: "full" in k}
+    tr = terminalreporter
+    tr.section("VTVL test summary", sep="=")
+    tr.write_line(f"{'group':40} {'passed':>7} {'failed':>7} {'skipped':>8} {'time':>9}")
+    for name, pick in groups.items():
+        rows = [r for r in reports.values() if pick(r["keywords"])]
+        n = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("passed", "failed", "skipped")}
+        t = sum(r["duration"] for r in rows)
+        tr.write_line(f"{name:40} {n['passed']:>7} {n['failed']:>7} {n['skipped']:>8} {t:>8.1f}s")
+    dropped = config._vtvl["deselected"]
+    if full_run(config):
+        tr.write_line("Mode: FULL VALIDATION (all tests selected).")
+    else:
+        tr.write_line(f"Mode: FAST. {len(dropped)} full-validation tests were not run (deselected). "
+                      "This is NOT full validation: run `python -m pytest --full`.")
+
 
 # Where CMake puts executables for each preset (Visual Studio uses Release/).
 _BUILD_DIRS = [

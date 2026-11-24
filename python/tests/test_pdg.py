@@ -41,7 +41,7 @@ def test_cone_directions_cover_the_cap():
     assert worst < 2.2
 
 
-@pytest.mark.slow  # 3 golden-section searches
+@pytest.mark.full  # 3 golden-section searches
 def test_matches_the_one_switch_optimum(eng):
     """1-D vertical landing, engine always on: minimum then maximum thrust (one switch)
     is optimal. The LP reproduces its propellant within its documented approximation
@@ -95,7 +95,7 @@ def test_soft_terminal_equals_hard_when_feasible(eng):
     assert miss is not None and np.linalg.norm(miss.v[-1]) > 1.0
 
 
-@pytest.mark.slow  # 1 C++ flight + 3-DoF flights with MPC re-planning
+@pytest.mark.full  # 1 C++ flight + 3-DoF flights with MPC re-planning
 def test_replica_matches_the_cpp_simulation_and_mpc_lands(sim_exe, repo_root, tmp_path):
     """The 3-DoF replica of the current landing law uses the same propellant as the C++
     6-DoF flight from the same apogee state (within 1 %) and touches down at the same

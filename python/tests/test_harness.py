@@ -47,3 +47,30 @@ def test_fresh_build_passes_the_check():
         assert exe is not None
         check_fresh(name, exe)
         assert (ROOT / "src").is_dir()
+
+
+def _collected(*args):
+    """(selected, deselected) counts from `pytest --collect-only` with these arguments."""
+    import re
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *args],
+                       cwd=ROOT / "python", capture_output=True, text=True)
+    m = re.search(r"(\d+)(?:/(\d+))? tests? collected(?: \((\d+) deselected\))?", r.stdout)
+    assert m, r.stdout[-2000:]
+    total = int(m.group(2) or m.group(1))
+    return int(m.group(1)), int(m.group(3) or 0), total
+
+
+def test_fast_run_deselects_only_full_tests_and_loses_none():
+    """T-01: the fast run leaves out exactly the tests marked full, by deselection (reported),
+    never by skipping; the full run selects every test; no test is in neither."""
+    fast, dropped, total = _collected()
+    full, none_dropped, total_full = _collected("--full")
+    marked, _, _ = _collected("--full", "-m", "full")
+    assert total == total_full == full
+    assert none_dropped == 0
+    assert dropped == marked > 0
+    assert fast + dropped == total
+    # The older option name still means --full (CI and habits).
+    assert _collected("--runslow")[0] == total

@@ -34,6 +34,10 @@
   "testPresets": [
     { "name": "windows-msvc-release", "configurePreset": "windows-msvc", "configuration": "Release", "output": { "outputOnFailure": true } },
     { "name": "linux-gcc", "configurePreset": "linux-gcc", "output": { "outputOnFailure": true } },
-    { "name": "linux-clang", "configurePreset": "linux-clang", "output": { "outputOnFailure": true } }
+    { "name": "linux-clang", "configurePreset": "linux-clang", "output": { "outputOnFailure": true } },
+    { "name": "windows-msvc-fast", "inherits": "windows-msvc-release", "filter": { "exclude": { "label": "full" } }, "execution": { "jobs": 4 } },
+    { "name": "windows-msvc-full", "inherits": "windows-msvc-release", "filter": { "include": { "label": "full" } }, "execution": { "jobs": 4 } },
+    { "name": "linux-gcc-fast", "inherits": "linux-gcc", "filter": { "exclude": { "label": "full" } }, "execution": { "jobs": 4 } },
+    { "name": "linux-clang-fast", "inherits": "linux-clang", "filter": { "exclude": { "label": "full" } }, "execution": { "jobs": 4 } }
   ]
 }

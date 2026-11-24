@@ -310,6 +310,7 @@ def test_guided_entry_replayed_by_scipy(orbit_exe, tmp_path, density):
     assert np.max(np.abs(np.diff(d["bank_rad"]))) <= math.radians(7.5) + 1e-12
 
 
+@pytest.mark.full  # ENT-V2 campaign through the CLI
 def test_entry_campaign_command(orbit_exe):
     import json
     import subprocess

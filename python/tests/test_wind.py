@@ -58,7 +58,7 @@ def test_logged_wind_is_the_profile_plus_the_gust(sim_exe, repo_root, tmp_path):
     assert np.max(np.abs(d["wind_z_m_s"])) == 0.0
 
 
-@pytest.mark.slow  # 20 full flights
+@pytest.mark.full  # 20 full flights
 def test_landing_in_wind_campaign(sim_exe, repo_root, tmp_path):
     r = _campaign(sim_exe, repo_root / "config/scenarios/guided_landing_wind.toml", tmp_path / "mc", 20)
     for name in ("td_vertical_m_s", "td_horizontal_m_s", "td_tilt_deg", "td_rate_deg_s", "td_miss_m", "apogee_m"):
@@ -70,7 +70,7 @@ def test_landing_in_wind_campaign(sim_exe, repo_root, tmp_path):
     assert np.all(r["rejected_commands"] == 0)
 
 
-@pytest.mark.slow  # 20 full flights
+@pytest.mark.full  # 20 full flights
 def test_wind_envelope_edge(sim_exe, repo_root, tmp_path):
     path = _variant(repo_root, tmp_path, {"reference_speed_m_s = 6.0 ": "reference_speed_m_s = 9.0 ",
                                           "turbulence_sigma_horizontal_m_s = 1.0": "turbulence_sigma_horizontal_m_s = 1.45",

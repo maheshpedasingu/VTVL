@@ -54,8 +54,33 @@ rocket this heavy.
 - **A missing program fails:** if the C++ program is missing or out of date, these tests fail
   rather than quietly skipping.
 
-## 5. Check list (please run once)
+## 5. After your review (Phase 18b)
+
+- **Staging, step by step:**
+  1. The booster's engines stop (MECO).
+  2. Springs push the stages apart at 1 m/s.
+  3. The spacecraft lights only when they are 2 m apart and the air is thin enough (under 1 kPa).
+
+  Nominally that's at 3 s, with 3.07 m between them. If the conditions aren't met within 10 s,
+  the flight fails: the engine is never lit just because the clock says so.
+- **Throttle:** the engines can't throttle below 40% (a placeholder until there's engine data).
+  The booster only needs to go down to 79%, so this doesn't bind. Set the minimum to 80% and the
+  4 g limit can't be held; the program says so instead of hiding it.
+- **Kick angle:** the program tries kick angles from 1 to 10 degrees and lists every one it tried:
+  - 1 to 2 degrees: the steering can't be solved;
+  - 4 to 6.5 degrees: the stages separate too low, in air too thick to light;
+  - 7 degrees and up: the booster flies into the ground.
+
+  It picks the best of the ones that work: 3.16 degrees, leaving 9.27 t spare.
+- **Three gates:**
+  - AV-1: did it reach the orbit?
+  - AV-2: did it stay within every limit and keep its reserve?
+  - AV-3: do the losses add up, and are they within what the sizing assumed?
+
+  Each has numbers to meet and tests behind it. The phase only counts as verified when they pass
+  in both programs and the full test run passes on your laptop and on GitHub.
+
+## 6. Check list (please run once)
 
 - Rebuild with CMake. There's a new C++ file, `src/orbit/ascent.cpp`.
-- `ctest`: 12 new C++ tests.
-- `cd python; python -m pytest -q --runslow; cd ..`: 9 new Python tests (200 in all).
+- `ctest --preset windows-msvc-release` (all labels) and `cd python; python -m pytest --full; cd ..`.

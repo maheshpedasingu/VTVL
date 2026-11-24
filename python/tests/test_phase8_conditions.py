@@ -81,7 +81,7 @@ def test_turbulence_depends_only_on_the_seed(sim_exe, repo_root, tmp_path):
     assert not np.array_equal(a["z_m"][:n], b["z_m"][:n])             # the flights differ
 
 
-@pytest.mark.slow  # 6 full flights
+@pytest.mark.full  # 6 full flights
 def test_propellant_budget_engine_lit_vs_shutdown(sim_exe, repo_root, tmp_path):
     lit, off = [], []
     for seed in (1, 2, 3):
@@ -106,7 +106,7 @@ def test_propellant_budget_engine_lit_vs_shutdown(sim_exe, repo_root, tmp_path):
     assert 110.0 < extra < 135.0  # C2.7: 121-124 kg measured; Phase 8a reported 125 kg
 
 
-@pytest.mark.slow  # 40 full flights
+@pytest.mark.full  # 40 full flights
 @pytest.mark.parametrize("scale", ["0.5", "2.0"])
 def test_crossflow_coefficient_sensitivity_6_m_s(sim_exe, repo_root, tmp_path, scale):
     """C1.3: the nominal 6 m/s case tolerates C_dc from 0.5x to 2x the 0.8 placeholder.

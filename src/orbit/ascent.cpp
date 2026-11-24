@@ -1,7 +1,8 @@
-// ascent.cpp - see ascent.hpp (Phase 18).
+// ascent.cpp - see ascent.hpp (Phase 18, revised 18b).
 #include "orbit/ascent.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -92,7 +93,8 @@ Eval evaluate(double t, const Y& y, const Vehicle& v, const Thrusting& th, Phase
     if (th.mdot_max > 0.0) {
         isp = isp_at_pressure(th.stage->isp_sl, th.stage->isp_vac, atm.pressure_pa);
         const double f_full = th.mdot_max * kG0 * isp;
-        thr = std::min(1.0, v.max_accel_g * kG0 * m / f_full);
+        // The throttle that holds the acceleration limit, within the engine's range (P18-04).
+        thr = std::clamp(v.max_accel_g * kG0 * m / f_full, v.throttle_min, v.throttle_max);
         f = thr * f_full;
         u = th.u(t, y, v_rel);
     }
@@ -120,6 +122,7 @@ IntegrationResult<11> step(const Vehicle& v, const Thrusting& th, Phase phase, d
     IntegrationOptions io;
     io.rtol = opt.rtol;
     io.atol = opt.atol;
+    io.max_steps = 200'000;  // per interval: a stiff, runaway trajectory fails instead of crawling
     return integrate_dop853<11>([&](double t, const Y& y) { return evaluate(t, y, v, th, phase).dy; }, t0, y0, t1, io);
 }
 
@@ -133,6 +136,7 @@ struct Recorder {
             f.max_q_mach = s.mach;
         }
         f.max_accel_g = std::max(f.max_accel_g, s.accel_g);
+        if (s.thrust > 0.0) f.min_throttle = std::min(f.min_throttle, s.throttle);
         if (keep) f.log.push_back(s);
     }
 };
@@ -254,8 +258,13 @@ bool run_phase_inner(const Vehicle& v, const Thrusting& th, Phase phase, double&
         t = tn;
         y = r.y;
         g_prev = g_new;
-        rec.add(evaluate(t, y, v, th, phase).s);
+        const Sample now = evaluate(t, y, v, th, phase).s;
+        rec.add(now);
         pts.emplace_back(t, y);
+        if (phase != Phase::Vertical && now.altitude < 0.0) {
+            rec.f.error = std::string(to_string(phase)) + ": the trajectory hit the ground at t = " + std::to_string(t) + " s";
+            return false;
+        }
         if (t >= t_end) {
             if (event) {
                 rec.f.error = std::string(to_string(phase)) + ": did not end by t = " + std::to_string(t_end) + " s";
@@ -274,6 +283,7 @@ double isp_at_pressure(double isp_sl, double isp_vac, double pressure) {
 
 double Vehicle::liftoff_mass() const { return ship_stack() + booster.dry + booster.propellant; }
 double Vehicle::ship_stack() const { return payload + ship.dry + ship.propellant; }
+double Vehicle::booster_empty() const { return booster.dry + booster.reserve; }
 double Vehicle::area() const { return std::numbers::pi * diameter * diameter / 4.0; }
 
 double Vehicle::cd(double mach) const {
@@ -300,6 +310,10 @@ void Vehicle::validate() const {
     }
     need(booster_tw > 1.0, "booster thrust-to-weight must be > 1 to lift off");
     need(ship_tw > 0.0 && max_accel_g > 0.0, "spacecraft thrust-to-weight and acceleration limit must be > 0");
+    need(throttle_min >= 0.0 && throttle_min <= throttle_max && throttle_max > 0.0 && throttle_max <= 1.0,
+         "need 0 <= throttle_min <= throttle_max <= 1 and throttle_max > 0");
+    need(booster_tw * throttle_max > 1.0, "booster thrust-to-weight at maximum throttle must be > 1 to lift off");
+    need(q_limit > 0.0, "q_limit must be > 0 (infinite: no limit)");
     need(diameter > 0.0, "diameter must be > 0");
     need(!cd_mach.empty(), "Cd table must not be empty");
     for (std::size_t i = 0; i < cd_mach.size(); ++i) {
@@ -308,12 +322,25 @@ void Vehicle::validate() const {
     }
 }
 
+void Mission::validate() const {
+    const auto need = [](bool ok, const char* what) {
+        if (!ok) throw std::invalid_argument(std::string("ascent mission: ") + what);
+    };
+    need(pitchover_speed > 0.0, "pitch-over trigger speed must be > 0");
+    need(separation_delay >= 0.0 && separation_dv >= 0.0, "separation delay and impulse must be >= 0");
+    need(staging_coast >= separation_delay, "staging coast must not end before separation");
+    need(min_clearance >= 0.0 && ignition_max_q > 0.0 && max_ignition_wait >= 0.0,
+         "need min_clearance >= 0, ignition_max_q > 0, max_ignition_wait >= 0");
+    need(target_radius > earth::kRadius, "target radius must be above the Earth's surface");
+}
+
 const char* to_string(Phase p) {
     switch (p) {
         case Phase::Vertical: return "vertical";
         case Phase::PitchOver: return "pitch-over";
         case Phase::GravityTurn: return "gravity-turn";
         case Phase::Coast: return "coast";
+        case Phase::IgnitionWait: return "ignition-wait";
         case Phase::Spacecraft: return "spacecraft";
     }
     return "?";
@@ -337,6 +364,7 @@ Y pad_state(const Vehicle& v, const Mission& m) {
 
 Flight fly_booster(const Vehicle& v, const Mission& m, double kick_deg, const Options& opt, bool keep_log) {
     v.validate();
+    m.validate();
     Flight f;
     Recorder rec{f, keep_log};
     const Pad p = make_pad(m);
@@ -351,7 +379,7 @@ Flight fly_booster(const Vehicle& v, const Mission& m, double kick_deg, const Op
 
     boost.u = [&](double tt, const Y&, const Vec3&) { return rot_z(p.up, w * tt); };
     if (!run_phase(v, boost, Phase::Vertical, t, y, opt,
-                   [&](double, const Y& yy) { return m.vertical_speed - norm(air_velocity(yy)); }, 1000.0, rec)) {
+                   [&](double, const Y& yy) { return m.pitchover_speed - norm(air_velocity(yy)); }, 1000.0, rec)) {
         return f;
     }
     f.t_vertical = t;
@@ -372,14 +400,74 @@ Flight fly_booster(const Vehicle& v, const Mission& m, double kick_deg, const Op
                    1000.0, rec)) {
         return f;
     }
-    f.t_burnout = t;
+    f.t_burnout = t;  // MECO
     f.y_burnout = y;
 
-    y[6] = v.ship_stack();  // the booster separates
+    // Coast with the stages still together until separation (P18-08).
     const Thrusting coast{&v.ship, 0.0, {}};
-    if (!run_phase(v, coast, Phase::Coast, t, y, opt, nullptr, t + m.staging_coast, rec)) return f;
+    if (m.separation_delay > 0.0 &&
+        !run_phase(v, coast, Phase::Coast, t, y, opt, nullptr, t + m.separation_delay, rec)) {
+        return f;
+    }
+
+    // Separation: the stages part with relative speed separation_dv along the vehicle axis (v_rel
+    // at zero angle of attack), momentum conserved. The change of the spacecraft's |v| is booked
+    // as ideal dv, so the loss identity stays exact.
+    f.t_separation = t;
+    const double ms = v.ship_stack();
+    const double mb = v.booster_empty();
+    const Vec3 axis = normalized(air_velocity(y));
+    Y ys = y;
+    Y yb = y;
+    ys[6] = ms;
+    yb[6] = mb;
+    const auto push = [&](Y& yy, double dv) {
+        const double before = norm(vel(yy));
+        const Vec3 nv = vel(yy) + axis * dv;
+        yy[3] = nv.x;
+        yy[4] = nv.y;
+        yy[5] = nv.z;
+        yy[7] += norm(nv) - before;
+    };
+    push(ys, m.separation_dv * mb / (ms + mb));
+    push(yb, -m.separation_dv * ms / (ms + mb));
+    f.y_separation = ys;
+    f.y_booster_separation = yb;
+    y = ys;
+    const double t_sep = t;
+    const auto booster_at = [&](double tt) {
+        if (tt <= t_sep) return yb;
+        return step(v, coast, Phase::Coast, t_sep, yb, tt, opt).y;
+    };
+    const auto clearance = [&](double tt, const Y& yy) { return norm(pos(yy) - pos(booster_at(tt))); };
+    const auto q_of = [&](double tt, const Y& yy) { return evaluate(tt, yy, v, coast, Phase::Coast).s.dynamic_pressure; };
+
+    // Coast to the planned ignition time.
+    const double planned = std::max(t_sep, f.t_burnout + m.staging_coast);
+    f.t_planned_ignition = planned;
+    if (planned > t && !run_phase(v, coast, Phase::Coast, t, y, opt, nullptr, planned, rec)) return f;
+
+    // Ignition only when its conditions hold (P18-08): never forced.
+    const auto unmet = [&](double tt, const Y& yy) {
+        return std::max((m.min_clearance - clearance(tt, yy)) / std::max(m.min_clearance, 1.0),
+                        (q_of(tt, yy) - m.ignition_max_q) / m.ignition_max_q);
+    };
+    if (unmet(t, y) > 0.0) {
+        if (!run_phase(v, coast, Phase::IgnitionWait, t, y, opt, unmet, planned + m.max_ignition_wait, rec)) {
+            char msg[256];
+            std::snprintf(msg, sizeof msg,
+                          "spacecraft ignition conditions not met within %.3g s of the planned time: clearance %.3f m "
+                          "(needs >= %.3f m), dynamic pressure %.1f Pa (needs <= %.1f Pa)",
+                          m.max_ignition_wait, clearance(t, y), m.min_clearance, q_of(t, y), m.ignition_max_q);
+            f.error = msg;
+            return f;
+        }
+    }
     f.t_ignition = t;
     f.y_ignition = y;
+    f.y_booster_ignition = booster_at(t);
+    f.clearance_at_ignition = clearance(t, y);
+    f.q_at_ignition = q_of(t, y);
     f.ok = true;
     return f;
 }
@@ -432,10 +520,29 @@ Flight fly_spacecraft(const Vehicle& v, const Mission& m, const Steering& s, con
         }
         t = tn;
         y = r.y;
-        rec.add(evaluate(t, y, v, ship, Phase::Spacecraft).s);
+        const Sample now = evaluate(t, y, v, ship, Phase::Spacecraft).s;
+        rec.add(now);
+        if (now.altitude < 0.0) {
+            f.error = "spacecraft: the trajectory hit the ground at t = " + std::to_string(t) + " s";
+            return f;
+        }
     }
     f.t_cutoff = t;
     f.y_cutoff = y;
+    // Constraints (P18-04): judged on the whole flight, reported, never hidden.
+    f.violations.clear();
+    char msg[256];
+    if (f.max_accel_g > v.max_accel_g * (1.0 + 1e-9)) {
+        std::snprintf(msg, sizeof msg,
+                      "thrust acceleration %.4f g above the %.4f g limit (throttle range %.2f to %.2f cannot hold it)",
+                      f.max_accel_g, v.max_accel_g, v.throttle_min, v.throttle_max);
+        f.violations.emplace_back(msg);
+    }
+    if (f.max_q > v.q_limit) {
+        std::snprintf(msg, sizeof msg, "dynamic pressure %.1f Pa above the %.1f Pa limit (no throttle bucket is modelled)",
+                      f.max_q, v.q_limit);
+        f.violations.emplace_back(msg);
+    }
     f.ok = true;
     return f;
 }
@@ -495,7 +602,7 @@ Steering from_x(double kick, const std::array<double, 4>& x) { return {kick, x[0
 
 }  // namespace
 
-Solution solve_for_kick(const Vehicle& v, const Mission& m, const Options& opt, const Steering& guess) {
+static Solution solve_for_kick_impl(const Vehicle& v, const Mission& m, const Options& opt, const Steering& guess) {
     Solution sol;
     const double kick = guess.kick_deg;
     // The booster's flight does not depend on the spacecraft steering: fly it once, then the
@@ -526,6 +633,15 @@ Solution solve_for_kick(const Vehicle& v, const Mission& m, const Options& opt, 
             sol.flight = fl;
             sol.errors = e;
             sol.margin = margin(v, fl.y_cutoff);
+            Candidate c{kick, true, false, sol.margin, ""};
+            for (const auto& viol : fl.violations) c.reason += (c.reason.empty() ? "" : "; ") + viol;
+            if (sol.margin < 0.0) {
+                char msg[128];
+                std::snprintf(msg, sizeof msg, "propellant: %.1f kg short of the spacecraft's reserve", -sol.margin);
+                c.reason += (c.reason.empty() ? "" : "; ") + std::string(msg);
+            }
+            c.feasible = c.reason.empty();
+            sol.candidates = {c};
             return sol;
         }
         std::array<std::array<double, 4>, 4> jac{};
@@ -559,7 +675,7 @@ Solution solve_for_kick(const Vehicle& v, const Mission& m, const Options& opt, 
             lam *= 0.5;
         }
         if (!accepted) {
-            sol.error = "Newton step failed";
+            sol.error = "guidance did not converge (Newton step failed to reduce the orbit errors)";
             return sol;
         }
         x = xn;
@@ -570,6 +686,13 @@ Solution solve_for_kick(const Vehicle& v, const Mission& m, const Options& opt, 
     return sol;
 }
 
+Solution solve_for_kick(const Vehicle& v, const Mission& m, const Options& opt, const Steering& guess) {
+    Solution sol = solve_for_kick_impl(v, m, opt, guess);
+    if (sol.candidates.empty()) sol.candidates = {Candidate{guess.kick_deg, false, false, 0.0, sol.error}};
+    sol.kick_evaluations = 1;
+    return sol;
+}
+
 Steering first_guess(const Vehicle& v) {
     // Burn time: the ascent propellant at full flow, less 5 % (the throttle only lengthens it).
     const double mdot = v.ship_tw * v.ship_stack() / v.ship.isp_vac;
@@ -577,48 +700,83 @@ Steering first_guess(const Vehicle& v) {
 }
 
 Solution solve(const Vehicle& v, const Mission& m, const Options& opt) {
-    int evals = 0;
+    if (!(opt.kick_min > 0.0 && opt.kick_max >= opt.kick_min && opt.kick_step > 0.0 && opt.kick_tol > 0.0)) {
+        throw std::invalid_argument("ascent kick search: need 0 < kick_min <= kick_max, kick_step > 0, kick_tol > 0");
+    }
+    std::vector<Candidate> all;
     Steering warm = first_guess(v);
-    std::string last_error;
     const auto at = [&](double kick) {
-        ++evals;
         Steering g = warm;
         g.kick_deg = kick;
         Solution s = solve_for_kick(v, m, opt, g);
-        if (s.ok) {
-            warm = s.steering;
-        } else {
-            last_error = s.error;
-        }
+        if (s.ok) warm = s.steering;  // warm-start the next kick from the last converged one
+        all.push_back(s.candidates.front());
         return s;
     };
-    const auto value = [](const Solution& s) { return s.ok ? s.margin : -std::numeric_limits<double>::infinity(); };
+    const auto value = [](const Solution& s) {
+        return s.ok && s.candidates.front().feasible ? s.margin : -std::numeric_limits<double>::infinity();
+    };
 
-    // Coarse grid, warm-starting each kick from the last solution.
-    Solution best;
-    double best_kick = 0.0;
-    for (double k = 1.0; k <= 6.0 + 1e-9; k += 0.5) {
-        Solution s = at(k);
-        if (value(s) > value(best)) {
-            best = s;
-            best_kick = k;
+    // Deterministic grid, warm-started in order.
+    std::vector<double> kicks;
+    for (int i = 0;; ++i) {
+        const double k = opt.kick_min + i * opt.kick_step;
+        if (k > opt.kick_max + 1e-9) break;
+        kicks.push_back(k);
+    }
+    std::vector<Solution> grid;
+    for (const double k : kicks) grid.push_back(at(k));
+    // Continuation: a kick whose guidance did not converge is retried from a converged
+    // neighbour's steering, sweeping up then down, until nothing changes (deterministic; every
+    // attempt is a candidate).
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int dir : {+1, -1}) {
+            const int n = static_cast<int>(grid.size());
+            for (int j = dir > 0 ? 1 : n - 2; j >= 0 && j < n; j += dir) {
+                const auto i = static_cast<std::size_t>(j);
+                const auto from = static_cast<std::size_t>(j - dir);
+                if (grid[i].ok || !grid[from].ok) continue;
+                warm = grid[from].steering;
+                Solution s = at(kicks[i]);
+                if (s.ok) {
+                    grid[i] = s;
+                    changed = true;
+                }
+            }
         }
     }
-    if (!best.ok) {
-        best.error = "no kick angle from 1 to 6 deg reached orbit (last: " + last_error + ")";
-        best.kick_evaluations = evals;
-        return best;
+    Solution best;
+    double best_kick = 0.0;
+    for (std::size_t i = 0; i < grid.size(); ++i) {
+        if (value(grid[i]) > value(best)) {
+            best = grid[i];
+            best_kick = kicks[i];
+        }
     }
-    // Golden-section search on [best - 0.5, best + 0.5].
+    if (value(best) == -std::numeric_limits<double>::infinity()) {
+        Solution none;
+        none.error = "no feasible trajectory for kick angles " + std::to_string(opt.kick_min) + " to " +
+                     std::to_string(opt.kick_max) + " deg (every candidate's reason is listed)";
+        none.candidates = all;
+        none.kick_evaluations = static_cast<int>(all.size());
+        return none;
+    }
+    std::string warning;
+    if (best_kick <= opt.kick_min + 1e-9 || best_kick >= opt.kick_max - 1e-9) {
+        warning = "the best kick (" + std::to_string(best_kick) +
+                  " deg) is on the edge of the searched range: a better one may lie outside it; widen the range";
+    }
+    // Golden-section search for the largest feasible margin around the best grid point.
     const double gr = (std::sqrt(5.0) - 1.0) / 2.0;
-    double lo = best_kick - 0.5;
-    double hi = best_kick + 0.5;
+    double lo = std::max(opt.kick_min, best_kick - opt.kick_step);
+    double hi = std::min(opt.kick_max, best_kick + opt.kick_step);
     warm = best.steering;
     double c = hi - gr * (hi - lo);
     double d = lo + gr * (hi - lo);
     Solution sc = at(c);
     Solution sd = at(d);
-    while (hi - lo > 1e-4) {
+    while (hi - lo > opt.kick_tol) {
         if (value(sc) > value(sd)) {
             hi = d;
             d = c;
@@ -638,8 +796,55 @@ Solution solve(const Vehicle& v, const Mission& m, const Options& opt) {
     for (const Solution* s : {&sc, &sd}) {
         if (value(*s) > value(best)) best = *s;
     }
-    best.kick_evaluations = evals;
+    best.candidates = all;
+    best.kick_evaluations = static_cast<int>(all.size());
+    best.warning = warning;
     return best;
+}
+
+std::array<Gate, 3> evaluate_gates(const Vehicle& v, const Mission& m, const Solution& s, double sizing_losses) {
+    std::array<Gate, 3> g{Gate{"AV-1", false, ""}, Gate{"AV-2", false, ""}, Gate{"AV-3", false, ""}};
+    char buf[512];
+    const Flight& f = s.flight;
+    // AV-1: orbit insertion within the tolerances.
+    bool inserted = s.ok && f.ok;
+    if (inserted) {
+        for (std::size_t i = 0; i < 4; ++i) inserted = inserted && std::abs(s.errors[i]) <= kInsertionTolerance[i];
+    }
+    std::snprintf(buf, sizeof buf,
+                  "radius %.3g m (tol %.3g), flight-path angle %.3g deg (tol %.3g), speed %.3g m/s (tol %.3g), "
+                  "inclination %.3g deg (tol %.3g)",
+                  s.errors[0] * 1e3, kInsertionTolerance[0] * 1e3, s.errors[1], kInsertionTolerance[1], s.errors[2],
+                  kInsertionTolerance[2], s.errors[3], kInsertionTolerance[3]);
+    g[0].pass = inserted;
+    g[0].detail = inserted ? buf : (s.ok ? std::string("outside tolerance: ") + buf : "not reached: " + s.error);
+    // AV-2: the sized vehicle does it within every constraint, with propellant above the reserve.
+    std::string why;
+    for (const auto& viol : f.violations) why += (why.empty() ? "" : "; ") + viol;
+    if (inserted && s.margin < 0.0) why += (why.empty() ? "" : "; ") + std::string("margin below zero");
+    g[1].pass = inserted && why.empty() && s.margin >= 0.0;
+    std::snprintf(buf, sizeof buf,
+                  "margin %.1f kg; max thrust acceleration %.6f g (limit %.3f); min throttle %.4f (range %.2f to %.2f); "
+                  "max q %.1f Pa; ignition after %.3f s wait, clearance %.3f m, q %.1f Pa",
+                  s.margin, f.max_accel_g, v.max_accel_g, f.min_throttle, v.throttle_min, v.throttle_max, f.max_q,
+                  f.t_ignition - f.t_planned_ignition, f.clearance_at_ignition, f.q_at_ignition);
+    g[1].detail = std::string(buf) + (why.empty() ? "" : " | FAILS: " + why);
+    // AV-3: the loss accounting closes, and the flown losses are within the sizing's assumption.
+    const Y y0 = pad_state(v, m);
+    const double v0 = std::hypot(y0[3], y0[4], y0[5]);
+    const double v1 = std::hypot(f.y_cutoff[3], f.y_cutoff[4], f.y_cutoff[5]);
+    const double total = f.gravity_loss() + f.drag_loss() + f.steering_loss();
+    const double residual = std::abs(f.ideal_dv() - total - (v1 - v0));
+    const bool closes = residual <= 1e-4 && f.gravity_loss() > 0.0 && f.drag_loss() >= 0.0 && f.steering_loss() >= 0.0;
+    const bool given = !std::isnan(sizing_losses);
+    g[2].pass = inserted && closes && given && total <= sizing_losses;
+    std::snprintf(buf, sizeof buf, "flown losses %.1f m/s (gravity %.1f, drag %.1f, steering %.1f); identity residual %.2e m/s; "
+                  "sizing assumed %.1f m/s",
+                  total, f.gravity_loss(), f.drag_loss(), f.steering_loss(), residual, sizing_losses);
+    g[2].detail = std::string(buf) + (!given ? " | NOT EVALUATED: sizing losses not given"
+                                      : (!closes ? " | FAILS: loss accounting does not close"
+                                         : (total > sizing_losses ? " | FAILS: flown losses exceed the sizing assumption (re-size)" : "")));
+    return g;
 }
 
 }  // namespace vtvl::orbit::ascent

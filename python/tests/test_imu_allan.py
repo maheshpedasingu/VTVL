@@ -104,7 +104,7 @@ def test_v15_accel_velocity_random_walk_within_10_percent(record, imu_cfg):
     assert max(w[0] for w in worst) < 0.10
 
 
-@pytest.mark.slow  # simulates 10 hours of IMU output
+@pytest.mark.full  # simulates 10 hours of IMU output
 def test_bias_random_walk_within_20_percent_over_10_hours(long_record, imu_cfg):
     worst = _check(long_record, GYRO, imu_cfg["gyro_arw_rad_sqrt_s"], imu_cfg["gyro_bias_rw_rad_s_sqrt_s"], "gyro")
     worst += _check(long_record, ACCEL, imu_cfg["accel_vrw_m_s_sqrt_s"], imu_cfg["accel_bias_rw_m_s2_sqrt_s"],

@@ -90,7 +90,8 @@ TEST(Phase13FreeReturn, TrfV1_OneUninterruptedFlightReproducesTheAnalysis) {
     EXPECT_LT(closest - fr::kMoonRadius, d.analysis.perilune.altitude + 1'000.0);
 }
 
-TEST(Phase13FreeReturn, TrfV1_DifferentTargetsAndDatesAreComputedNotStored) {
+// Full validation (T-01): a campaign or sweep; runs with ctest -L full (CI runs it).
+TEST(Phase13FreeReturn, Full_TrfV1_DifferentTargetsAndDatesAreComputedNotStored) {
     // ORB-03: nothing hand-entered. Other targets and another date give other converged designs.
     fr::Spec spec = spec_at(2027, 1, 18);
     spec.perilune_altitude = 3'000e3;

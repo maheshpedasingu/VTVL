@@ -83,7 +83,8 @@ TEST(Phase16Guidance, LimitsComeBeforeRange) {
     EXPECT_LT(ok.peak_g, 10.0);
 }
 
-TEST(Phase16Guidance, EntV2_DispersedCampaignStaysWithinLimitsAndLands) {
+// Full validation (T-01): a campaign or sweep; runs with ctest -L full (CI runs it).
+TEST(Phase16Guidance, Full_EntV2_DispersedCampaignStaysWithinLimitsAndLands) {
     // Twelve runs (the CLI runs any number): entry angle -6.5 +- 0.25 deg, density x(1 +- 0.15),
     // L/D and ballistic coefficient x(1 +- 0.05), all unknown to the guidance. Measured over 30
     // runs: all reached, miss at most 4.9 km, peak at most 9.505 g, heat flux at most 3.43 MW/m^2.

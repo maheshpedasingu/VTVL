@@ -106,9 +106,12 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r python\requirements.txt
 cd python
-python -m pytest                  # quick: skips the long statistical campaigns (finds build\windows-msvc\Release)
-python -m pytest --runslow        # everything, as CI runs it (several minutes on a laptop)
+python -m pytest                  # FAST (about 2 min): not full validation (finds build\windows-msvc\Release)
+python -m pytest --full           # FULL VALIDATION: everything, as CI runs it (about 12 min on a laptop)
 ```
+
+Fast and full runs, for both C++ and Python, are described in [docs/TESTING.md](docs/TESTING.md).
+A fast run that passes is **not** full validation.
 
 The Python tests call the C++ programs (`vtvl_sim`, `vtvl_fsw`, `vtvl_orbit`,
 `vtvl_core_crosscheck`), so build first. A test that needs a program **fails** if it is missing,

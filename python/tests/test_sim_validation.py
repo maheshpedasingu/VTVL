@@ -26,6 +26,10 @@ import pytest
 from vtvl import quaternion_ref, reference_6dof, telemetry
 
 SCENARIOS = ["hop_open_loop.toml", "hop_gimbal_pulse.toml", "tumble_burn_3d.toml", "free_fall_constant_g.toml"]
+# The fast run validates the free-fall scenario row by row; the three full flights (10 to 30 s of
+# reference integration each) are full validation (T-01).
+_FAST_SCENARIO = "free_fall_constant_g.toml"
+_PARAMS = [s if s == _FAST_SCENARIO else pytest.param(s, marks=pytest.mark.full) for s in SCENARIOS]
 
 
 def _angle_between(ra: np.ndarray, rb: np.ndarray) -> float:
@@ -36,7 +40,7 @@ def _angle_between(ra: np.ndarray, rb: np.ndarray) -> float:
     return float(np.arctan2(s, 0.5 * (np.trace(m) - 1.0)))
 
 
-@pytest.fixture(scope="module", params=SCENARIOS)
+@pytest.fixture(scope="module", params=_PARAMS, ids=SCENARIOS)
 def run(request, sim_exe, repo_root, tmp_path_factory):
     scenario = repo_root / "config" / "scenarios" / request.param
     out = tmp_path_factory.mktemp(request.param.replace(".toml", ""))
@@ -96,6 +100,7 @@ def test_end_time_matches_reference(run):
     assert abs(meta["t_end_s"] - ref.t_end) < 1e-6, (meta["t_end_s"], ref.t_end)
 
 
+@pytest.mark.full  # convergence study: 4 hop flights at decreasing ticks
 def test_error_shrinks_with_tick(sim_exe, repo_root, tmp_path):
     """The residual C++/reference difference is integration error: halving the
     physics tick (FSW and telemetry rates unchanged) must reduce it."""

@@ -33,7 +33,7 @@ def test_single_run_identical(sim_exe, fsw_exe, repo_root, tmp_path):
     assert ja == jb
 
 
-@pytest.mark.slow  # 2 x 3 flights
+@pytest.mark.full  # 2 x 3 flights
 def test_monte_carlo_identical(sim_exe, fsw_exe, repo_root, tmp_path):
     scen = str(repo_root / "config/scenarios/guided_landing_engine_fault.toml")
     a = _run(sim_exe, [scen, "--monte-carlo", "3", "--out"], tmp_path, "mc_in_process")
@@ -51,7 +51,7 @@ def test_deadline_option_accepted(sim_exe, fsw_exe, repo_root, tmp_path):
     assert json.loads((out / "run.json").read_text())["touchdown"]["within_limits"] is True
 
 
-@pytest.mark.slow  # 2 x 2 x 2 x 4 cases = 32 flights
+@pytest.mark.full  # 2 x 2 x 2 x 4 cases = 32 flights
 def test_fault_cases_identical_in_sil(sim_exe, fsw_exe):
     """FM-02, FM-03 in SIL: detection, latency, classification, responses and outcome per
     flight are identical with the flight software in its own process (the full 27-case

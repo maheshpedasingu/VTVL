@@ -30,7 +30,7 @@ def _scenario_with(repo_root: Path, tmp_path: Path, extra: str) -> Path:
     return path
 
 
-@pytest.mark.slow  # 30 full flights
+@pytest.mark.full  # 30 full flights
 def test_landing_campaign(sim_exe, repo_root, tmp_path):
     out = tmp_path / "mc"
     subprocess.run([str(sim_exe), str(repo_root / "config/scenarios/guided_landing.toml"), "--monte-carlo",
