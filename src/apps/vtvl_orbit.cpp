@@ -12,6 +12,10 @@
 //   vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]
 //                         [--g3 MOON_FILE SUN_FILE]     (G3: JPL Moon and Sun; default G2)
 //   vtvl_orbit ephemeris FILE tdb_seconds                 (interpolated state from a Horizons table)
+//   vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]
+//                                                         (equatorial eastward entry at 120 km)
+//   vtvl_orbit entry SPEED FPA_DEG BANK_DEG [same options]  (one constant-bank entry)
+// Entry vehicle values are LABELLED PLACEHOLDERS (P15-02) until vehicle sizing (E3).
 // propagate models: pointmass (G0), j2 (G1), earthmoon:<epoch TDB seconds since J2000> (G2).
 // SI units, Earth-centred inertial frame, Earth constants of orbit/constants.hpp. Prints one
 // JSON object on stdout with every number written to 17 significant digits, so the Python
@@ -28,6 +32,7 @@
 
 #include "orbit/constants.hpp"
 #include "orbit/cr3bp.hpp"
+#include "orbit/entry.hpp"
 #include "orbit/ephemeris.hpp"
 #include "orbit/freereturn.hpp"
 #include "orbit/kepler.hpp"
@@ -55,6 +60,8 @@ int usage() {
                  "  vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]\n"
                  "                        [--g3 MOON_FILE SUN_FILE]\n"
                  "  vtvl_orbit ephemeris FILE tdb_seconds\n"
+                 "  vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]\n"
+                 "  vtvl_orbit entry SPEED FPA_DEG BANK_DEG [same options]\n"
                  "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000>\n");
     return 2;
 }
@@ -73,6 +80,61 @@ State state_from(char** a) { return {{num(a[0]), num(a[1]), num(a[2])}, {num(a[3
 void print_state(const State& s) {
     std::printf("\"r\": [%.17g, %.17g, %.17g], \"v\": [%.17g, %.17g, %.17g]", s.r.x, s.r.y, s.r.z, s.v.x, s.v.y,
                 s.v.z);
+}
+
+namespace en = vtvl::orbit::entry;
+
+// Entry options from "--ld X --beta X --rn X --gmax X --vacuum"; the remaining arguments are returned.
+std::vector<std::string> entry_options(const std::vector<std::string>& in, en::Vehicle& v, en::Limits& l, en::Options& o) {
+    std::vector<std::string> rest;
+    for (std::size_t k = 0; k < in.size(); ++k) {
+        const std::string& a = in[k];
+        const bool has = k + 1 < in.size();
+        if (a == "--ld" && has) {
+            v.lift_to_drag = num(in[++k].c_str());
+        } else if (a == "--beta" && has) {
+            v.ballistic_coefficient = num(in[++k].c_str());
+        } else if (a == "--rn" && has) {
+            v.nose_radius = num(in[++k].c_str());
+        } else if (a == "--gmax" && has) {
+            l.max_g = num(in[++k].c_str());
+        } else if (a == "--vacuum") {
+            o.upper_air = en::UpperAir::Vacuum;
+        } else {
+            rest.push_back(a);
+        }
+    }
+    return rest;
+}
+
+void print_result(const char* name, const en::Result& r) {
+    std::printf("\"%s\": {\"outcome\": \"%s\", \"peak_g\": %.17g, \"peak_g_time\": %.17g, \"peak_heat_flux\": %.17g, "
+                "\"heat_load\": %.17g, \"min_altitude\": %.17g, \"duration\": %.17g}",
+                name, en::to_string(r.outcome), r.peak_g, r.peak_g_time, r.peak_heat_flux, r.heat_load, r.min_altitude,
+                r.duration);
+}
+
+void print_corridor(const en::Corridor& c) {
+    std::printf("\"corridor\": {\"ok\": %s, \"error\": \"%s\", \"steep_deg\": %.17g, \"shallow_deg\": %.17g, "
+                "\"width_deg\": %.17g, \"has_skip_boundary\": %s, ",
+                c.ok ? "true" : "false", c.error.c_str(), c.steep_deg, c.shallow_deg, c.width_deg(),
+                c.has_skip_boundary ? "true" : "false");
+    print_result("steep_edge", c.steep_edge);
+    std::printf(", ");
+    print_result("shallow_edge", c.shallow_edge);
+    std::printf("}");
+}
+
+void print_vehicle(const en::Vehicle& v, const en::Limits& l, const en::Options& o) {
+    std::printf("\"vehicle\": {\"lift_to_drag\": %.17g, \"ballistic_coefficient\": %.17g, \"nose_radius\": %.17g, "
+                "\"max_g\": %.17g, \"upper_air\": \"%s\", \"label\": \"PLACEHOLDER (P15-02) until vehicle sizing (E3)\"}",
+                v.lift_to_drag, v.ballistic_coefficient, v.nose_radius, l.max_g,
+                o.upper_air == en::UpperAir::Vacuum ? "vacuum above 86 km" : "isothermal above 86 km");
+}
+
+// Equatorial, eastward entry-interface state at 120 km with the given inertial speed.
+State equatorial_entry(double speed) {
+    return {{vtvl::orbit::earth::kRadius + 120e3, 0.0, 0.0}, {0.0, speed, 0.0}};
 }
 
 }  // namespace
@@ -220,6 +282,28 @@ int main(int argc, char** argv) {
                         ts::earth_rotation_angle(u));
             return 0;
         }
+        if (mode == "corridor" || mode == "entry") {
+            en::Vehicle v;
+            en::Limits l;
+            en::Options o;
+            const auto rest = entry_options(std::vector<std::string>(argv + 2, argv + argc), v, l, o);
+            if ((mode == "corridor" && rest.size() != 1) || (mode == "entry" && rest.size() != 3)) {
+                return usage();
+            }
+            const State ref = equatorial_entry(num(rest[0].c_str()));
+            std::printf("{");
+            print_vehicle(v, l, o);
+            std::printf(", ");
+            if (mode == "corridor") {
+                print_corridor(en::corridor(ref, v, l, o));
+            } else {
+                constexpr double d = 3.14159265358979323846 / 180.0;
+                const auto r = en::fly(en::with_flight_path_angle(ref, num(rest[1].c_str()) * d), num(rest[2].c_str()) * d, v, o);
+                print_result("result", r);
+            }
+            std::printf("}\n");
+            return 0;
+        }
         if (mode == "ephemeris") {
             if (argc != 4) {
                 return usage();
@@ -301,7 +385,20 @@ int main(int argc, char** argv) {
             } else {
                 std::printf(" \"gravity\": \"G2\", \"moon\": \"ANALYTIC (mean elements, not an ephemeris)\", ");
             }
-            std::printf("\"entry_target\": \"placeholder until the entry corridor (ENT-01)\"}\n");
+            // ENT-01: accept the return only if its entry angle lies inside the corridor computed
+            // for its own entry-interface position, speed and heading.
+            if (a.entry.reached) {
+                const en::Vehicle ev;
+                const en::Limits el;
+                const en::Options eo;
+                const auto c = en::corridor(a.entry.state, ev, el, eo);
+                std::printf("\n ");
+                print_vehicle(ev, el, eo);
+                std::printf(",\n ");
+                print_corridor(c);
+                std::printf(",\n \"accepted\": %s, ", c.ok && c.contains(a.entry.fpa_deg) ? "true" : "false");
+            }
+            std::printf("\"entry_check\": \"ENT-01: entry angle inside the corridor for this entry\"}\n");
             if (!csv.empty()) {
                 // std::ofstream, not fopen: MSVC flags fopen (C4996) and warnings are errors.
                 std::ofstream f(csv);

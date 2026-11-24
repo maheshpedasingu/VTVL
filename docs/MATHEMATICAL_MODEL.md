@@ -2393,3 +2393,131 @@ exercised in C++.
 
 Not yet: GRAV-V3, G3 against a published spacecraft trajectory segment. It needs public
 spacecraft data and comes later.
+
+## 32. Phase 15: atmospheric entry and the entry corridor (H2, H7, P15-01 to P15-03; ENT-01)
+
+### Entry dynamics
+
+The spacecraft is a point mass with lift and drag at constant trim (3 degrees of freedom), flown
+in ECI from the 120 km interface:
+
+    r'' = g_G1(r) + (q / beta) ( -v_hat_rel + (L/D) l_hat ),   q = rho |v_rel|^2 / 2,
+    v_rel = v - omega_E z x r
+
+Terms:
+- beta = m/(C_D A) is the ballistic coefficient.
+- l_hat is perpendicular to v_rel, rotated by the bank angle sigma from the "up" side:
+  sigma = 0 is full lift up, sigma = 180 deg is full lift down.
+- The sensed deceleration is |aerodynamic acceleration| / g0.
+- Integration uses DOP853 (rtol 1e-10, atol 1e-6) in 0.5 s pieces. Loads are sampled every 0.5 s,
+  and the peak is refined by the parabola through the largest sample and its neighbours.
+
+A flight ends as captured below 25 km, or as skipped out at the first sample back above 120 km
+while climbing.
+
+The spacecraft values are **labelled placeholders** (P15-02) until vehicle sizing (E3):
+
+| Value | Placeholder |
+| --- | --- |
+| L/D | 0.3 |
+| beta | 300 kg/m^2 |
+| nose radius | 1 m |
+| deceleration limit | 10 g |
+
+### Heating indicator (H2)
+
+Sutton and Graves (NASA TR R-376, 1971, Table II) give, for air,
+q_dot = K sqrt(p_s/R_N) (H_s - H_w) with K = 0.1112 kg/(s m^1.5 atm^0.5). With p_s ~ rho V^2
+(Newtonian, in atm) and H_s - H_w ~ V^2/2 (cold wall):
+
+    q_dot = k sqrt(rho / R_N) V^3,   k = K / (2 sqrt(101325)) = 1.7467e-4 (SI)
+
+This is within 0.4 % of the commonly quoted 1.74e-4. The heat load is the integral of q_dot over
+the flight. Radiative heating is not modelled (H7). That is a stated limitation for lunar return.
+
+### Atmosphere above 86 km (P15-03, a deviation from Part 3 section 3.2)
+
+USSA-1976 ends at 86 km. Above it, the code uses either vacuum, or the isothermal continuation
+rho(86 km) exp(-(z - 86 km)/H), with H the scale height at 86 km (about 5.6 km). The density is
+then continuous at 86 km. For the lunar-return corridor below, the two treatments move the edges
+by 0.009 deg (steep) and 0.015 deg (shallow). A sourced 86 to 1000 km table replaces both later.
+
+### The corridor (P15-01, ENT-01)
+
+For the position, speed and heading of an entry state, the inertial flight-path angle is varied
+and each edge is found by bisection to 1e-5 deg:
+- **Shallow (overshoot) edge, full lift down:** the shallowest angle that is still captured.
+  Below orbital speed (LEO return) a lift-down entry is captured at every angle searched, so
+  there is no skip-out edge.
+- **Steep (undershoot) edge, full lift up:** the angle at which the peak deceleration equals the
+  limit.
+
+The edge trajectories hold their bank for the whole flight, as the classical definition does.
+They are not flyable profiles: the lift-down edge dives to over 20 g. Guidance (H6, later) flies
+inside the corridor by modulating the bank.
+
+**Lunar return** (11 km/s, equatorial and eastward, placeholder vehicle): **-7.123 to -4.833 deg**
+(2.29 deg wide). At the steep edge: 10.0 g, 3.55 MW/m^2, 289 MJ/m^2. An entry at -6.5 deg with
+full lift up skips out, so the vehicle must modulate its lift.
+
+**LEO return** (7.8 km/s): the steep edge is -6.59 deg, with no skip-out edge.
+
+**Corridor over L/D and beta** (steep to shallow edge, width; inertial flight-path angle in deg):
+
+At 11.0 km/s (equatorial, eastward):
+
+| L/D | beta 200 | beta 300 | beta 500 |
+| --- | --- | --- | --- |
+| 0.2 | -6.65 to -4.80 (1.85) | -6.82 to -4.94 (1.88) | -6.98 to -5.12 (1.86) |
+| 0.3 | -6.95 to -4.69 (2.26) | -7.12 to -4.83 (2.29) | -7.29 to -5.01 (2.28) |
+| 0.4 | -7.19 to -4.61 (2.59) | -7.37 to -4.75 (2.62) | -7.55 to -4.93 (2.62) |
+
+At 7.8 km/s there is no skip-out edge; the steep edge is:
+
+| L/D | beta 200 | beta 300 | beta 500 |
+| --- | --- | --- | --- |
+| 0.2 | -5.95 | -5.80 | -5.62 |
+| 0.3 | -6.69 | -6.59 | -6.40 |
+| 0.4 | -7.26 | -7.20 | -7.00 |
+
+**ENT-01 in the free return.** `vtvl_orbit freereturn` computes the corridor for the design's own
+entry-interface state and reports `"accepted"` only if the entry angle lies inside it. The
+2027-01-10 design enters at -6.50 deg within -7.09 to -4.81 deg and is accepted. The same date
+designed for -4.0 deg converges as a trajectory but is rejected.
+
+### Verification
+
+C++ (`tests/unit/test_phase15_entry.cpp`, 9 tests):
+- **Allen–Eggers** (NACA Report 1381): a ballistic entry at 30 deg into rho0 exp(-z/H) peaks at
+  V^2 sin|gamma| / (2 e H) and at the matching heat flux, both within 2 %.
+- **Heating constant:** k derived from K = 0.1112.
+- **Atmosphere:** continuous at 86 km; the vacuum option above it.
+- **ENT-V1:** 1e-3 deg beyond each edge flips the outcome: skip-out or capture at the shallow
+  edge, over or under the limit at the steep edge.
+- **Physics:**
+  - more lift widens the corridor;
+  - a stricter g limit moves only the steep edge;
+  - LEO has no skip-out edge;
+  - the turning atmosphere makes an eastward entry gentler than a westward one (9.42 g against
+    10.06 g at -7 deg);
+  - a skip-out is declared within one sample of climbing through 120 km.
+- **P15-03:** the two upper-air treatments differ by less than 0.05 deg.
+- **ENT-01:** free return accepted at -6.5 deg and rejected at -4.0 deg.
+
+Python (`python/tests/test_orbit.py`, 6 tests):
+- **Independent re-flights:** SciPy re-flies four entries with the independent Python USSA-1976 and
+  event location. Outcome, peak g (1e-3), peak heat flux (1e-4) and heat load (2e-3) agree.
+- **Corridor edges** (slow): SciPy brentq root-finding agrees to 4e-7 deg (steep) and 4e-6 deg
+  (shallow).
+- **ENT-01 in the free-return output.**
+
+Mutations (four):
+- lift up and down swapped;
+- the atmosphere turning the wrong way;
+- heat flux with V^2;
+- skip-out declared 50 km too high.
+
+**All four are detected by the C++ tests and by Python.** The C++ tests first missed the second
+and the fourth, so two tests were added. While writing the
+tests, the heating-constant test also caught 2 sqrt(101325) typed as 317.317 instead of 318.316.
+The constant is now computed.

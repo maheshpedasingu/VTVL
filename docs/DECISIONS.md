@@ -528,3 +528,31 @@ skipped quietly ("s") instead of failing.
 | H-T1 | A Python test that needs a C++ program fails when the program is missing; `VTVL_ALLOW_MISSING_PROGRAMS=1` skips instead, with the reason shown |
 | H-T2 | A Python test also fails when the program is older than any file in the source folders it is built from (2 s tolerance), since a failed build without `--clean-first` leaves the old program in place; `VTVL_ALLOW_STALE_PROGRAMS=1` turns this off |
 | H-T3 | The long statistical campaigns keep their size: the run time (about 7 to 9 minutes with `--runslow`) is theirs, and shortening them would weaken what they verify. Running tests in parallel (pytest-xdist) is an option for the user's machine, not adopted here |
+
+## 2026-11-24 - Expansion decisions H2, H7 and the entry-corridor approach (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-24, by explicit choice when asked before the entry
+work ("Approve H2 and H7", "Bound it, table later", "Yes, as proposed").
+**Recorded by:** Claude (AI assistant).
+
+| ID | Approved |
+| --- | --- |
+| H2 | Heating as an indicator: Sutton–Graves convective stagnation heat flux and its integral (heat load) against stated limits; no thermal model of the structure |
+| H7 | Radiative heating not modelled in the first version; stated as a limitation for lunar return (about 11 km/s) |
+| P15-01 | Classical corridor: shallow edge = skip-out boundary flown with full lift down (bank 180 deg); steep edge = peak sensed deceleration at the limit flown with full lift up (bank 0); entry interface 120 km |
+| P15-02 | Spacecraft entry inputs as LABELLED placeholders until vehicle sizing (E3): L/D 0.3, ballistic coefficient m/(C_D A) 300 kg/m^2, nose radius 1 m, deceleration limit 10 g; the corridor is also tabulated over ranges of L/D and ballistic coefficient |
+| P15-03 | **Deviation from Part 3 section 3.2** (US76 to 1000 km): the US76 model ends at 86 km. Until a sourced 86–1000 km table is vendored, the corridor is computed both with vacuum above 86 km and with an exponential continuation as a bound, and the movement of its edges is reported |
+
+E3, E6 to E8, F6 to F9, H1, H3 to H6 and H8 remain **Proposed**.
+
+## 2026-11-24 - Phase 15: entry implementation choices (PROPOSED)
+
+**Status: Proposed**, for review. **Recorded by:** Claude (AI assistant).
+
+| ID | Proposed |
+| --- | --- |
+| P15-04 | 3-DoF point-mass entry with constant L/D and ballistic coefficient (trim), bank angle about the air-relative velocity, atmosphere turning with the Earth, gravity G1 |
+| P15-05 | Sutton–Graves k = 0.1112 / (2 sqrt(101325)) = 1.7467e-4 SI, derived from TR R-376 Table II with p_s = rho V^2 and H_s - H_w = V^2/2 |
+| P15-06 | Flight ends captured below 25 km, or skipped out at the first sample above 120 km while climbing; loads sampled every 0.5 s with parabolic peak refinement |
+| P15-07 | Corridor edges by bisection to 1e-5 deg in -30 to -0.2 deg; without a skip-out edge (below orbital speed) the shallow side is reported as "no skip-out boundary" |
+| P15-08 | ENT-01 applied in `vtvl_orbit freereturn`: corridor computed at the design's own entry-interface state; `"accepted"` only inside it |

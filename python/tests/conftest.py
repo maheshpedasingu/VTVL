@@ -53,7 +53,7 @@ def find_exe(name: str, env_var: str) -> Path | None:
 # The source folders (under src/) and the main file each program is built from, for the
 # staleness check below.
 _SOURCES = {
-    "vtvl_orbit": (["core", "orbit"], "apps/vtvl_orbit.cpp"),
+    "vtvl_orbit": (["core", "orbit", "world"], "apps/vtvl_orbit.cpp"),
     "vtvl_core_crosscheck": (["core"], "apps/core_crosscheck.cpp"),
     "vtvl_sim": (["core", "fsw", "sim", "sensors", "world", "interfaces"], "apps/vtvl_sim.cpp"),
     "vtvl_fsw": (["core", "fsw", "sim", "sensors", "world", "interfaces"], "apps/vtvl_fsw.cpp"),

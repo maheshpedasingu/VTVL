@@ -28,6 +28,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase12c_moon_time.cpp
   unit/test_phase13_freereturn.cpp
   unit/test_phase14_ephemeris.cpp
+  unit/test_phase15_entry.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

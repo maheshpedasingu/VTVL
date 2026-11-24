@@ -250,3 +250,39 @@ def test_cpp_g3_free_return_reflown_by_scipy(orbit_exe):
     assert tp == pytest.approx(cpp["perilune"]["t_s"], abs=0.01)
     assert fpa == pytest.approx(-6.5, abs=1e-4)
     assert te == pytest.approx(cpp["entry"]["t_s"], abs=0.01)
+
+
+# --- Phase 15: entry and corridor (ENT-01, ENT-V1, F10) ----------------------------------------
+
+@pytest.mark.parametrize("fpa,bank", [(-6.0, 0.0), (-7.0, 0.0), (-5.5, 180.0), (-6.5, 60.0)])
+def test_cpp_entry_matches_scipy(orbit_exe, fpa, bank):
+    cpp = orbit.run_cpp(orbit_exe, "entry", 11000.0, fpa, bank)["result"]
+    py = orbit.fly_entry(11000.0, fpa, bank)
+    assert cpp["outcome"] == py["outcome"]
+    # C++ samples loads every 0.5 s (parabolic peak refinement) and stops at the first sample
+    # below the capture altitude; SciPy uses a 0.01 s grid and stops exactly there. A sharp peak
+    # just before capture (the -5.5 deg lift-down dive, 41 g) differs by 2e-4.
+    assert cpp["peak_g"] == pytest.approx(py["peak_g"], rel=1e-3)
+    assert cpp["peak_heat_flux"] == pytest.approx(py["peak_heat_flux"], rel=1e-4)
+    assert cpp["heat_load"] == pytest.approx(py["heat_load"], rel=2e-3)  # trapezoid at 0.5 s vs 0.01 s
+
+
+@pytest.mark.slow  # about 2 minutes of SciPy root finding
+def test_cpp_corridor_matches_scipy_root_finding(orbit_exe):
+    cpp = orbit.run_cpp(orbit_exe, "corridor", 11000.0)["corridor"]
+    steep, shallow = orbit.corridor_edges(11000.0)
+    assert cpp["ok"] and cpp["has_skip_boundary"]
+    assert cpp["steep_deg"] == pytest.approx(steep, abs=1e-3)
+    assert cpp["shallow_deg"] == pytest.approx(shallow, abs=1e-3)
+    assert "PLACEHOLDER" in orbit.run_cpp(orbit_exe, "corridor", 11000.0)["vehicle"]["label"]
+
+
+def test_free_return_output_carries_the_ent01_check(orbit_exe):
+    ok = orbit.run_cpp(orbit_exe, "freereturn", "2027", "1", "10", "0", "0", "0")
+    assert ok["accepted"] is True and ok["corridor"]["steep_deg"] < -6.5 < ok["corridor"]["shallow_deg"]
+    import subprocess
+    done = subprocess.run([str(orbit_exe), "freereturn", "2027", "1", "10", "0", "0", "0", "250000", "-4.0"],
+                          capture_output=True, text=True, timeout=300)
+    import json
+    shallow = json.loads(done.stdout)
+    assert shallow["converged"] and shallow["accepted"] is False

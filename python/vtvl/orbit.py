@@ -424,6 +424,85 @@ def fly_free_return_g3(r0, v0, tli_tdb_s: float, moon: "HorizonsTable", sun: "Ho
     return peri_alt, tp, fpa, float(np.linalg.norm(se[3:])), te
 
 
+# --- Phase 15: atmospheric entry (H2, H7, P15-01 to P15-03) ----------------------------------
+
+SUTTON_GRAVES = 0.1112 / (2 * math.sqrt(101325.0))  # from K = 0.1112 (NASA TR R-376, Table II)
+
+
+def entry_density(z: float, upper_air: str = "isothermal") -> float:
+    """USSA-1976 from the independent Python implementation (reference_6dof.ussa1976) to 86 km;
+    above it vacuum or the isothermal continuation with the scale height at 86 km."""
+    from vtvl.reference_6dof import _H_TOP, ussa1976
+    r0 = 6356766.0
+    z_top = r0 * _H_TOP / (r0 - _H_TOP)  # the geometric altitude of the model's top (86 km)
+    if z < z_top:
+        return ussa1976(max(z, 0.0), r0)[1]
+    if upper_air == "vacuum":
+        return 0.0
+    p, rho, _ = ussa1976(z_top * (1 - 1e-15), r0)
+    t = p * 0.0289644 / (8.31432 * rho)
+    g = 9.80665 * (r0 / (r0 + 86000.0)) ** 2
+    return rho * math.exp(-(z - 86000.0) / (8.31432 * t / (0.0289644 * g)))
+
+
+def fly_entry(speed: float, fpa_deg: float, bank_deg: float, lift_to_drag: float = 0.3, beta: float = 300.0,
+              nose_radius: float = 1.0, upper_air: str = "isothermal", interface: float = 120e3,
+              capture: float = 25e3):
+    """Constant-bank entry from an equatorial eastward interface state, with SciPy (DOP853) and
+    solve_ivp events for capture and skip-out; peak deceleration and heat flux from the dense
+    output on a 0.01 s grid. Returns a dict like the C++ `vtvl_orbit entry` result."""
+    omega = np.array([0.0, 0.0, OMEGA_EARTH])
+    g = math.radians(fpa_deg)
+    sigma = math.radians(bank_deg)
+    r0 = np.array([R_EARTH + interface, 0.0, 0.0])
+    v0 = speed * np.array([math.sin(g), math.cos(g), 0.0])
+
+    def aero(s):
+        r, v = s[:3], s[3:]
+        rho = entry_density(geodetic_altitude(r), upper_air)
+        vr = v - np.cross(omega, r)
+        vn = np.linalg.norm(vr)
+        if rho <= 0.0:
+            return np.zeros(3), rho, vn
+        vh = vr / vn
+        up = r / np.linalg.norm(r)
+        l0 = up - (up @ vh) * vh
+        l0 /= np.linalg.norm(l0)
+        lift = math.cos(sigma) * l0 + math.sin(sigma) * np.cross(vh, l0)
+        return 0.5 * rho * vn * vn / beta * (-vh + lift_to_drag * lift), rho, vn
+
+    def rhs(t, s):
+        return np.concatenate([s[3:], acceleration(s[:3], True) + aero(s)[0]])
+
+    def captured(t, s):
+        return geodetic_altitude(s[:3]) - capture
+    captured.terminal, captured.direction = True, -1.0
+
+    def skipped(t, s):
+        return geodetic_altitude(s[:3]) - interface if t > 1.0 else -1.0
+    skipped.terminal, skipped.direction = True, 1.0
+
+    sol = solve_ivp(rhs, (0.0, 3600.0), np.concatenate([r0, v0]), method="DOP853", rtol=1e-10, atol=1e-6,
+                    events=[captured, skipped], dense_output=True)
+    outcome = "captured" if sol.t_events[0].size else "skipped out" if sol.t_events[1].size else "time limit"
+    ts = np.arange(0.0, sol.t[-1], 0.01)
+    ys = sol.sol(ts)
+    loads = [aero(ys[:, k]) for k in range(ts.size)]
+    n = np.array([np.linalg.norm(a) / 9.80665 for a, _, _ in loads])
+    q = np.array([SUTTON_GRAVES * math.sqrt(rho / nose_radius) * vn ** 3 if rho > 0 else 0.0 for _, rho, vn in loads])
+    return {"outcome": outcome, "peak_g": float(n.max()), "peak_g_time": float(ts[n.argmax()]),
+            "peak_heat_flux": float(q.max()), "heat_load": float(np.trapezoid(q, ts)), "duration": float(sol.t[-1])}
+
+
+def corridor_edges(speed: float, **kw):
+    """Corridor edges by brentq on the SciPy entry: (steep edge, shallow edge) in degrees."""
+    from scipy.optimize import brentq
+    steep = brentq(lambda f: fly_entry(speed, f, 0.0, **kw)["peak_g"] - 10.0, -12.0, -5.5, xtol=1e-6)
+    shallow = brentq(lambda f: 1.0 if fly_entry(speed, f, 180.0, **kw)["outcome"] == "skipped out" else -1.0,
+                     -6.0, -3.0, xtol=1e-5)
+    return steep, shallow
+
+
 def run_cpp(exe: Path, mode: str, *args) -> dict:
     """Run the C++ `vtvl_orbit` program; numbers pass as repr so nothing is rounded."""
     cmd = [str(exe), mode] + [a if isinstance(a, str) else repr(float(a)) for a in args]
