@@ -18,11 +18,17 @@
 //   vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]
 //                                                         (one guided entry; truth dispersed by the scales)
 //   vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]  (ENT-V2; default 11000 -6.5 2500)
+//   vtvl_orbit ascent --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC --ship DRY PROP RESERVE ISP_SL ISP_VAC
+//                     [--booster-tw X] [--ship-tw X] [--gmax X] [--diameter M] [--cd X | --cd-table M:CD,M:CD,...]
+//                     [--steer KICK_DEG A B PSI_RAD T_CUT] [--log FILE]
+//                                                         (Phase 18: ascent to 200 km, 28.5 deg; without --steer the
+//                                                          guidance is solved; masses from the sizing tool, no defaults)
 // Entry vehicle values are LABELLED PLACEHOLDERS (P15-02) until vehicle sizing (E3).
 // propagate models: pointmass (G0), j2 (G1), earthmoon:<epoch TDB seconds since J2000> (G2).
 // SI units, Earth-centred inertial frame, Earth constants of orbit/constants.hpp. Prints one
 // JSON object on stdout with every number written to 17 significant digits, so the Python
 // cross-check (python/vtvl/orbit.py, ORB-V10) compares exact binary values.
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include "orbit/ascent.hpp"
 #include "orbit/constants.hpp"
 #include "orbit/cr3bp.hpp"
 #include "orbit/entry.hpp"
@@ -68,6 +75,9 @@ int usage() {
                  "  vtvl_orbit entry SPEED FPA_DEG BANK_DEG [same options]\n"
                  "  vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]\n"
                  "  vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]\n"
+                 "  vtvl_orbit ascent --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC\n"
+                 "                    --ship DRY PROP RESERVE ISP_SL ISP_VAC [--booster-tw X] [--ship-tw X] [--gmax X]\n"
+                 "                    [--diameter M] [--cd X | --cd-table M:CD,...] [--steer KICK A B PSI T_CUT] [--log FILE]\n"
                  "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000>\n");
     return 2;
 }
@@ -89,6 +99,149 @@ void print_state(const State& s) {
 }
 
 namespace en = vtvl::orbit::entry;
+
+namespace as = vtvl::orbit::ascent;
+
+void print_y(const char* name, const as::Y& y) {
+    std::printf("\"%s\": [", name);
+    for (std::size_t i = 0; i < y.size(); ++i) std::printf("%s%.17g", i ? ", " : "", y[i]);
+    std::printf("]");
+}
+
+void print_ascent(const as::Vehicle& v, const as::Steering& st, const as::Flight& f, const std::array<double, 4>& err,
+                  double margin, bool solved, int evals) {
+    std::printf("{\"ascent\": {\"ok\": %s, \"error\": \"%s\", \"solved\": %s, \"kick_evaluations\": %d,\n", f.ok ? "true" : "false",
+                f.error.c_str(), solved ? "true" : "false", evals);
+    std::printf(" \"labels\": {\"drag\": \"PLACEHOLDER (S-07): constant or tabulated Cd, %.17g m diameter\", "
+                "\"booster_ascent_isp\": \"pressure-dependent (P17-01)\"},\n",
+                v.diameter);
+    std::printf(" \"steering\": {\"kick_deg\": %.17g, \"a\": %.17g, \"b\": %.17g, \"psi\": %.17g, \"t_cut\": %.17g},\n",
+                st.kick_deg, st.a, st.b, st.psi, st.t_cut);
+    std::printf(" \"t_vertical\": %.17g, \"t_pitchover\": %.17g, \"t_burnout\": %.17g, \"t_ignition\": %.17g, \"t_cutoff\": %.17g,\n",
+                f.t_vertical, f.t_pitchover, f.t_burnout, f.t_ignition, f.t_cutoff);
+    std::printf(" ");
+    print_y("y_burnout", f.y_burnout);
+    std::printf(",\n ");
+    print_y("y_ignition", f.y_ignition);
+    std::printf(",\n ");
+    print_y("y_cutoff", f.y_cutoff);
+    std::printf(",\n \"errors\": {\"radius_km\": %.17g, \"fpa_deg\": %.17g, \"speed_mps\": %.17g, \"inclination_deg\": %.17g},\n",
+                err[0], err[1], err[2], err[3]);
+    std::printf(" \"margin_kg\": %.17g, \"liftoff_mass_kg\": %.17g,\n", margin, v.liftoff_mass());
+    std::printf(" \"losses\": {\"ideal_dv\": %.17g, \"gravity\": %.17g, \"drag\": %.17g, \"steering\": %.17g, \"total\": %.17g},\n",
+                f.ideal_dv(), f.gravity_loss(), f.drag_loss(), f.steering_loss(),
+                f.gravity_loss() + f.drag_loss() + f.steering_loss());
+    std::printf(" \"max_q\": %.17g, \"max_q_time\": %.17g, \"max_q_mach\": %.17g, \"max_accel_g\": %.17g}}\n", f.max_q,
+                f.max_q_time, f.max_q_mach, f.max_accel_g);
+}
+
+int run_ascent(const std::vector<std::string>& a) {
+    as::Vehicle v;
+    as::Mission m;
+    as::Options o;
+    std::optional<as::Steering> steer;
+    std::string log_file;
+    bool have_payload = false, have_booster = false, have_ship = false;
+    const auto need = [&](std::size_t k, std::size_t n) {
+        if (k + n >= a.size()) throw std::invalid_argument("missing values after " + a[k]);
+    };
+    const auto stage = [&](std::size_t k) {
+        return as::StageSpec{num(a[k + 1].c_str()), num(a[k + 2].c_str()), num(a[k + 3].c_str()), num(a[k + 4].c_str()),
+                             num(a[k + 5].c_str())};
+    };
+    for (std::size_t k = 0; k < a.size(); ++k) {
+        const std::string& x = a[k];
+        if (x == "--payload") {
+            need(k, 1);
+            v.payload = num(a[++k].c_str());
+            have_payload = true;
+        } else if (x == "--booster") {
+            need(k, 5);
+            v.booster = stage(k);
+            k += 5;
+            have_booster = true;
+        } else if (x == "--ship") {
+            need(k, 5);
+            v.ship = stage(k);
+            k += 5;
+            have_ship = true;
+        } else if (x == "--booster-tw") {
+            need(k, 1);
+            v.booster_tw = num(a[++k].c_str());
+        } else if (x == "--ship-tw") {
+            need(k, 1);
+            v.ship_tw = num(a[++k].c_str());
+        } else if (x == "--gmax") {
+            need(k, 1);
+            v.max_accel_g = num(a[++k].c_str());
+        } else if (x == "--diameter") {
+            need(k, 1);
+            v.diameter = num(a[++k].c_str());
+        } else if (x == "--cd") {
+            need(k, 1);
+            v.cd_mach = {{0.0, num(a[++k].c_str())}};
+        } else if (x == "--cd-table") {
+            need(k, 1);
+            v.cd_mach.clear();
+            std::string t = a[++k];
+            std::size_t pos = 0;
+            while (pos <= t.size()) {
+                const std::size_t comma = std::min(t.find(',', pos), t.size());
+                const std::string item = t.substr(pos, comma - pos);
+                const std::size_t colon = item.find(':');
+                if (colon == std::string::npos) throw std::invalid_argument("--cd-table item without ':': " + item);
+                v.cd_mach.emplace_back(num(item.substr(0, colon).c_str()), num(item.substr(colon + 1).c_str()));
+                pos = comma + 1;
+            }
+        } else if (x == "--steer") {
+            need(k, 5);
+            steer = as::Steering{num(a[k + 1].c_str()), num(a[k + 2].c_str()), num(a[k + 3].c_str()), num(a[k + 4].c_str()),
+                                 num(a[k + 5].c_str())};
+            k += 5;
+        } else if (x == "--log") {
+            need(k, 1);
+            log_file = a[++k];
+        } else {
+            throw std::invalid_argument("unknown ascent option: " + x);
+        }
+    }
+    if (!have_payload || !have_booster || !have_ship) {
+        throw std::invalid_argument("ascent needs --payload, --booster and --ship (from the sizing tool's vehicle file)");
+    }
+    v.validate();
+    as::Flight f;
+    as::Steering st;
+    std::array<double, 4> err{};
+    bool solved = false;
+    int evals = 0;
+    if (steer) {
+        st = *steer;
+        f = as::fly(v, m, st, o, !log_file.empty());
+        if (f.ok) err = as::orbit_errors(f.y_cutoff, m);
+    } else {
+        const auto s = as::solve(v, m, o);
+        evals = s.kick_evaluations;
+        solved = s.ok;
+        st = s.steering;
+        f = s.ok ? as::fly(v, m, st, o, !log_file.empty()) : s.flight;
+        if (!s.ok) f.error = s.error;
+        if (f.ok) err = as::orbit_errors(f.y_cutoff, m);
+    }
+    print_ascent(v, st, f, err, f.ok ? as::margin(v, f.y_cutoff) : 0.0, solved, evals);
+    if (!log_file.empty()) {
+        std::ofstream out(log_file);
+        if (!out) throw std::runtime_error("cannot write " + log_file);
+        out << "t_s,phase,altitude_m,speed_mps,air_speed_mps,fpa_deg,mass_kg,throttle,thrust_n,accel_g,q_pa,mach,isp_s\n";
+        char line[512];
+        for (const auto& r : f.log) {
+            std::snprintf(line, sizeof line, "%.6f,%s,%.6f,%.6f,%.6f,%.9f,%.6f,%.9f,%.6f,%.9f,%.6f,%.9f,%.6f\n", r.t,
+                          as::to_string(r.phase), r.altitude, r.speed, r.air_speed, r.fpa_deg, r.mass, r.throttle, r.thrust,
+                          r.accel_g, r.dynamic_pressure, r.mach, r.isp);
+            out << line;
+        }
+    }
+    return f.ok ? 0 : 1;
+}
 
 // Entry options from "--ld X --beta X --rn X --gmax X --vacuum"; the remaining arguments are returned.
 std::vector<std::string> entry_options(const std::vector<std::string>& in, en::Vehicle& v, en::Limits& l, en::Options& o) {
@@ -370,6 +523,9 @@ int main(int argc, char** argv) {
                 }
             }
             return r.reached ? 0 : 1;
+        }
+        if (mode == "ascent") {
+            return run_ascent(std::vector<std::string>(argv + 2, argv + argc));
         }
         if (mode == "entry-campaign") {
             if (argc != 4 && argc != 7) {

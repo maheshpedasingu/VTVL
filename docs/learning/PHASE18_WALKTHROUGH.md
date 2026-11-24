@@ -1,0 +1,61 @@
+# Phase 18 walkthrough: flying the sized rocket to orbit
+
+## 1. Run it
+
+```powershell
+cd python
+python -m vtvl.ascent        # Python reference: solves the ascent (about 40 s)
+cd ..
+# The C++ program, with the vehicle from the sizing tool's file (the Python wrapper builds the
+# arguments; the program has no built-in vehicle):
+python -c "import sys; sys.path.insert(0,'python'); from vtvl import ascent as A; print(' '.join(A.cpp_args(A.vehicle_from_file(), log='ascent.csv')))"
+build\windows-msvc\Release\vtvl_orbit.exe <paste the arguments printed above>
+```
+
+The program prints a JSON summary. `--log FILE` writes the flight as CSV, once a second and at
+each phase change: altitude, speeds, flight-path angle, mass, throttle, thrust, acceleration,
+dynamic pressure, Mach and Isp.
+
+## 2. What it does
+
+Phase 17 sized the rocket on paper. It assumed 1,600 m/s would be lost to gravity, air and
+steering, and that the booster's engines averaged 325.5 s of Isp. Phase 18 flies the rocket to
+check those assumptions:
+- **Thrust:** the booster lifts off at 1.4 times its weight. Its engines get more efficient as the
+  air thins, from 311 s on the pad to 340 s at staging.
+- **Throttle:** it throttles back late in the burn so nobody aboard feels more than 4 g.
+- **Path:** it rises straight up, tips over 3.16 degrees, then lets gravity bend the path over
+  while the thrust follows the airflow.
+- **Staging:** at 157 s and 73 km the booster drops away, keeping its 99 t of landing propellant.
+- **Spacecraft:** it steers to a 200 km circular orbit at 28.5 degrees, with its pitch angle
+  changing smoothly. Its steering is found by solving for the exact orbit.
+
+## 3. The answer
+
+- **Propellant:** the spacecraft reaches orbit with 9.26 t of propellant beyond its 3.3 t landing
+  reserve, so the sized rocket works.
+- **Losses:** the flight loses 1,488 m/s, not 1,600, so the sizing was about 7 % cautious.
+- **Max-q:** the air pushes hardest, at 38.6 kPa, at 64 s, just above the speed of sound.
+- **Weakest case:** a weaker booster (1.3 times its weight) loses 1,618 m/s but still makes orbit
+  with 3.4 t to spare.
+
+The drag numbers are still placeholders, because the rocket has no shape yet. Changing the drag
+coefficient from 0.3 to 0.8 moves the margin by only about ±1.5 t: drag matters little for a
+rocket this heavy.
+
+## 4. How we know it's right
+
+- **Two programs:** the C++ program and a separately written Python program fly the same rocket
+  with the same steering. They agree to 3 cm in orbit and to within a gram of propellant.
+- **Same answer, different methods:** each finds the best steering its own way, and they land on
+  the same answer.
+- **Bugs get caught:** six deliberate bugs were put into the C++ (wrong engine efficiency, drag
+  the wrong way, no throttle limit, and others). The tests caught every one.
+- **A missing program fails:** if the C++ program is missing or out of date, these tests fail
+  rather than quietly skipping.
+
+## 5. Check list (please run once)
+
+- Rebuild with CMake. There's a new C++ file, `src/orbit/ascent.cpp`.
+- `ctest`: 12 new C++ tests.
+- `cd python; python -m pytest -q --runslow; cd ..`: 9 new Python tests (200 in all).

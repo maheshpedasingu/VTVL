@@ -2779,3 +2779,192 @@ The rocket-equation test flies the reserve burns in order.
 **Mutations:** two more, both detected:
 - the booster's landing at vacuum Isp;
 - only the first reserve burn counted.
+
+## 35. Phase 18: ascent to orbit (decisions E3, S-06, S-07, P17-01, P18-01 to P18-07)
+
+`src/orbit/ascent.{hpp,cpp}` (CLI `vtvl_orbit ascent`) is the production model.
+`python/vtvl/ascent.py` is an independent reference: written from this section, never calling
+the C++. The vehicle is the sized one, read from `config/vehicles/expansion_sized.toml`. The C++
+program has no built-in vehicle: its masses are required arguments, and
+`vtvl.ascent.cpp_args` builds them from the file.
+
+### Frames, units, state
+
+- **Frame:** SI units throughout. Earth-centred inertial (ECI), equal to ECEF at t = 0 (pad at
+  longitude 0, geodetic latitude 28.5 deg, height 0, WGS 84). The Earth turns at
+  omega_E = 7.292115e-5 rad/s about z.
+- **State:** y = (r, v, m, I_dv, L_g, L_d, L_s), 11 numbers. The last four are integrals: ideal
+  dv and the gravity, drag and steering losses.
+
+### Equations of motion
+
+    r'' = g_J2(r) + (F/m) u + a_D,   a_D = -rho |v_rel| v_rel Cd(M) A / (2 m),   v_rel = v - omega_E z x r
+    m'  = -tau mdot_max,   F = tau mdot_max g0 Isp(p),   Isp(p) = Isp_vac - (Isp_vac - Isp_SL) p / 101325
+
+- **Gravity:** g_J2 is the G1 model (section 27).
+- **Atmosphere:** p, rho and the speed of sound a come from USSA-1976 at the geodetic altitude,
+  vacuum above 86 km. M = |v_rel| / a.
+- **Isp(p) (P17-01):** for a fixed nozzle at constant mass flow, F = F_vac - p A_e. Flow
+  separation is not modelled.
+
+### Thrust and throttle (S-06)
+
+- **Booster:** mdot_max = 1.4 m_liftoff / Isp_SL, i.e. thrust-to-weight 1.4 on the pad.
+- **Spacecraft:** mdot_max = 0.9 (m_ship + m_payload) / Isp_vac, i.e. 0.9 at ignition in vacuum.
+- **Throttle:** tau = min(1, 4 g0 m / F_full), so the thrust acceleration never exceeds 4 g0.
+  The limit is on thrust acceleration, not sensed acceleration (P18-04), and no minimum throttle
+  is modelled (P18-04).
+
+### Drag (S-07, LABELLED PLACEHOLDER)
+
+Cd(M) is piecewise linear in Mach from a table and clamped at its ends. The default is a
+constant 0.5; the reference area is that of a 9 m diameter. No sourced curve exists yet, so the
+table is the hook for one: `--cd-table M:CD,...` in the CLI, `cd_mach` in both codes.
+
+### Guidance (P18-02, P18-03)
+
+1. **Vertical rise:** along the pad's geodetic vertical (fixed in ECEF) until |v_rel| = 50 m/s.
+2. **Pitch-over:** thrust held at the kick angle delta from that vertical, toward the launch
+   azimuth, until the angle between v_rel and the vertical reaches delta.
+3. **Gravity turn:** thrust along v_rel (zero angle of attack) until m = booster dry + booster
+   reserve + spacecraft stack.
+4. **Staging:** the booster's mass is removed, then a 3 s coast.
+5. **Spacecraft:** tan(theta) = a + b tau and a constant yaw psi, with
+   u = cos(theta) [cos(psi) e_h + sin(psi) n] + sin(theta) r_hat. Here n = (r x v)/|r x v| and
+   e_h = n x r_hat. Cutoff is at tau = t_cut.
+
+**Launch azimuth.** sin Az_i = cos(i) / cos(phi_c) at the pad's geocentric latitude phi_c
+(northbound). It is rotated to the Earth-relative frame:
+tan Az = (v_orb sin Az_i - v_eq) / (v_orb cos Az_i), with v_orb the target circular speed. The
+spacecraft's yaw removes what is left.
+
+**Target.** Circular, radius R_E + 200 km = 6,578,137 m (as in the sizing), inclination 28.5 deg,
+ascending node free.
+
+**Solution.**
+- Newton with a damped, finite-difference Jacobian on (a, b, psi, t_cut) drives the cutoff errors
+  below the tolerances: radius 0.1 m, flight-path angle 1e-6 deg, speed 1e-4 m/s, inclination
+  1e-6 deg.
+- The kick angle maximises the spacecraft's propellant left beyond its reserve. The C++ uses a
+  grid from 1 to 6 deg, then golden section to 1e-4 deg. The Python scans from 6 deg down, then
+  uses Brent. Different searches, same answer.
+- A trial burn longer than the propellant allows is refused before it is flown, and running dry
+  mid-burn ends the flight with an error.
+
+### Losses (AV-3)
+
+Along the inertial velocity direction v_hat:
+
+    L_g = int -g.v_hat dt,   L_d = int -a_D.v_hat dt,   L_s = int (F/m)(1 - u.v_hat) dt
+
+and therefore, exactly, I_dv - (L_g + L_d + L_s) = |v_cutoff| - |v_pad|, with
+|v_pad| = omega_E rho_pad. This is the same split as the sizing's
+dv = v_circ - v_rot + losses (S-04), so L_g + L_d + L_s is directly comparable with its 1600 m/s.
+The steering loss includes turning the pad's eastward 409 m/s during the vertical rise.
+
+### Numerical method
+
+- **Integrator:** DOP853 (section 27) with rtol 1e-10 and atol 1e-6, in 1 s intervals.
+- **Phase ends:** bracketed at the interval ends and located to 1e-10 s by the Illinois method,
+  re-integrating from the interval start.
+- **Max-q:** each phase's largest sampled q is refined by golden section between its neighbours.
+- **Reference:** the Python uses SciPy's `solve_ivp` (DOP853, same tolerances) with its own event
+  location, and refines max-q with Brent on the dense solution.
+
+### Results (sized vehicle, S-01 to S-07)
+
+| Quantity | Value |
+| --- | --- |
+| Kick angle | 3.16 deg |
+| Vertical rise | 0 to 11.6 s |
+| Pitch-over ends | 16.8 s |
+| Booster burnout | 157.3 s, 73 km |
+| Spacecraft ignition | 160.3 s |
+| Cutoff | 468.3 s |
+| Max-q | 38.6 kPa at Mach 1.5 (64 s) |
+| Acceleration limit | reached late in the booster burn (throttled) |
+| Orbit errors | under 1 cm, 1e-7 deg, 1e-4 m/s, 1e-9 deg |
+| **Spacecraft propellant beyond its 3.3 t reserve** | **9.26 t** |
+| Losses | gravity 869, drag 31, steering 588, total **1488 m/s** (sizing assumed 1600) |
+
+**Exit gates:**
+- AV-1 (orbit reached): passed.
+- AV-2 (sized propellant suffices): passed, 9.26 t to spare.
+- AV-3: the sizing's 1600 m/s is about 7 % conservative for these assumptions.
+
+### Sensitivity (each changed alone, guidance re-solved)
+
+| Case | Kick (deg) | Margin (t) | Gravity | Drag | Steering | Total (m/s) | Max-q (kPa) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| nominal | 3.16 | 9.26 | 869 | 31 | 588 | 1488 | 38.6 |
+| booster T/W 1.3 | 1.90 | 3.43 | 914 | 26 | 677 | 1618 | 31.9 |
+| booster T/W 1.5 | 4.79 | 13.94 | 831 | 36 | 520 | 1387 | 46.0 |
+| spacecraft T/W 0.8 | 3.13 | 7.54 | 883 | 31 | 613 | 1527 | 38.4 |
+| spacecraft T/W 1.0 | 3.17 | 10.03 | 862 | 31 | 579 | 1472 | 38.6 |
+| limit 3.5 g | 3.13 | 8.67 | 878 | 30 | 593 | 1502 | 38.4 |
+| limit 5 g | 3.18 | 9.55 | 865 | 31 | 586 | 1482 | 38.6 |
+| diameter 8 m | 3.21 | 9.78 | 867 | 25 | 586 | 1477 | 39.0 |
+| diameter 10 m | 3.11 | 8.69 | 872 | 38 | 591 | 1501 | 38.1 |
+| Cd 0.3 | 3.25 | 10.26 | 864 | 19 | 583 | 1467 | 39.4 |
+| Cd 0.8 | 3.03 | 7.81 | 876 | 48 | 596 | 1520 | 37.4 |
+
+- Every case reaches orbit.
+- A booster thrust-to-weight of 1.3 is the only case where the losses exceed the sizing's
+  1600 m/s; it still reaches orbit with 3.4 t to spare.
+- Drag is small for a vehicle this heavy, so the drag placeholder moves the margin by only about
+  ±1.5 t.
+
+### Verification
+
+**C++ (`tests/unit/test_phase18_ascent.cpp`, 12 tests):**
+- Isp against pressure.
+- The Cd table, and refusal of bad vehicles.
+- Phase ends exactly on their events, and the burnout and staging masses.
+- The loss identity (to 1e-4 m/s).
+- The rocket equation for the spacecraft burn at constant Isp.
+- The throttle holding 4 g.
+- The booster's Isp going from 311 to 340 s.
+- The solved ascent reaching orbit, with a margin that falls half a degree either side of the
+  kick.
+- Higher spacecraft thrust solving and leaving more.
+- Determinism, and running dry being reported.
+
+**Python (`python/tests/test_ascent.py`, 9 tests):**
+- The reference on its own: the USSA-1976 layer pressures against the published table, Isp, the
+  vehicle file, and the loss identity.
+- Same steering, two codes:
+  - event times within 1e-6 s;
+  - burnout and cutoff positions within 1 m (measured 3 cm);
+  - velocities within 1 mm/s;
+  - masses within 1 g;
+  - losses within 1 mm/s;
+  - margin within 1 kg;
+  - max-q within 1e-5 relative.
+- The Python reference, flying the C++ steering, reaches the target orbit, and its own Newton
+  solution from a different first guess finds the same steering.
+- (slow) The Python's own kick search finds the same angle (within 0.01 deg) and margin (within
+  1 kg).
+- The CLI refuses a run without a vehicle, writes CSV telemetry in phase order, and is
+  reproducible.
+- The drag-placeholder sweep.
+
+**Mutations:** six deliberate bugs in the C++, each caught by the cross-checks:
+- Isp always at vacuum;
+- the drag sign flipped;
+- no throttle limit;
+- the steering-loss sign flipped;
+- the yaw sign flipped;
+- no Earth rotation in the air velocity.
+
+A missing or stale `vtvl_orbit` FAILS these tests (conftest `require_exe`); it never skips them.
+
+### Limitations
+
+- Point mass: no attitude dynamics, no angle-of-attack limits beyond the gravity turn's zero.
+- No engine-out cases, no wind.
+- Drag is a placeholder, and nozzle flow separation is not modelled.
+- The booster's return (boost-back, entry, landing) is not flown here; its reserve is carried.
+- The upper atmosphere above 86 km is vacuum: the booster stages at 73 km, so this barely
+  matters.
+- The 4 g limit is on thrust acceleration; drag would add to the sensed load during the booster
+  burn, by under 0.01 g near burnout.

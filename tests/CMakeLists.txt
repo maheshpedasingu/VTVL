@@ -30,6 +30,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase14_ephemeris.cpp
   unit/test_phase15_entry.cpp
   unit/test_phase16_entry_guidance.cpp
+  unit/test_phase18_ascent.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

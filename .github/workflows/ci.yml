@@ -77,4 +77,5 @@ jobs:
         env:
           VTVL_SIM_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_sim.exe
           VTVL_CROSSCHECK_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_core_crosscheck.exe
+          VTVL_ORBIT_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_orbit.exe
         run: python -m pytest -rs --runslow

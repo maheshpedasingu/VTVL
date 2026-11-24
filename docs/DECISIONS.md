@@ -640,3 +640,29 @@ The totals stay as S-02 (1800 m/s) and S-03 (200 m/s). The spacecraft's 375 s (S
 
 **Effect:** liftoff mass 2865.4 t → 2888.7 t (+23.3 t). The P3 flyby with no payload is still a
 single launch, with a 0.5 t margin (was 0.6 t). The tanker counts are unchanged.
+
+## 2026-11-24 - Phase 18: ascent to orbit
+
+**Decided by:** Mahesh Pedasingu (AskUserQuestion): ascent trajectory as the next phase; booster
+thrust-to-weight 1.4 and spacecraft 0.9; a 4 g limit by throttling and no q limit; a
+Mach-dependent Cd capability with a constant Cd until a sourced table exists (TR R-100 has only
+plots); C++ production code with an independent Python reference and cross-checks, which fail
+when the program is missing. **Recorded by:** Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| S-06 | **Approved** | Booster thrust-to-weight 1.4 at liftoff (sea-level thrust); spacecraft 0.9 at ignition (vacuum thrust); thrust acceleration at most 4 g0, by throttling; dynamic pressure recorded, not limited |
+| S-07 | **Approved (placeholder)** | Drag Cd(Mach) from a table; until a sourced table exists, a constant Cd 0.5, LABELLED PLACEHOLDER, swept 0.3 to 0.8 |
+| P18-01 | Proposed | Drag reference diameter 9 m (placeholder with S-07; swept 8 to 10 m) |
+| P18-02 | Proposed | Vertical rise to 50 m/s air-relative, pitch-over at a constant kick angle, gravity turn at zero angle of attack, 3 s staging coast |
+| P18-03 | Proposed | Spacecraft guidance: linear-tangent pitch with a constant yaw, solved by Newton for a circular 200 km orbit at 28.5 deg (ascending node free); kick angle chosen for the most propellant left |
+| P18-04 | Proposed | The 4 g limit applies to thrust acceleration; no minimum throttle |
+| P18-05 | Proposed | Losses measured along the inertial velocity, so their sum is directly the sizing's "losses" term (S-04) |
+| P18-06 | Proposed | Exit gates: AV-1 orbit reached (tolerances in MATHEMATICAL_MODEL section 35); AV-2 spacecraft propellant at cutoff above its reserve; AV-3 flown losses reported against S-04 |
+| P18-07 | Proposed | The C++ program takes the vehicle only as arguments, with no built-in copy; the Python wrapper reads the generated vehicle file (the C++ TOML subset does not read its `[[...]]` tables) |
+
+**Result:** AV-1 and AV-2 pass. The spacecraft keeps 9.26 t beyond its reserve, and the flown
+losses are 1488 m/s against the 1600 m/s assumed.
+
+**Also changed:** CI's Windows job now passes `VTVL_ORBIT_EXE`. Its build folder is not one of
+the folders the tests search, so the existing orbit cross-checks would have failed there.
