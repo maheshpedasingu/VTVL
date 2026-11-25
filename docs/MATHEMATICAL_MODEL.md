@@ -3416,3 +3416,30 @@ Sensitivity (`python -m vtvl.recovery_sweeps --out DIR --mission`; one value cha
   C++ prediction within 1 m.
 - L4: a 1 km drop against sqrt(2h/g) (0.1 %).
 None of this establishes physical validity: the vehicle, aerodynamics and engines are placeholders.
+
+### 38b. P19-11 lofted boostback and P19-13 10 % landing thrust (approved 2026-11-25)
+
+- **P19-13:** landing fraction 10 % (T/W 3.0 at the dry mass). The scenario default and the library
+  default changed; the tests that need an infeasible landing (aborts) now set the former 3 %
+  explicitly. The synthetic descent reaches the gate with the default configuration.
+- **P19-11:** `guidance.boostback_vertical = 1` (default). The impact-point Newton step uses the
+  inertial velocity along the booster's **local** geodetic east, north and up (the horizontal-only
+  option, `= 0`, now also uses the local east and north instead of the pad's axes; this changed its
+  numbers slightly from section 38), and takes the minimum-norm velocity change dv = J^T (J J^T)^-1 e.
+
+Mission results (separation state from the nominal ascent; `--no-abort` rows are analysis):
+
+| Boostback guidance | Return propellant | Result |
+| --- | --- | --- |
+| vertical (default) | 99.3 t (reserve) | runs dry; impact 344.2 km from the tower (horizontal-only: 397.7 km); abort -> ABORT_FAILED, 339 km from the zone |
+| vertical | +150 t | runs dry; 292.3 km |
+| vertical | +300 t, +450 t | **flies into the ground during the boostback** (peak q 408 and 550 kPa) |
+| horizontal only | +150 t | runs dry; 99.5 km |
+| horizontal only | +300 t | boostback reaches the tower (391 t used, ideal dv 4393 m/s); the entry burn then runs dry |
+| horizontal only | +450 t | boostback complete (527 t); the entry burn runs dry |
+
+**Finding:** the minimum-norm step is not a loft. It shortens the predicted range most cheaply by
+thrusting **downward** (the thrust's up component stays near -0.85 for most of the burn), so with
+enough propellant it drives the booster into the ground. With the reserve it gets 53 km closer than
+horizontal-only, but neither returns. No return was feasible in any case; the closest analysis case
+(horizontal only, +300 t, four times the reserve) completes the boostback but not the entry burn.

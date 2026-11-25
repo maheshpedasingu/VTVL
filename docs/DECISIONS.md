@@ -881,3 +881,33 @@ values was changed.
 | P19-11 | Boostback guidance may also steer the vertical component (a lofted boostback); to be compared with the horizontal-only P19-04 on the same cases, without a claim of optimality |
 | P19-12 | Record the H1 return-to-launch-site profile as infeasible for the sized vehicle and choose what to study next: a downrange landing (no boostback), a larger reserve with a re-sized vehicle, or a different staging point |
 | P19-13 | Revisit the 3 % landing fraction (S-08): the descent study needs about 8 % with this guidance |
+
+## 2026-11-25 - P19-11 approved, P19-12 deferred to its results, P19-13 approved (10 %)
+
+- **P19-11 Approved:** the boostback guidance may also steer the vertical component (lofted
+  boostback). Implemented as an option beside the horizontal-only P19-04, so the two are compared
+  on the same cases; no claim of optimality. Method: the Newton step uses the 2x3 Jacobian of the
+  predicted impact (east, north) with respect to the inertial velocity along local east, north and
+  up (1 m/s perturbations), solved for the minimum-norm velocity change. Scenario key
+  `guidance.boostback_vertical` (1: lofted, the default as approved; 0: horizontal only, kept for
+  the comparison). The abort's impact-point burn (P19-06) uses the same setting.
+- **P19-12 Deferred:** the choice of the next recovery profile waits for the P19-11 results (the
+  propellant a lofted return needs).
+- **P19-13 Approved:** the landing engine fraction becomes **10 %** of the liftoff-rated thrust,
+  superseding the 3 % of S-08 (S-08's other values are unchanged). Still an UNRESOLVED placeholder
+  (no engine data). Thrust-to-weight at the dry mass about 3.0 (computed, not assumed).
+
+## 2026-11-25 - P19-11 / P19-13 implemented; finding; P19-14 proposed
+
+Implemented as approved (MATHEMATICAL_MODEL section 38b). Finding: the approved vertical steering,
+taken as the minimum-norm Newton step, thrusts mostly downward (a dive, not a loft): 53 km closer
+than horizontal-only with the 99.3 t reserve, but with +300 t or more it flies into the ground during
+the boostback. No case returns the booster. The horizontal-only option was also moved to the
+booster's local axes (it had used the pad's axes); with +300 t it now completes the boostback, then
+the entry burn runs dry.
+
+**Proposed (for review; not implemented):**
+
+| ID | Proposed |
+| --- | --- |
+| P19-14 | Constrain the vertical steering of P19-11 to upward only (the thrust's local up component >= 0, a true loft); otherwise make horizontal-only the default again. To be compared on the same cases |

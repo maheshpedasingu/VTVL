@@ -180,7 +180,8 @@ SCHEMA = {
              "vertical_speed_mps": _P},
     "limits": {"q_limit_pa": _P, "heat_limit_w_m2": _P, "entry_interface_m": _P},
     "guidance": {"flip_tolerance_deg": _P, "boostback_tolerance_m": _P, "landing_plan_throttle": _F,
-                 "ignition_grid_s": _P, "abort_margin": _F, "dt_s": _P},
+                 "ignition_grid_s": _P, "abort_margin": _F, "dt_s": _P,
+                 "boostback_vertical": (lambda x: x in (0, 1), "0 or 1")},
     "numerics": {"rtol": _P, "atol": _P, "max_steps_per_second": (lambda x: x >= 1, ">= 1")},
 }
 
@@ -414,7 +415,8 @@ def cpp_args(b: Booster, site: Site, tol: GateTolerance, t0: float, y0, config: 
             "--guidance", *map(repr, (gu["flip_tolerance_deg"], gu["boostback_tolerance_m"], gu["landing_plan_throttle"],
                                       gu["ignition_grid_s"], gu["abort_margin"], gu["dt_s"])),
             "--rtol", repr(nu["rtol"]), "--atol", repr(nu["atol"]),
-            "--max-steps-per-second", repr(float(nu["max_steps_per_second"]))]
+            "--max-steps-per-second", repr(float(nu["max_steps_per_second"])),
+            "--boostback-vertical", str(int(gu["boostback_vertical"]))]
     if commands is not None:
         args += ["--commands", str(commands)]
     if no_abort:

@@ -81,7 +81,7 @@ def test_config_every_key_required_and_checked(tmp_path):
 
 def test_config_holds_the_approved_values():
     c = rc.load_config()
-    assert (c["engines"]["boostback_fraction"], c["engines"]["landing_fraction"]) == (0.30, 0.03)
+    assert (c["engines"]["boostback_fraction"], c["engines"]["landing_fraction"]) == (0.30, 0.10)  # P19-13 superseded 0.03
     assert (c["engines"]["throttle_min"], c["engines"]["turn_rate_deg_s"]) == (0.40, 10.0)
     s = c["site"]
     assert (s["tower_e_m"], s["tower_n_m"], s["catch_height_m"], s["gate_height_m"]) == (0.0, 500.0, 100.0, 200.0)
@@ -174,7 +174,8 @@ def _replayed(exe, tmp_path, b, site, tol, t0, y0, **kw):
 
 
 def test_landing_reaches_the_gate_and_replays(exe, tmp_path, booster, site, tol):
-    b = rc.replace(booster, landing_fraction=0.10)  # HYPOTHETICAL: not the approved 3 %
+    b = booster  # the approved 10 % (P19-13); the state is hypothetical
+    assert b.landing_fraction == 0.10
     y0 = rc.descent_test_state(site, b)
     out, t, y = _replayed(exe, tmp_path, b, site, tol, 0.0, y0, start_phase="descent")
     assert out["outcome"] == "GATE_REACHED" and out["exit_code"] == 0
@@ -191,9 +192,10 @@ def test_landing_reaches_the_gate_and_replays(exe, tmp_path, booster, site, tol)
     assert out["propellant"]["used_kg"] == pytest.approx(out["burns"][0]["propellant_kg"], abs=1e-6)
 
 
-def test_approved_landing_thrust_aborts_and_replays(exe, tmp_path, booster, site, tol):
-    y0 = rc.descent_test_state(site, booster)
-    out, t, y = _replayed(exe, tmp_path, booster, site, tol, 0.0, y0, start_phase="descent")
+def test_three_percent_landing_thrust_aborts_and_replays(exe, tmp_path, booster, site, tol):
+    b = rc.replace(booster, landing_fraction=0.03)  # the former S-08 value (superseded by P19-13)
+    y0 = rc.descent_test_state(site, b)
+    out, t, y = _replayed(exe, tmp_path, b, site, tol, 0.0, y0, start_phase="descent")
     assert out["outcome"] in ("ABORT_IN_ZONE", "ABORT_FAILED") and out["exit_code"] == 1
     assert out["abort"]["aborted"]
     assert out["predicted"]["outcome"] == "GATE_MISSED"
@@ -262,7 +264,7 @@ def test_full_descent_sweeps(exe):
     for r in rows:
         by.setdefault(r["study"], []).append(r)
     land = {r["value"]: r for r in by["landing_fraction"]}
-    assert land[0.03]["outcome"] != "GATE_REACHED"      # the approved value: cannot hover
+    assert land[0.03]["outcome"] != "GATE_REACHED"      # the former S-08 value: cannot hover
     assert land[0.10]["outcome"] == "GATE_REACHED"
     # Every GATE_REACHED has every margin positive; nothing else is called a success.
     for r in rows:

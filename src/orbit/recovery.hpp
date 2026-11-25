@@ -5,7 +5,7 @@
 //   r'' = g_J2(r) + (F/m) u - rho |v_rel| v_rel Cd A / (2 m),   v_rel = v - omega_E z x r
 //   m'  = -tau mdot_avail,   F = tau mdot_avail g0 Isp(p)
 // mdot_avail = fraction x the rated liftoff flow (liftoff-rated thrust / (g0 Isp_SL)); the
-// fraction is the engine subset of the burn (S-08: boostback 30 %, landing 3 %; entry P19-02).
+// fraction is the engine subset of the burn (S-08: boostback 30 %; P19-13: landing 10 %; entry P19-02).
 // tau = clamp(commanded thrust acceleration x m / F_avail, throttle_min, throttle_max), and the
 // thrust acceleration is capped at max_accel_g (P19-09). The thrust direction u is a state of the
 // guidance, turned at most turn_rate toward the commanded direction (S-08), engines on or off.
@@ -53,7 +53,7 @@ struct Booster {
     double isp_vac{0.0};
     double liftoff_rated_thrust{0.0}; // N, at sea level, all engines (from the sized vehicle)
     double boostback_fraction{0.30};  // S-08
-    double landing_fraction{0.03};    // S-08
+    double landing_fraction{0.10};    // P19-13 (supersedes S-08's 0.03)
     double entry_fraction{0.30};      // P19-02: the boostback subset
     double throttle_min{0.40};        // S-08 / P18-04
     double throttle_max{1.0};
@@ -101,6 +101,7 @@ struct Guidance {   // P19-03 to P19-08 (proposed)
     double ignition_grid{0.5};          // s
     double abort_margin{0.5};           // of the zone radius
     double dt{0.1};                     // guidance update [s]
+    bool boostback_vertical{true};      // P19-11 (approved): the impact-point burns may steer vertically
 };
 
 struct Options {

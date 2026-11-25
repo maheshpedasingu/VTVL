@@ -330,7 +330,8 @@ Impact predict(Ctx& c, double t, Y y) {
 
 // The thrust direction (ECI) that moves the predicted impact toward target (pad ENU e, n): a
 // Newton step through the finite-difference Jacobian of the impact point with respect to the
-// inertial velocity along the local east and north (1 m/s).
+// inertial velocity (1 m/s perturbations) along the local east and north (P19-04), and also up
+// when vertical steering is on (P19-11: the 2x3 system solved for the minimum-norm change).
 struct Aim {
     Vec3 u;
     double error{kInf};
@@ -342,27 +343,46 @@ Aim aim_impact(Ctx& c, double t, const Y& y, double te, double tn) {
     a.impact = predict(c, t, y);
     if (!a.impact.found) return a;
     a.error = std::hypot(a.impact.pad_e - te, a.impact.pad_n - tn);
-    const Vec3 de = eci_dir(c.fr.e, t);
-    const Vec3 dn = eci_dir(c.fr.n, t);
-    std::array<std::array<double, 2>, 2> jac{};
-    for (int k = 0; k < 2; ++k) {
+    const Vec3 r_ecef = ecef_of(y, t);
+    const auto g = ecef_to_geodetic(r_ecef);
+    const Vec3 up_ecef{std::cos(g.lat) * std::cos(g.lon), std::cos(g.lat) * std::sin(g.lon), std::sin(g.lat)};
+    const Vec3 east_ecef = normalized(Vec3{-std::sin(g.lon), std::cos(g.lon), 0.0});
+    const Vec3 north_ecef = cross(up_ecef, east_ecef);
+    const int n = c.g.boostback_vertical ? 3 : 2;
+    const std::array<Vec3, 3> dirs{eci_dir(east_ecef, t), eci_dir(north_ecef, t), eci_dir(up_ecef, t)};
+    std::array<std::array<double, 3>, 2> jac{};  // d(impact e, n) / d(v along dir k)
+    for (int k = 0; k < n; ++k) {
+        const auto kk = static_cast<std::size_t>(k);
         Y yp = y;
-        const Vec3 d = k == 0 ? de : dn;
-        yp[3] += d.x;
-        yp[4] += d.y;
-        yp[5] += d.z;
+        yp[3] += dirs[kk].x;
+        yp[4] += dirs[kk].y;
+        yp[5] += dirs[kk].z;
         const Impact ip = predict(c, t, yp);
         if (!ip.found) return a;
-        jac[0][static_cast<std::size_t>(k)] = ip.pad_e - a.impact.pad_e;
-        jac[1][static_cast<std::size_t>(k)] = ip.pad_n - a.impact.pad_n;
+        jac[0][kk] = ip.pad_e - a.impact.pad_e;
+        jac[1][kk] = ip.pad_n - a.impact.pad_n;
     }
-    const double det = jac[0][0] * jac[1][1] - jac[0][1] * jac[1][0];
-    if (std::abs(det) < 1e-12) return a;
     const double ex = te - a.impact.pad_e;
     const double ey = tn - a.impact.pad_n;
-    const double dve = (jac[1][1] * ex - jac[0][1] * ey) / det;
-    const double dvn = (-jac[1][0] * ex + jac[0][0] * ey) / det;
-    a.u = normalized(de * dve + dn * dvn);
+    // Minimum-norm solution dv = J^T (J J^T)^-1 err (for n = 2 this is the plain inverse).
+    double m00 = 0.0, m01 = 0.0, m11 = 0.0;
+    for (int k = 0; k < n; ++k) {
+        const auto kk = static_cast<std::size_t>(k);
+        m00 += jac[0][kk] * jac[0][kk];
+        m01 += jac[0][kk] * jac[1][kk];
+        m11 += jac[1][kk] * jac[1][kk];
+    }
+    const double det = m00 * m11 - m01 * m01;
+    if (std::abs(det) < 1e-12 * std::max(1.0, m00 * m11)) return a;
+    const double l0 = (m11 * ex - m01 * ey) / det;
+    const double l1 = (-m01 * ex + m00 * ey) / det;
+    Vec3 dv{};
+    for (int k = 0; k < n; ++k) {
+        const auto kk = static_cast<std::size_t>(k);
+        dv = dv + dirs[kk] * (jac[0][kk] * l0 + jac[1][kk] * l1);
+    }
+    if (norm(dv) < 1e-15) return a;
+    a.u = normalized(dv);
     return a;
 }
 
@@ -833,6 +853,7 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
                     fl.r.reason = msg;
                     return done();
                 }
+                add_burn(fl, "boostback", t_burn, y_burn);
                 fl.r.outcome = Outcome::GroundImpact;
                 fl.r.reason = "reached the ground during the boostback";
                 finish_impact(c, fl);

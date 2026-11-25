@@ -4,7 +4,7 @@
 //   - the impact predictor (L4: a short drop against the analytical fall time);
 //   - outcomes on small synthetic scenarios (HYPOTHETICAL test states, not the mission):
 //       a landing burn that reaches the approach gate (every criterion with a positive margin),
-//       the approved 3 % landing thrust that cannot hover (reported, then an abort),
+//       the former 3 % landing thrust that cannot hover (reported, then an abort),
 //       an abort that ends in the zone, and one that misses a smaller zone;
 //   - the turn-rate limit on every logged segment, and invalid inputs;
 //   - the library defaults equal config/recovery/expansion_recovery.toml.
@@ -35,7 +35,7 @@ constexpr double kDeg = std::numbers::pi / 180.0;
 const Vec3 kOmega{0.0, 0.0, earth::kRotationRate};
 
 // The sized booster's values (config/vehicles/expansion_sized.toml; thrust = 1.4 x liftoff mass x g0).
-rc::Booster booster(double landing_fraction = 0.03) {
+rc::Booster booster(double landing_fraction) {
     rc::Booster b;
     b.dry = 135031.770695;
     b.isp_sl = 311.0;
@@ -148,18 +148,21 @@ TEST(Phase19Frames, EarthRotationRegression) {
 // --- Thrust and the impact predictor --------------------------------------------------------------
 
 TEST(Phase19Engines, ThrustComesFromTheLiftoffRatedThrust) {
-    const rc::Booster b = booster();
+    const rc::Booster b = booster(0.10);
     const double f0 = b.liftoff_rated_thrust;
     EXPECT_NEAR(b.mdot(0.30) * rc::kG0 * b.isp_sl, 0.30 * f0, 1e-6 * f0);
     EXPECT_NEAR(b.mdot(0.03) * rc::kG0 * b.isp_sl, 0.03 * f0, 1e-6 * f0);
-    // S-08 finding: 3 % of the liftoff-rated thrust is below the dry booster's weight (T/W ~0.90).
+    // S-08 finding (why P19-13 superseded it): 3 % of the liftoff-rated thrust is below the dry
+    // booster's weight (T/W ~0.90); the approved 10 % gives ~3.0.
     const double tw = 0.03 * f0 / (b.dry * earth::kMu / (earth::kRadius * earth::kRadius));
     EXPECT_NEAR(tw, 0.9, 0.01);
     EXPECT_LT(tw, 1.0);
+    EXPECT_NEAR(rc::Booster{}.landing_fraction, 0.10, 0.0);
+    EXPECT_NEAR(10.0 / 3.0 * tw, 3.0, 0.04);
 }
 
 TEST(Phase19Predictor, ShortDropMatchesTheFallTime) {
-    rc::Booster b = booster();
+    rc::Booster b = booster(0.10);
     b.cd = 0.0;  // vacuum-like drop: the analytical time with local gravity
     const rc::Site s;
     const rc::Frames f = rc::make_frames(s);
@@ -191,7 +194,7 @@ DescentRun descent(double landing_fraction, double height = 6000.0, double offse
 }
 
 TEST(Phase19Outcomes, LandingBurnReachesTheApproachGateWithEveryMargin) {
-    // 10 % landing thrust (T/W ~3 at dry mass): a hypothetical test, NOT the approved 3 %.
+    // The approved 10 % landing thrust (P19-13; T/W ~3 at the dry mass), hypothetical state.
     const DescentRun run = descent(0.10);
     const rc::Result& r = run.r;
     show(r);
@@ -214,7 +217,7 @@ TEST(Phase19Outcomes, LandingBurnReachesTheApproachGateWithEveryMargin) {
     EXPECT_TRUE(r.predicted.outcome == rc::Outcome::GateReached);
 }
 
-TEST(Phase19Outcomes, ApprovedLandingThrustCannotHoverAndIsReported) {
+TEST(Phase19Outcomes, ThreePercentLandingThrustCannotHoverAndIsReported) {
     const DescentRun run = descent(0.03);
     const rc::Result& r = run.r;
     EXPECT_TRUE(r.outcome != rc::Outcome::GateReached);
@@ -229,7 +232,8 @@ TEST(Phase19Outcomes, ApprovedLandingThrustCannotHoverAndIsReported) {
 }
 
 TEST(Phase19Outcomes, AbortEndsInTheZoneOnlyWhenEveryRuleHolds) {
-    // Above the zone centre, 5 km up: the landing is infeasible (3 %), the abort predicts an
+    // Above the zone centre, 5 km up, with the former 3 % landing thrust (so the landing is
+    // infeasible, hypothetical): the abort predicts an
     // impact in the zone; actual impact in the zone; keep-out never entered.
     const rc::Booster b = booster(0.03);
     rc::Site s;
@@ -276,17 +280,17 @@ TEST(Phase19Outcomes, TurnRateLimitHoldsOnEverySegment) {
 TEST(Phase19Outcomes, InvalidInputsAreRefused) {
     const rc::Site s;
     const rc::Y y{};
-    rc::Booster b = booster();
+    rc::Booster b = booster(0.10);
     b.landing_fraction = 0.0;
     EXPECT_TRUE(throws([&] { (void)rc::fly_return(b, s, {}, {}, {}, {}, 0.0, y); }));
-    b = booster();
+    b = booster(0.10);
     b.throttle_min = 0.9;
     b.throttle_max = 0.5;
     EXPECT_TRUE(throws([&] { (void)rc::fly_return(b, s, {}, {}, {}, {}, 0.0, y); }));
     rc::Site bad = s;
     bad.gate_height = bad.catch_height;
-    EXPECT_TRUE(throws([&] { (void)rc::fly_return(booster(), bad, {}, {}, {}, {}, 0.0, y); }));
-    EXPECT_TRUE(throws([&] { (void)rc::fly_return(booster(), s, {}, {}, {}, {}, 0.0, y, false, rc::Phase::LandingBurn); }));
+    EXPECT_TRUE(throws([&] { (void)rc::fly_return(booster(0.10), bad, {}, {}, {}, {}, 0.0, y); }));
+    EXPECT_TRUE(throws([&] { (void)rc::fly_return(booster(0.10), s, {}, {}, {}, {}, 0.0, y, false, rc::Phase::LandingBurn); }));
 }
 
 // --- No undocumented defaults ------------------------------------------------------------------
@@ -336,7 +340,8 @@ TEST(Phase19Config, LibraryDefaultsEqualTheScenarioFile) {
         {"limits.heat_limit_w_m2", l.heat_limit}, {"limits.entry_interface_m", l.entry_interface},
         {"guidance.flip_tolerance_deg", g.flip_tolerance_deg}, {"guidance.boostback_tolerance_m", g.boostback_tolerance},
         {"guidance.landing_plan_throttle", g.landing_plan_throttle}, {"guidance.ignition_grid_s", g.ignition_grid},
-        {"guidance.abort_margin", g.abort_margin}, {"guidance.dt_s", g.dt}, {"numerics.rtol", o.rtol},
+        {"guidance.abort_margin", g.abort_margin}, {"guidance.dt_s", g.dt},
+        {"guidance.boostback_vertical", g.boostback_vertical ? 1.0 : 0.0}, {"numerics.rtol", o.rtol},
         {"numerics.atol", o.atol}, {"numerics.max_steps_per_second", o.max_steps_per_second}};
     EXPECT_TRUE(c.size() == lib.size());
     for (const auto& [k, v] : lib) {

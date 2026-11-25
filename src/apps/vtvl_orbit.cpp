@@ -522,7 +522,7 @@ State equatorial_entry(double speed) {
 //       --site LAT_DEG TOWER_E TOWER_N CATCH_H GATE_H --zone E N RADIUS --keepout RADIUS
 //       --gate-tol HPOS VPOS HSPEED VSPEED --limits Q_PA HEAT_W_M2 ENTRY_INTERFACE_M
 //       --guidance FLIP_DEG BOOSTBACK_TOL_M PLAN_THROTTLE IGNITION_GRID_S ABORT_MARGIN DT_S
-//       --rtol X --atol X --max-steps-per-second N
+//       --rtol X --atol X --max-steps-per-second N --boostback-vertical 0|1
 //       optional: --no-abort (ANALYSIS ONLY: no phase-gate aborts) --start-phase flip|coast|entry-burn|descent --commands FILE (segments, for replay)
 template <std::size_t N>
 void print_arr(const char* name, const std::array<double, N>& y) {
@@ -566,10 +566,14 @@ int run_recover(const std::vector<std::string>& a) {
             {"--keepout", {1, [&](const auto& x) { s.keepout_radius = x[0]; }}},
             {"--gate-tol", {4, [&](const auto& x) { tol = {x[0], x[1], x[2], x[3]}; }}},
             {"--limits", {3, [&](const auto& x) { lim = {x[0], x[1], x[2]}; }}},
-            {"--guidance", {6, [&](const auto& x) { g = {x[0], x[1], x[2], x[3], x[4], x[5]}; }}},
+            {"--guidance", {6, [&](const auto& x) { g.flip_tolerance_deg = x[0]; g.boostback_tolerance = x[1]; g.landing_plan_throttle = x[2]; g.ignition_grid = x[3]; g.abort_margin = x[4]; g.dt = x[5]; }}},
             {"--rtol", {1, [&](const auto& x) { o.rtol = x[0]; }}},
             {"--atol", {1, [&](const auto& x) { o.atol = x[0]; }}},
             {"--max-steps-per-second", {1, [&](const auto& x) { o.max_steps_per_second = x[0]; }}},
+            {"--boostback-vertical", {1, [&](const auto& x) {
+                 if (x[0] != 0.0 && x[0] != 1.0) throw std::invalid_argument("--boostback-vertical must be 0 or 1");
+                 g.boostback_vertical = x[0] == 1.0;
+             }}},
         };
         std::set<std::string> seen;
         for (std::size_t k = 0; k < a.size(); ++k) {

@@ -41,7 +41,7 @@ def _summary(name: str, value, out: dict) -> dict:
 def descent_cases():
     """(study, value, booster, site, tolerance, state builder kwargs, overrides)."""
     b0, s0, t0 = rc.booster_from_files(), rc.site_from_file(), rc.tolerance_from_file()
-    land = replace(b0, landing_fraction=0.10)  # a landing that can hover, to sweep around
+    land = replace(b0, landing_fraction=0.10)  # the approved value (P19-13), explicit for the sweeps
     cases = []
     for f in (0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.15):
         cases.append(("landing_fraction", f, replace(b0, landing_fraction=f), s0, t0, {}))
@@ -59,8 +59,10 @@ def descent_cases():
 
 
 def zone_cases():
-    """Aborts from 5 km above pad ENU (5000, 0) with the approved 3 % landing thrust; the zone moved."""
-    b0, s0, t0 = rc.booster_from_files(), rc.site_from_file(), rc.tolerance_from_file()
+    """Aborts from 5 km above pad ENU (5000, 0) with the former 3 % landing thrust (so the landing is
+    infeasible and the booster aborts); the zone moved."""
+    s0, t0 = rc.site_from_file(), rc.tolerance_from_file()
+    b0 = replace(rc.booster_from_files(), landing_fraction=0.03)
     cases = []
     for e, n, radius in ((5000.0, 0.0, 1000.0), (4000.0, 0.0, 1000.0), (3000.0, 0.0, 1000.0),
                          (5000.0, 3000.0, 1000.0), (2500.0, 0.0, 1000.0)):
@@ -85,18 +87,22 @@ def run_zone(exe: Path, case) -> dict:
 
 def mission_cases():
     b0, s0, t0 = rc.booster_from_files(), rc.site_from_file(), rc.tolerance_from_file()
-    cases = [("mission nominal", "approved values", b0, {}, False)]
+    cases = [("mission nominal", "approved values (lofted, P19-11)", b0, {}, False),
+             ("mission horizontal-only boostback (P19-04)", "boostback_vertical 0", b0, {"vertical": 0}, False)]
     for f in (0.6, 1.0):
         cases.append(("mission boostback_fraction (no abort, analysis)", f, replace(b0, boostback_fraction=f), {}, True))
-    for extra in (0.0, 150e3, 300e3, 450e3):
-        cases.append(("mission return propellant (no abort, analysis)", extra, b0, {"extra": extra}, True))
+    for vertical in (1, 0):
+        for extra in (0.0, 150e3, 300e3, 450e3):
+            cases.append((f"mission return propellant, boostback_vertical {vertical} (no abort, analysis)", extra, b0,
+                          {"extra": extra, "vertical": vertical}, True))
     return cases
 
 
 def run_mission(exe: Path, t_sep: float, y_sep, case) -> dict:
     name, value, b, kw, no_abort = case
     y0 = rc.with_mass(y_sep, y_sep[6] + kw.get("extra", 0.0))
-    out = rc.run_cpp(exe, b, rc.site_from_file(), rc.tolerance_from_file(), t_sep, y0, no_abort=no_abort)
+    ov = {("guidance", "boostback_vertical"): kw["vertical"]} if "vertical" in kw else None
+    out = rc.run_cpp(exe, b, rc.site_from_file(), rc.tolerance_from_file(), t_sep, y0, no_abort=no_abort, overrides=ov)
     row = _summary(name, value, out)
     row["start_propellant_kg"] = out["propellant"]["start_kg"]
     row["burns"] = out["burns"]
