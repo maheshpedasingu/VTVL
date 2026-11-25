@@ -342,7 +342,8 @@ TEST(Phase18Ascent, EveryCandidateIsReportedAndOnlyFeasibleOnesWin) {
 }
 
 TEST(Phase18Ascent, ExitGatesAreMeasuredNotAssumed) {
-    // P18-06: the gates pass for the nominal solution and fail on their stated conditions.
+    // P18-06 (revised, approved 2026-11-25): the gates pass for the nominal solution and fail on
+    // their stated conditions; the sizing allowance is a reported finding, not a gate.
     const as::Vehicle v = sized();
     const as::Mission m;
     as::Steering g = as::first_guess(v);
@@ -350,23 +351,41 @@ TEST(Phase18Ascent, ExitGatesAreMeasuredNotAssumed) {
     const auto s = as::solve_for_kick(v, m, {}, g);
     ASSERT_TRUE(ok_or_print(s.ok, s.error));
     const auto ok = as::evaluate_gates(v, m, s, 1600.0);
-    for (const auto& gate : ok) EXPECT_TRUE(ok_or_print(gate.pass, gate.id + ": " + gate.detail));
-    // AV-3 fails if the sizing had assumed less loss than was flown, or if it is not given.
-    EXPECT_TRUE(!as::evaluate_gates(v, m, s, 1400.0)[2].pass);
-    EXPECT_TRUE(!as::evaluate_gates(v, m, s, std::nan(""))[2].pass);
-    // AV-2 fails when a constraint is violated (minimum throttle 0.9 cannot hold 4 g).
+    for (const auto& gate : ok.gates) EXPECT_TRUE(ok_or_print(gate.pass, gate.id + ": " + gate.detail));
+    EXPECT_TRUE(ok.allowance == "WITHIN");
+    EXPECT_NEAR(ok.allowance_ratio, 1488.4 / 1600.0, 1e-4);
+    ASSERT_TRUE(ok.constraints.size() == 8);
+    for (const auto& c : ok.constraints) EXPECT_TRUE(ok_or_print(c.pass, c.id + " " + c.name + ": " + c.detail));
+    EXPECT_TRUE(!ok.constraints[1].applicable);  // C2: no q limit set (S-06)
+    // Osculating perigee and apogee are reported, near 200 km (J2 makes the orbit slightly eccentric).
+    EXPECT_NEAR(ok.perigee_altitude, 200e3, 1.0);
+    EXPECT_NEAR(ok.apogee_altitude, 200e3, 1.0);
+    // AV-3 does not fail when the allowance is exceeded: that is a finding, reported as EXCEEDS.
+    const auto tight = as::evaluate_gates(v, m, s, 1400.0);
+    EXPECT_TRUE(tight.gates[2].pass);
+    EXPECT_TRUE(tight.allowance == "EXCEEDS");
+    EXPECT_GT(tight.allowance_ratio, 1.0);
+    EXPECT_TRUE(as::evaluate_gates(v, m, s, std::nan("")).allowance == "NOT_GIVEN");
+    // AV-2 fails when a constraint is violated (minimum throttle 0.9 cannot hold 4 g): C1 fails.
     as::Vehicle t = v;
     t.throttle_min = 0.9;
     const auto st = as::solve_for_kick(t, m, {}, g);
     ASSERT_TRUE(ok_or_print(st.ok, st.error));
     const auto bad = as::evaluate_gates(t, m, st, 1600.0);
-    EXPECT_TRUE(bad[0].pass);
-    EXPECT_TRUE(!bad[1].pass);
-    EXPECT_TRUE(bad[1].detail.find("FAILS") != std::string::npos);
-    // AV-1 fails for a flight that is not solved for the target.
+    EXPECT_TRUE(bad.gates[0].pass);
+    EXPECT_TRUE(!bad.gates[1].pass);
+    EXPECT_TRUE(!bad.constraints[0].pass);
+    EXPECT_GT(bad.constraints[0].measured, 4.2);
+    EXPECT_TRUE(bad.gates[1].detail.find("FAILS: C1") != std::string::npos);
+    // AV-1 fails for a flight that is not solved for the target (and so AV-2 and AV-3 cannot pass).
     as::Solution unsolved = s;
     unsolved.errors[0] = 1.0;  // 1 km off
-    EXPECT_TRUE(!as::evaluate_gates(v, m, unsolved, 1600.0)[0].pass);
+    const auto off = as::evaluate_gates(v, m, unsolved, 1600.0);
+    EXPECT_TRUE(!off.gates[0].pass && !off.gates[1].pass && !off.gates[2].pass);
+    // AV-3 fails if the loss accounting does not close.
+    as::Solution broken = s;
+    broken.flight.y_cutoff[8] += 1.0;  // 1 m/s booked to gravity loss that did not happen
+    EXPECT_TRUE(!as::evaluate_gates(v, m, broken, 1600.0).gates[2].pass);
 }
 
 // Full validation (T-01): a campaign or sweep; runs with ctest -L full (CI runs it).
@@ -429,5 +448,6 @@ TEST(Phase18Ascent, TooLittlePropellantIsReportedNotHidden) {
     // A trajectory that reaches the ground fails with that reason (it is never flown on below it).
     const auto ground = as::fly(v, {}, s, {});
     EXPECT_TRUE(!ground.ok);
-    EXPECT_TRUE(ok_or_print(ground.error.find("hit the ground") != std::string::npos, ground.error));
+    EXPECT_TRUE(ok_or_print(ground.error.find("reached the ground") != std::string::npos, ground.error));
+    EXPECT_TRUE(ground.termination == as::Termination::GroundImpact);
 }

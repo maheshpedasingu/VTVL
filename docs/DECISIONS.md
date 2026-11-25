@@ -708,3 +708,40 @@ The Phase 18 entry above stays as written; this entry supersedes it where it dif
   separate test checks the ground failure.
 - A Python closure bug put the booster at its separation state when measuring clearance; caught
   by the cross-check.
+
+## 2026-11-25 - Review of the Phase 18b decisions
+
+**Decided by:** Mahesh Pedasingu (AskUserQuestion). **Recorded by:** Claude (AI assistant).
+
+| ID | Status | Note |
+| --- | --- | --- |
+| P18-02 | **Approved** | As in the 2026-11-24 entry |
+| P18-03 | **Approved** | As in the 2026-11-24 entry |
+| P18-04 | **Approved** | throttle_min 0.40 stays labelled UNRESOLVED |
+| P18-08 | **Approved** | The staging values stay labelled UNRESOLVED placeholders |
+| P18-09 | **Approved** | As in the 2026-11-24 entry |
+| T-01 | **Approved** | As in the 2026-11-24 entry |
+| P18-06 | Proposed (revised again) | Gates strengthened: exact quantities, frames, units and comparison methods; every constraint numeric; the loss identity and its sign convention; 1600 m/s compared, not enforced; verification levels L1 to L6, with C++/Python agreement explicitly not physical validity. Specification: docs/specs/P18_06_10_11_REVISION.md |
+| P18-10 | Proposed (revised) | Contact by event and interpolation against the terrain surface with a configured reference offset; GROUND_IMPACT only in ascent phases; configurable step limit with STEP_LIMIT_EXCEEDED; the termination record; tests. Same specification |
+| P18-11 | Proposed (revised) | The TOML stays the single authority; Python validates; the C++ validates independently; effective configuration and a SHA-256 recorded; no undocumented defaults; tests; no C++ TOML parsing. Same specification |
+
+**Not implemented:** P18-06, P18-10 and P18-11 as revised wait for approval of the specification
+and its four TO DECIDE items. The code stays at the validated baseline 774b2cf.
+
+| ID | Status (2026-11-25, later) | Decision |
+| --- | --- | --- |
+| P18-06 | **Approved** | As in docs/specs/P18_06_10_11_REVISION.md section 2, with the section 6 choices (AV-3: the allowance comparison is a reported finding; test-only model switches for L4) |
+| P18-10 | **Approved** | As in section 3: terrain = WGS 84 ellipsoid at 0 m (stand-in); h_ref = 0 m (UNRESOLVED placeholder) |
+| P18-11 | **Approved** | As in section 4 |
+
+**Decided by:** Mahesh Pedasingu ("Approve and implement"). Implementation keeps the validated
+baseline: nominal results must stay identical, and any change is reported before acceptance.
+
+**2026-11-25, implementation of P18-06, P18-10 and P18-11:** built as specified (MATHEMATICAL_MODEL
+section 37). The nominal result is unchanged bit for bit. Two clarifications were made during
+implementation and recorded in the specification:
+- the step limit has a floor of 3 per integration;
+- the canonical values are written in "%.17g" (identical in both languages) instead of shortest
+  round-trip.
+
+Verified L1 to L5 on Linux. L6 (Windows full run, CI) is pending.

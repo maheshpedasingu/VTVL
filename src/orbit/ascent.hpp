@@ -1,5 +1,6 @@
-// ascent.hpp - ascent of the sized two-stage vehicle to orbit (Phase 18, revised 18b; decisions
-// E3, S-06, S-07, P17-01 as changed, P18-01 to P18-11; MATHEMATICAL_MODEL sections 35 and 36).
+// ascent.hpp - ascent of the sized two-stage vehicle to orbit (Phase 18, revised 18b and 18c;
+// decisions E3, S-06, S-07, P17-01 as changed, P18-01 to P18-11; MATHEMATICAL_MODEL sections 35
+// to 37; specification docs/specs/P18_06_10_11_REVISION.md).
 //
 // Point mass (3 degrees of freedom) in the Earth-centred inertial frame (ECI; equal to ECEF at
 // t = 0, the Earth turning at omega_E about z). State y = (r, v, m, and four loss integrals):
@@ -47,7 +48,13 @@
 // and the separation impulse's change of |v| is added to the ideal dv, so that
 // ideal dv - (gravity + drag + steering) = |v_final| - |v_initial| exactly.
 //
-// Exit gates AV-1 to AV-3 (P18-06): `evaluate_gates`, criteria in MATHEMATICAL_MODEL section 36.
+// Ground contact (P18-10): the geodetic height of the centre of mass minus ground_ref_offset
+// (h_ref, 0 m: UNRESOLVED placeholder) reaching the WGS 84 ellipsoid (the terrain stand-in) is an
+// event, armed after the vertical rise, located to 1e-10 s; it ends the flight with GROUND_IMPACT
+// in every ascent phase. A configurable step limit ends it with STEP_LIMIT_EXCEEDED. Every flight
+// records exactly one Termination, with the time, phase, state, height and integration counts.
+//
+// Exit gates AV-1 to AV-3 (P18-06): `evaluate_gates`, criteria in the specification section 2.
 #pragma once
 
 #include <array>
@@ -56,6 +63,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/vec3.hpp"
 #include "orbit/constants.hpp"
 
 namespace vtvl::orbit::ascent {
@@ -84,6 +92,7 @@ struct Vehicle {
     double throttle_min{0.40};  // P18-04: UNRESOLVED engine assumption
     double throttle_max{1.0};   // P18-04
     double q_limit{kInf};       // S-06: dynamic pressure recorded, not limited (checked if set)
+    double ground_ref_offset{0.0};  // P18-10: h_ref, lowest point below the CoM [m] (UNRESOLVED placeholder)
     double diameter{9.0};       // S-07 / P18-01 PLACEHOLDER [m]
     std::vector<std::pair<double, double>> cd_mach{{0.0, 0.5}};  // S-07 PLACEHOLDER (Mach, Cd)
 
@@ -114,6 +123,14 @@ struct Options {
     double rtol{1e-10};
     double atol{1e-6};
     double sample{1.0};      // event bracketing, peak sampling and log interval [s]
+    double max_steps_per_second{200'000.0};  // P18-10: per interval ceil(limit * dt), at least 3
+    double tolerance_scale{1.0};  // multiplies the AV-1 insertion tolerances (L5 sensitivity tests)
+    // Model switches (P18-06 L4): for analytical tests ONLY. Every scenario has them all on; the
+    // CLI refuses to turn one off without --test-model.
+    bool gravity{true};
+    bool j2{true};
+    bool atmosphere{true};
+    bool earth_rotation{true};
     // Kick-angle search (P18-03): grid kick_min : kick_step : kick_max (each kick warm-started from
     // the last converged one), then continuation (a kick whose guidance failed is retried from a
     // converged neighbour, up then down, until nothing changes), then golden section to kick_tol
@@ -122,6 +139,8 @@ struct Options {
     double kick_max{10.0};
     double kick_step{0.5};
     double kick_tol{1e-4};
+    void validate() const;
+    [[nodiscard]] bool full_model() const { return gravity && j2 && atmosphere && earth_rotation; }
 };
 
 struct Steering {
@@ -134,8 +153,26 @@ struct Steering {
 
 using Y = std::array<double, 11>;  // r, v, m, ideal dv, gravity, drag, steering losses
 
-enum class Phase { Vertical, PitchOver, GravityTurn, Coast, IgnitionWait, Spacecraft };
+enum class Phase { Vertical, PitchOver, GravityTurn, Coast, IgnitionWait, Spacecraft, Landing };
 [[nodiscard]] const char* to_string(Phase p);
+// P18-10: the ascent ground-contact rule applies in this phase (not before arming, i.e. during the
+// vertical rise from the pad, and never in an intentional landing phase).
+[[nodiscard]] bool ground_rule_applies(Phase p);
+
+// P18-10: why a flight ended (exactly one per flight).
+enum class Termination {
+    None,
+    Cutoff,
+    GroundImpact,
+    StepLimitExceeded,
+    PropellantDepleted,
+    IgnitionConditionsNotMet,
+    PhaseEventNotReached,
+    IntegrationFailed,  // an integrator failure other than the step limit (not expected)
+    InvalidInput,
+};
+[[nodiscard]] const char* to_string(Termination t);  // e.g. "GROUND_IMPACT"
+
 
 struct Sample {
     double t{0.0};
@@ -156,6 +193,15 @@ struct Sample {
 struct Flight {
     bool ok{false};            // flown to cutoff (constraints are judged separately: violations)
     std::string error;
+    // Termination record (P18-10).
+    Termination termination{Termination::None};
+    Phase termination_phase{Phase::Vertical};
+    double termination_time{0.0};
+    Y termination_state{};
+    double termination_height{0.0};   // geodetic height of the CoM [m]
+    long steps{0};                    // accepted integration steps, whole flight (all integrations)
+    long rejected{0};
+    long evaluations{0};              // right-hand-side calls
     double t_vertical{0.0};    // end of vertical rise
     double t_pitchover{0.0};   // start of gravity turn
     double t_burnout{0.0};     // MECO: booster ascent propellant used
@@ -166,6 +212,7 @@ struct Flight {
     double clearance_at_ignition{0.0};  // distance between the stages [m]
     double q_at_ignition{0.0};
     Y y_burnout{};
+    Y y_pre_separation{};      // the stack just before separation (MECO + separation_delay)
     Y y_separation{};          // spacecraft just after separation (impulse applied)
     Y y_booster_separation{};  // booster just after separation
     Y y_ignition{};
@@ -174,7 +221,7 @@ struct Flight {
     double max_q{0.0};          // refined between samples by golden-section search
     double max_q_time{0.0};
     double max_q_mach{0.0};
-    double max_accel_g{0.0};    // largest thrust acceleration seen at the samples and events
+    double max_accel_g{0.0};    // largest thrust acceleration: samples and events, refined between samples
     double min_throttle{1.0};   // smallest throttle used while thrusting
     std::vector<std::string> violations;  // constraints not met (empty: all met)
     std::vector<Sample> log;    // every opt.sample s and at the phase changes (if requested)
@@ -186,10 +233,17 @@ struct Flight {
 };
 
 // Launch azimuth from north (rad), relative to the rotating Earth (P18-03).
-[[nodiscard]] double launch_azimuth(const Mission& m);
+[[nodiscard]] double launch_azimuth(const Mission& m, const Options& opt = {});
 
 // The pad state (ECI at t = 0).
-[[nodiscard]] Y pad_state(const Vehicle& v, const Mission& m);
+[[nodiscard]] Y pad_state(const Vehicle& v, const Mission& m, const Options& opt = {});
+
+// Analysis and test helper (P18-06 L4): fly from (t0, y0) to t1 with thrust (at the stage's
+// rated flow mdot, the throttle law of the vehicle) along a FIXED inertial direction u (unit), or
+// coasting when mdot = 0. Same equations as the flight. Throws std::runtime_error if the
+// integration fails.
+[[nodiscard]] Y fly_fixed(const Vehicle& v, const Options& opt, const StageSpec& stage, double mdot,
+                          const core::Vec3& u, const Y& y0, double t0, double t1);
 
 [[nodiscard]] Flight fly(const Vehicle& v, const Mission& m, const Steering& s, const Options& opt,
                          bool keep_log = false);
@@ -203,7 +257,8 @@ struct Flight {
 // Cutoff errors: radius - target [km], flight-path angle [deg], speed - circular [m/s],
 // inclination - target [deg].
 [[nodiscard]] std::array<double, 4> orbit_errors(const Y& y, const Mission& m);
-// AV-1 insertion tolerances, in the units of orbit_errors.
+// AV-1 insertion tolerances (provisional; times Options::tolerance_scale), in the units of
+// orbit_errors: radius 0.1 m, flight-path angle 1e-6 deg, speed 1e-4 m/s, inclination 1e-6 deg.
 inline constexpr std::array<double, 4> kInsertionTolerance{1e-4, 1e-6, 1e-4, 1e-6};
 
 // Spacecraft propellant left at cutoff minus its reserve [kg] (negative: not enough).
@@ -241,14 +296,37 @@ struct Solution {
 // Kick angle maximising the margin among feasible trajectories (P18-03), searched as in Options.
 [[nodiscard]] Solution solve(const Vehicle& v, const Mission& m, const Options& opt);
 
-// Exit gates (P18-06). sizing_losses: the sizing's assumed losses (S-04) for AV-3; NaN means not
-// given (AV-3 then cannot pass).
+// Exit gates (P18-06, specification section 2).
 struct Gate {
     std::string id;
     bool pass{false};
     std::string detail;
 };
-[[nodiscard]] std::array<Gate, 3> evaluate_gates(const Vehicle& v, const Mission& m, const Solution& s,
-                                                 double sizing_losses);
+// One AV-2 constraint (C1 to C8): measured value, limit, and whether it applies and holds.
+struct ConstraintCheck {
+    std::string id;          // "C1" ...
+    std::string name;
+    bool applicable{true};
+    bool pass{false};
+    double measured{0.0};
+    double limit{0.0};
+    std::string detail;
+};
+struct GateReport {
+    std::array<Gate, 3> gates;
+    std::vector<ConstraintCheck> constraints;
+    std::string allowance;          // AV-3 finding against the sizing allowance: WITHIN, EXCEEDS, NOT_GIVEN
+    double allowance_ratio{0.0};    // flown losses / allowance
+    double perigee_altitude{0.0};   // osculating two-body, above the equatorial radius [m] (reported)
+    double apogee_altitude{0.0};
+};
+// sizing_losses: the sizing's allowance (S-04) for the AV-3 comparison; NaN: not given.
+[[nodiscard]] GateReport evaluate_gates(const Vehicle& v, const Mission& m, const Solution& s, double sizing_losses,
+                                        const Options& opt = {});
+
+// P18-11: the effective configuration as canonical text (sorted key=value lines, values "%.17g",
+// booleans 1/0) and its SHA-256 (hex).
+[[nodiscard]] std::string canonical_configuration(const Vehicle& v, const Mission& m, const Options& opt);
+[[nodiscard]] std::string configuration_sha256(const Vehicle& v, const Mission& m, const Options& opt);
 
 }  // namespace vtvl::orbit::ascent

@@ -1,4 +1,5 @@
-"""Ascent to orbit: independent Python reference (Phase 18, revised 18b; decisions E3, S-06, S-07, P18).
+"""Ascent to orbit: independent Python reference (Phase 18, revised 18b and 18c; decisions E3, S-06,
+S-07, P18; specification docs/specs/P18_06_10_11_REVISION.md).
 
 Written from the equations in docs/MATHEMATICAL_MODEL.md section 35, not from the C++ code in
 src/orbit/ascent.cpp, and it never calls that code. The two are compared in
@@ -43,6 +44,7 @@ and the separation impulse's change of |v| is booked as ideal dv, so that
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import subprocess
@@ -128,17 +130,19 @@ class StageSpec:
 
 @dataclass(frozen=True)
 class AscentVehicle:
+    """No defaults (P18-11): every value comes from the sizing and scenario files."""
     payload: float
     booster: StageSpec
     ship: StageSpec
-    booster_tw: float = 1.4         # S-06: liftoff thrust / weight (sea-level thrust)
-    ship_tw: float = 0.9            # S-06: ignition thrust / weight (vacuum thrust)
-    max_accel_g: float = 4.0        # S-06: thrust-acceleration limit, by throttling
-    throttle_min: float = 0.40      # P18-04: UNRESOLVED engine assumption
-    throttle_max: float = 1.0       # P18-04
-    q_limit: float = math.inf       # S-06: none (checked if set, not flown to)
-    diameter: float = 9.0           # S-07 PLACEHOLDER: drag reference diameter [m]
-    cd_mach: tuple = ((0.0, 0.5),)  # S-07 PLACEHOLDER: constant Cd 0.5 until a sourced table
+    booster_tw: float               # S-06: liftoff thrust / weight (sea-level thrust)
+    ship_tw: float                  # S-06: ignition thrust / weight (vacuum thrust)
+    max_accel_g: float              # S-06: thrust-acceleration limit, by throttling
+    throttle_min: float             # P18-04: UNRESOLVED engine assumption
+    throttle_max: float             # P18-04
+    q_limit: float                  # S-06: none = inf (checked if set, not flown to)
+    diameter: float                 # S-07 PLACEHOLDER: drag reference diameter [m]
+    cd_mach: tuple                  # S-07 PLACEHOLDER: ((Mach, Cd), ...)
+    ground_ref_offset: float        # P18-10: h_ref [m] (UNRESOLVED placeholder)
 
     @property
     def liftoff_mass(self) -> float:
@@ -166,12 +170,96 @@ class AscentVehicle:
         return pts[-1][1]
 
 
+class ScenarioError(ValueError):
+    """The scenario file is missing a field, has an unknown key or a wrong unit, or a value out of
+    range or inconsistent with another (P18-11)."""
+
+
+# P18-11 schema: table -> key -> check. Every key is required; the unit is part of the key name
+# (_m, _s, _pa, _mps, _deg; no suffix: dimensionless or a count).
+_POS = (lambda x: x > 0, "> 0")
+_NONNEG = (lambda x: x >= 0, ">= 0")
+SCHEMA = {
+    "mission": {"latitude_deg": (lambda x: -90 < x < 90, "in (-90, 90)"), "target_altitude_m": _POS,
+                "inclination_deg": (lambda x: 0 <= x <= 180, "in [0, 180]")},
+    "engine": {"booster_tw": (lambda x: x > 1, "> 1"), "ship_tw": _POS, "max_accel_g": _POS,
+               "throttle_min": (lambda x: 0 <= x <= 1, "in [0, 1]"), "throttle_max": (lambda x: 0 < x <= 1, "in (0, 1]"),
+               "q_limit_pa": (lambda x: x == -1 or x > 0, "-1 (none) or > 0")},
+    "aero": {"diameter_m": _POS, "cd_mach": None},
+    "guidance": {"pitchover_speed_mps": _POS, "kick_min_deg": _POS, "kick_max_deg": _POS, "kick_step_deg": _POS,
+                 "kick_tol_deg": _POS},
+    "staging": {"separation_delay_s": _NONNEG, "separation_dv_mps": _NONNEG, "staging_coast_s": _NONNEG,
+                "min_clearance_m": _NONNEG, "ignition_max_q_pa": _POS, "max_ignition_wait_s": _NONNEG},
+    "safety": {"ground_ref_offset_m": _NONNEG, "max_steps_per_second": (lambda x: x >= 1, ">= 1")},
+    "numerics": {"rtol": _POS, "atol": _POS, "sample_s": _POS, "tolerance_scale": _POS},
+}
+_SUFFIXES = ("_m", "_s", "_pa", "_mps", "_deg", "_kg", "_ms", "_km", "_kpa", "_rad", "_g")
+
+
+def _stem(key: str) -> str:
+    for suf in sorted(_SUFFIXES, key=len, reverse=True):
+        if key.endswith(suf):
+            return key[: -len(suf)]
+    return key
+
+
+def validate_scenario(sc: dict) -> dict:
+    """Check the scenario against SCHEMA; return it unchanged or raise ScenarioError naming the
+    table and key."""
+    for table in sc:
+        if table not in SCHEMA:
+            raise ScenarioError(f"unknown table [{table}]")
+    for table, keys in SCHEMA.items():
+        if table not in sc:
+            raise ScenarioError(f"missing table [{table}]")
+        got = sc[table]
+        for key in got:
+            if key not in keys:
+                same = [k for k in keys if _stem(k) == _stem(key)]
+                if same:
+                    raise ScenarioError(f"[{table}] {key}: wrong unit suffix (expected {same[0]})")
+                raise ScenarioError(f"[{table}] {key}: unknown key")
+        for key, check in keys.items():
+            if key not in got:
+                raise ScenarioError(f"[{table}] missing field {key}")
+            x = got[key]
+            if key == "cd_mach":
+                if (not isinstance(x, list) or len(x) < 2 or len(x) % 2
+                        or not all(isinstance(e, (int, float)) and not isinstance(e, bool) for e in x)):
+                    raise ScenarioError(f"[{table}] cd_mach: need Mach, Cd pairs (an even number of numbers)")
+                machs, cds = x[0::2], x[1::2]
+                if any(b <= a for a, b in zip(machs, machs[1:])):
+                    raise ScenarioError(f"[{table}] cd_mach: Mach numbers must increase")
+                if any(c < 0 for c in cds):
+                    raise ScenarioError(f"[{table}] cd_mach: Cd must be >= 0")
+                continue
+            if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+                raise ScenarioError(f"[{table}] {key}: must be a finite number")
+            ok, rule = check
+            if not ok(x):
+                raise ScenarioError(f"[{table}] {key} = {x}: must be {rule}")
+    e, g, st = sc["engine"], sc["guidance"], sc["staging"]
+    if e["throttle_min"] > e["throttle_max"]:
+        raise ScenarioError("[engine] throttle_min must not exceed throttle_max")
+    if e["booster_tw"] * e["throttle_max"] <= 1:
+        raise ScenarioError("[engine] booster_tw x throttle_max must be > 1 (liftoff thrust above weight)")
+    if g["kick_min_deg"] >= g["kick_max_deg"]:
+        raise ScenarioError("[guidance] kick_min_deg must be below kick_max_deg")
+    if st["staging_coast_s"] < st["separation_delay_s"]:
+        raise ScenarioError("[staging] staging_coast_s must not be shorter than separation_delay_s")
+    return sc
+
+
 def _scenario(path: Path = SCENARIO_FILE) -> dict:
-    return tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    return validate_scenario(tomllib.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def vehicle_from_file(path: Path = VEHICLE_FILE, scenario: Path = SCENARIO_FILE, **kw) -> AscentVehicle:
-    """The sized vehicle (masses, Isp) with the engine and aero values of the ascent scenario."""
+    """The sized vehicle (masses, Isp) with the engine, aero and safety values of the scenario."""
     d = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     a, b, s = d["assumptions"], d["booster"], d["spacecraft"]
     sc = _scenario(scenario)
@@ -184,7 +272,8 @@ def vehicle_from_file(path: Path = VEHICLE_FILE, scenario: Path = SCENARIO_FILE,
         booster_tw=e["booster_tw"], ship_tw=e["ship_tw"], max_accel_g=e["max_accel_g"],
         throttle_min=e["throttle_min"], throttle_max=e["throttle_max"],
         q_limit=math.inf if e["q_limit_pa"] < 0 else e["q_limit_pa"],
-        diameter=aero["diameter_m"], cd_mach=tuple((cd[i], cd[i + 1]) for i in range(0, len(cd), 2)))
+        diameter=aero["diameter_m"], cd_mach=tuple((cd[i], cd[i + 1]) for i in range(0, len(cd), 2)),
+        ground_ref_offset=sc["safety"]["ground_ref_offset_m"])
     values.update(kw)
     return AscentVehicle(**values)
 
@@ -198,34 +287,73 @@ def sizing_losses(path: Path = VEHICLE_FILE) -> float:
 
 @dataclass(frozen=True)
 class Mission:
-    latitude_deg: float = 28.5        # geodetic, S-01
-    target_radius: float = R_EARTH + 200e3   # as in the sizing (S-01)
-    inclination_deg: float = 28.5
-    pitchover_speed: float = 50.0     # P18-02: end of vertical rise, |v_rel| [m/s] (preliminary)
-    separation_delay: float = 0.0     # P18-08: MECO to separation [s]
-    separation_dv: float = 1.0        # P18-08: relative speed of the stages [m/s] (UNRESOLVED)
-    staging_coast: float = 3.0        # P18-02: MECO to planned ignition [s] (preliminary)
-    min_clearance: float = 2.0        # P18-08 [m] (UNRESOLVED)
-    ignition_max_q: float = 1000.0    # P18-08 [Pa] (UNRESOLVED)
-    max_ignition_wait: float = 10.0   # P18-08 [s]
-    kick_min: float = 1.0             # P18-03: kick search
-    kick_max: float = 10.0
-    kick_step: float = 0.5
-    kick_tol: float = 1e-4
+    """No defaults (P18-11): every value comes from the scenario file."""
+    latitude_deg: float               # geodetic, S-01
+    target_radius: float              # R_E + target altitude (S-01)
+    inclination_deg: float
+    pitchover_speed: float            # P18-02: end of vertical rise, |v_rel| [m/s] (preliminary)
+    separation_delay: float           # P18-08: MECO to separation [s]
+    separation_dv: float              # P18-08: relative speed of the stages [m/s] (UNRESOLVED)
+    staging_coast: float              # P18-02: MECO to planned ignition [s] (preliminary)
+    min_clearance: float              # P18-08 [m] (UNRESOLVED)
+    ignition_max_q: float             # P18-08 [Pa] (UNRESOLVED)
+    max_ignition_wait: float          # P18-08 [s]
+    kick_min: float                   # P18-03/09: kick search
+    kick_max: float
+    kick_step: float
+    kick_tol: float
+    max_steps_per_second: float       # P18-10 (the C++ program's integration limit)
+    rtol: float                       # the C++ program's numerics; the reference uses its own RTOL/ATOL
+    atol: float
+    sample: float
+    tolerance_scale: float            # AV-1 tolerances x this
 
 
 def mission_from_file(path: Path = SCENARIO_FILE, **kw) -> Mission:
     sc = _scenario(path)
-    mi, g, st = sc["mission"], sc["guidance"], sc["staging"]
+    mi, g, st, sa, nu = sc["mission"], sc["guidance"], sc["staging"], sc["safety"], sc["numerics"]
     values = dict(
         latitude_deg=mi["latitude_deg"], target_radius=R_EARTH + mi["target_altitude_m"],
         inclination_deg=mi["inclination_deg"], pitchover_speed=g["pitchover_speed_mps"],
         separation_delay=st["separation_delay_s"], separation_dv=st["separation_dv_mps"],
         staging_coast=st["staging_coast_s"], min_clearance=st["min_clearance_m"],
         ignition_max_q=st["ignition_max_q_pa"], max_ignition_wait=st["max_ignition_wait_s"],
-        kick_min=g["kick_min_deg"], kick_max=g["kick_max_deg"], kick_step=g["kick_step_deg"], kick_tol=g["kick_tol_deg"])
+        kick_min=g["kick_min_deg"], kick_max=g["kick_max_deg"], kick_step=g["kick_step_deg"], kick_tol=g["kick_tol_deg"],
+        max_steps_per_second=sa["max_steps_per_second"], rtol=nu["rtol"], atol=nu["atol"], sample=nu["sample_s"],
+        tolerance_scale=nu["tolerance_scale"])
     values.update(kw)
     return Mission(**values)
+
+
+def canonical_configuration(veh: AscentVehicle, m: Mission) -> str:
+    """P18-11: the effective configuration as canonical text: sorted key=value lines, numbers in
+    '%.17g', the model switches as 1 (the scenario never turns them off). Written independently
+    of the C++, which builds the same text; their SHA-256s must agree."""
+    f = lambda x: "%.17g" % x  # noqa: E731
+    b, s = veh.booster, veh.ship
+    kv = {
+        "payload_kg": f(veh.payload), "booster_dry_kg": f(b.dry), "booster_propellant_kg": f(b.propellant),
+        "booster_reserve_kg": f(b.reserve), "booster_isp_sl_s": f(b.isp_sl), "booster_isp_vac_s": f(b.isp_vac),
+        "ship_dry_kg": f(s.dry), "ship_propellant_kg": f(s.propellant), "ship_reserve_kg": f(s.reserve),
+        "ship_isp_sl_s": f(s.isp_sl), "ship_isp_vac_s": f(s.isp_vac), "booster_tw": f(veh.booster_tw),
+        "ship_tw": f(veh.ship_tw), "max_accel_g": f(veh.max_accel_g), "throttle_min": f(veh.throttle_min),
+        "throttle_max": f(veh.throttle_max), "q_limit_pa": f(veh.q_limit), "ground_ref_offset_m": f(veh.ground_ref_offset),
+        "diameter_m": f(veh.diameter), "cd_mach": ",".join(f"{f(a)}:{f(c)}" for a, c in veh.cd_mach),
+        "latitude_deg": f(m.latitude_deg), "target_radius_m": f(m.target_radius), "inclination_deg": f(m.inclination_deg),
+        "pitchover_speed_mps": f(m.pitchover_speed), "separation_delay_s": f(m.separation_delay),
+        "separation_dv_mps": f(m.separation_dv), "staging_coast_s": f(m.staging_coast),
+        "min_clearance_m": f(m.min_clearance), "ignition_max_q_pa": f(m.ignition_max_q),
+        "max_ignition_wait_s": f(m.max_ignition_wait), "rtol": f(m.rtol), "atol": f(m.atol), "sample_s": f(m.sample),
+        "max_steps_per_second": f(m.max_steps_per_second), "tolerance_scale": f(m.tolerance_scale),
+        "kick_min_deg": f(m.kick_min), "kick_max_deg": f(m.kick_max), "kick_step_deg": f(m.kick_step),
+        "kick_tol_deg": f(m.kick_tol), "model_gravity": "1", "model_j2": "1", "model_atmosphere": "1",
+        "model_earth_rotation": "1",
+    }
+    return "".join(f"{k}={kv[k]}\n" for k in sorted(kv))
+
+
+def configuration_sha256(veh: AscentVehicle, m: Mission) -> str:
+    return hashlib.sha256(canonical_configuration(veh, m).encode()).hexdigest()
 
 
 def pad(m: Mission):
@@ -308,6 +436,15 @@ def _unit(x):
     return x / np.linalg.norm(x)
 
 
+class FlightTerminated(RuntimeError):
+    """A flight that ended before cutoff (P18-10): reason is one of GROUND_IMPACT,
+    PROPELLANT_DEPLETED, IGNITION_CONDITIONS_NOT_MET, PHASE_EVENT_NOT_REACHED, INVALID_INPUT."""
+
+    def __init__(self, reason: str, message: str, t: float | None = None, y=None):
+        super().__init__(f"{reason}: {message}")
+        self.reason, self.t, self.y = reason, t, y
+
+
 @dataclass
 class BoosterResult:
     """The flight from the pad to spacecraft ignition (or to the failed wait)."""
@@ -325,6 +462,9 @@ class BoosterResult:
     clearance: float = 0.0
     q_ignition: float = 0.0
     error: str = ""
+    reason: str = ""            # termination reason when error is set
+    t_end: float = 0.0          # and where it happened
+    y_end: np.ndarray = None
     sol: list = field(default_factory=list)
 
 
@@ -345,7 +485,8 @@ def fly_booster(veh: AscentVehicle, m: Mission, kick_deg: float) -> BoosterResul
     sols = []
 
     def ground(t, y, *a):
-        return geodetic_altitude(y[0:3]) + 1.0   # below the pad: the flight has failed
+        # P18-10: the lowest point (h_ref below the CoM) reaching the WGS 84 ellipsoid.
+        return geodetic_altitude(y[0:3]) - veh.ground_ref_offset
     ground.terminal = True
     ground.direction = -1
 
@@ -355,15 +496,20 @@ def fly_booster(veh: AscentVehicle, m: Mission, kick_deg: float) -> BoosterResul
         s = solve_ivp(_rhs, (t0, t_max), y0, method="DOP853", rtol=RTOL, atol=ATOL, events=events,
                       args=(veh, veh.booster, mdot, direction), dense_output=True)
         if s.status == 1 and check_ground and len(s.t_events[1]):
-            raise RuntimeError(f"the trajectory hit the ground at t = {s.t_events[1][0]:.1f} s")
+            raise FlightTerminated("GROUND_IMPACT", f"the trajectory reached the ground at t = {s.t_events[1][0]:.6f} s",
+                                   float(s.t_events[1][0]), s.y_events[1][0])
         if s.status != 1:
-            raise RuntimeError(f"ascent phase did not end: {s.message}")
+            raise FlightTerminated("PHASE_EVENT_NOT_REACHED", f"ascent phase did not end: {s.message}")
         sols.append(s)
         return float(s.t_events[0][0]), s.y_events[0][0]
 
-    def coast(t0, y0, t1):
+    def coast(t0, y0, t1, check_ground=True):
         s = solve_ivp(_rhs, (t0, t1), y0, method="DOP853", rtol=RTOL, atol=ATOL,
+                      events=[ground] if check_ground else None,
                       args=(veh, veh.ship, 0.0, None, True), dense_output=True)
+        if check_ground and s.status == 1:
+            raise FlightTerminated("GROUND_IMPACT", f"the trajectory reached the ground at t = {s.t_events[0][0]:.6f} s",
+                                   float(s.t_events[0][0]), s.y_events[0][0])
         return s
 
     up_eci = lambda t: rot_z(OMEGA_EARTH * t) @ up      # noqa: E731
@@ -397,7 +543,7 @@ def fly_booster(veh: AscentVehicle, m: Mission, kick_deg: float) -> BoosterResul
     res.t_planned = planned
     t_last = planned + m.max_ignition_wait
     # The booster from separation, as its own body (dense, for the clearance at any time).
-    boost = coast(t_sep, yb, t_last) if t_last > t_sep else None
+    boost = coast(t_sep, yb, t_last, check_ground=False) if t_last > t_sep else None
 
     def booster_at(tt):
         return yb if boost is None or tt <= t_sep else boost.sol(tt)
@@ -416,12 +562,16 @@ def fly_booster(veh: AscentVehicle, m: Mission, kick_deg: float) -> BoosterResul
         ev = lambda tt, yy, *a: unmet(tt, yy)  # noqa: E731
         ev.terminal = True
         ev.direction = -1
-        s = solve_ivp(_rhs, (t, t_last), y, method="DOP853", rtol=RTOL, atol=ATOL, events=ev,
+        s = solve_ivp(_rhs, (t, t_last), y, method="DOP853", rtol=RTOL, atol=ATOL, events=[ev, ground],
                       args=(veh, veh.ship, 0.0, None, True), dense_output=True)
         sols.append(s)
+        if s.status == 1 and len(s.t_events[1]):
+            raise FlightTerminated("GROUND_IMPACT", f"the trajectory reached the ground at t = {s.t_events[1][0]:.6f} s",
+                                   float(s.t_events[1][0]), s.y_events[1][0])
         if s.status != 1:
             res.error = (f"spacecraft ignition conditions not met within {m.max_ignition_wait:g} s of the planned time: "
                          f"clearance {np.linalg.norm(s.y[0:3, -1] - booster_at(t_last)[0:3]):.3f} m, q {_q(s.y[:, -1]):.1f} Pa")
+            res.reason, res.t_end, res.y_end = "IGNITION_CONDITIONS_NOT_MET", t_last, s.y[:, -1]
             return res
         t, y = float(s.t_events[0][0]), s.y_events[0][0].copy()
     res.t_staged, res.y_staged = t, y
@@ -447,23 +597,25 @@ def fly_ship(veh: AscentVehicle, t_ign: float, y_ign: np.ndarray, a, b, psi, t_c
     # Longest possible burn: all the propellant at the lowest flow (acceleration limit, empty).
     t_max = veh.ship.propellant / min(mdot, veh.max_accel_g * empty / veh.ship.isp_vac)
     if not 0.0 < t_cut <= t_max:
-        raise RuntimeError(f"spacecraft cutoff time {t_cut} s outside (0, {t_max:.1f}]")
+        raise FlightTerminated("INVALID_INPUT", f"spacecraft cutoff time {t_cut} s outside (0, {t_max:.1f}]")
 
     def depleted(t, y, *args):
         return y[6] - empty
     depleted.terminal = True
 
     def ground(t, y, *args):
-        return geodetic_altitude(y[0:3])
+        return geodetic_altitude(y[0:3]) - veh.ground_ref_offset
     ground.terminal = True
     ground.direction = -1
     s = solve_ivp(_rhs, (t_ign, t_ign + t_cut), y_ign, method="DOP853", rtol=RTOL, atol=ATOL,
                   events=[depleted, ground], args=(veh, veh.ship, mdot, ship_direction(a, b, psi, t_ign)),
                   dense_output=dense)
     if s.status == 1 and len(s.t_events[1]):
-        raise RuntimeError("spacecraft: the trajectory hit the ground")
+        raise FlightTerminated("GROUND_IMPACT", f"the trajectory reached the ground at t = {s.t_events[1][0]:.6f} s",
+                               float(s.t_events[1][0]), s.y_events[1][0])
     if s.status == 1:
-        raise RuntimeError("spacecraft ran out of propellant before cutoff")
+        raise FlightTerminated("PROPELLANT_DEPLETED", f"ran out of propellant at t = {s.t_events[0][0]:.6f} s",
+                               float(s.t_events[0][0]), s.y_events[0][0])
     if s.status != 0:
         raise RuntimeError(s.message)
     return s
@@ -481,7 +633,7 @@ def orbit_errors(y, m: Mission):
     ])
 
 
-INSERTION_TOLERANCE = np.array([1e-4, 1e-6, 1e-4, 1e-6])   # AV-1, units of orbit_errors
+INSERTION_TOLERANCE = np.array([1e-4, 1e-6, 1e-4, 1e-6])   # AV-1 (provisional), units of orbit_errors
 
 
 def default_guess(veh: AscentVehicle):
@@ -603,14 +755,14 @@ def solve_kick(veh, m: Mission, kick_deg: float, guess=None) -> Solution:
     guess = default_guess(veh) if guess is None else guess
     b = fly_booster(veh, m, kick_deg)
     if b.error:
-        raise RuntimeError(b.error)
+        raise FlightTerminated(b.reason or "PHASE_EVENT_NOT_REACHED", b.error)
     x, f = solve_ship(veh, m, b.t_staged, b.y_staged, guess)
     ship = fly_ship(veh, b.t_staged, b.y_staged, *x, dense=True)
     yc = ship.y[:, -1]
     return Solution(kick_deg, x, f, margin(veh, yc), b, yc, violations(veh, flight_extremes(b, ship, veh)))
 
 
-def solve(veh, m: Mission = Mission()) -> Solution:
+def solve(veh, m: Mission) -> Solution:
     """Kick angle with the most propellant left among feasible trajectories (independent of the
     C++ search: scanned from kick_max down in kick_step steps, warm-starting the Newton solution,
     then SciPy's bounded Brent search around the best feasible point). Every kick tried is
@@ -660,9 +812,10 @@ def solve(veh, m: Mission = Mission()) -> Solution:
 
 
 def gates(veh: AscentVehicle, m: Mission, sol: Solution, losses_assumed: float) -> dict:
-    """Exit gates AV-1 to AV-3 (P18-06), evaluated independently of the C++: {id: (pass, detail)}."""
+    """Exit gates AV-1 to AV-3 (P18-06, specification section 2), evaluated independently of the
+    C++: {id: (pass, detail)}, plus "allowance": (status, ratio) for the AV-3 finding."""
     err = sol.errors
-    av1 = bool(np.all(np.abs(err) <= INSERTION_TOLERANCE))
+    av1 = bool(np.all(np.abs(err) <= INSERTION_TOLERANCE * m.tolerance_scale))
     yc = sol.y_cutoff
     av2 = av1 and sol.feasible
     r0, *_ = pad(m)
@@ -670,33 +823,40 @@ def gates(veh: AscentVehicle, m: Mission, sol: Solution, losses_assumed: float) 
     total = yc[8] + yc[9] + yc[10]
     residual = abs(yc[7] - total - (np.linalg.norm(yc[3:6]) - v0))
     closes = residual <= 1e-4 and yc[8] > 0 and yc[9] >= 0 and yc[10] >= 0
-    av3 = av1 and closes and total <= losses_assumed
+    av3 = av1 and closes
+    status = "WITHIN" if total <= losses_assumed else "EXCEEDS"
     return {"AV-1": (av1, f"errors {err}"), "AV-2": (av2, f"margin {sol.margin:.1f} kg, violations {sol.violations}"),
-            "AV-3": (av3, f"losses {total:.1f} m/s (assumed {losses_assumed}), residual {residual:.2e}")}
+            "AV-3": (av3, f"losses {total:.3f} m/s, residual {residual:.2e}"),
+            "allowance": (status, total / losses_assumed)}
 
 
 # --- The C++ program -------------------------------------------------------------------------
 
-def cpp_args(veh: AscentVehicle, steering=None, log=None, mission: Mission | None = None,
-             losses_assumed: float | None = None, kick: float | None = None) -> list[str]:
-    """Command-line arguments for `vtvl_orbit ascent` (P18-07: the C++ program has no built-in
-    vehicle or scenario; every value is passed)."""
-    m = Mission() if mission is None else mission
+def cpp_args(veh: AscentVehicle, mission: Mission, steering=None, log=None, losses_assumed: float | None = None,
+             kick: float | None = None, provenance: bool = True) -> list[str]:
+    """Command-line arguments for `vtvl_orbit ascent` (P18-07, P18-11: the C++ program has no
+    built-in vehicle or scenario and requires every value)."""
+    m = mission
     b, s = veh.booster, veh.ship
     args = ["ascent", "--payload", repr(veh.payload),
             "--booster", *map(repr, (b.dry, b.propellant, b.reserve, b.isp_sl, b.isp_vac)),
             "--ship", *map(repr, (s.dry, s.propellant, s.reserve, s.isp_sl, s.isp_vac)),
             "--booster-tw", repr(veh.booster_tw), "--ship-tw", repr(veh.ship_tw),
             "--gmax", repr(veh.max_accel_g), "--throttle-min", repr(veh.throttle_min),
-            "--throttle-max", repr(veh.throttle_max), "--diameter", repr(veh.diameter),
+            "--throttle-max", repr(veh.throttle_max),
+            "--q-limit", "none" if math.isinf(veh.q_limit) else repr(veh.q_limit),
+            "--diameter", repr(veh.diameter),
             "--cd-table", ",".join(f"{mach!r}:{cd!r}" for mach, cd in veh.cd_mach),
+            "--ground-ref-offset", repr(veh.ground_ref_offset),
             "--latitude", repr(m.latitude_deg), "--altitude", repr(m.target_radius - R_EARTH),
             "--inclination", repr(m.inclination_deg), "--pitchover-speed", repr(m.pitchover_speed),
             "--separation-delay", repr(m.separation_delay), "--separation-dv", repr(m.separation_dv),
             "--staging-coast", repr(m.staging_coast), "--min-clearance", repr(m.min_clearance),
-            "--ignition-max-q", repr(m.ignition_max_q), "--max-ignition-wait", repr(m.max_ignition_wait)]
-    if math.isfinite(veh.q_limit):
-        args += ["--q-limit", repr(veh.q_limit)]
+            "--ignition-max-q", repr(m.ignition_max_q), "--max-ignition-wait", repr(m.max_ignition_wait),
+            "--rtol", repr(m.rtol), "--atol", repr(m.atol), "--sample", repr(m.sample),
+            "--max-steps-per-second", repr(m.max_steps_per_second), "--tolerance-scale", repr(m.tolerance_scale)]
+    if provenance:
+        args += ["--scenario-sha256", file_sha256(SCENARIO_FILE), "--vehicle-sha256", file_sha256(VEHICLE_FILE)]
     if losses_assumed is not None:
         args += ["--sizing-losses", repr(losses_assumed)]
     if steering is not None:
@@ -704,15 +864,15 @@ def cpp_args(veh: AscentVehicle, steering=None, log=None, mission: Mission | Non
     elif kick is not None:
         args += ["--kick", repr(kick)]
     else:
-        args += ["--kick-range", repr(m.kick_min), repr(m.kick_max), repr(m.kick_step)]
+        args += ["--kick-range", repr(m.kick_min), repr(m.kick_max), repr(m.kick_step), "--kick-tol", repr(m.kick_tol)]
     if log is not None:
         args += ["--log", str(log)]
     return args
 
 
-def run_cpp(exe: Path, veh: AscentVehicle, steering=None, log=None, mission: Mission | None = None,
-            losses_assumed: float | None = None, kick: float | None = None) -> dict:
-    r = subprocess.run([str(exe), *cpp_args(veh, steering, log, mission, losses_assumed, kick)],
+def run_cpp(exe: Path, veh: AscentVehicle, mission: Mission, steering=None, log=None, losses_assumed: float | None = None,
+            kick: float | None = None, extra: list[str] | None = None) -> dict:
+    r = subprocess.run([str(exe), *cpp_args(veh, mission, steering, log, losses_assumed, kick), *(extra or [])],
                        capture_output=True, text=True)
     if r.returncode not in (0, 1) or not r.stdout.strip():
         # No JSON: the program stopped with an error (or is an older build that does not know an
@@ -739,7 +899,9 @@ def report(sol: Solution, veh: AscentVehicle, m: Mission, losses_assumed: float)
         f"losses: gravity {yc[8]:.1f}, drag {yc[9]:.1f}, steering {yc[10]:.1f}, total {loss:.1f} m/s "
         f"(sizing assumed {losses_assumed:.0f} m/s, S-04)",
         "candidates: " + ", ".join(f"{k:.4g}{'' if ok else ' (infeasible)'}" for k, ok, _, _ in sol.candidates),
-        *[f"{gid}: {'PASS' if ok else 'FAIL'}  {detail}" for gid, (ok, detail) in g.items()],
+        *[f"{gid}: {'PASS' if ok else 'FAIL'}  {detail}" for gid, (ok, detail) in g.items() if gid != "allowance"],
+        f"AV-3 finding: flown losses {g['allowance'][0]} the {losses_assumed:.0f} m/s sizing allowance "
+        f"(ratio {g['allowance'][1]:.4f}); a finding, not a gate failure",
         "Gates from the Python reference alone; validation also needs the C++ comparison (tests).",
     ]
     return "\n".join(lines)

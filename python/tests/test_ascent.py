@@ -73,11 +73,11 @@ def test_inputs_come_from_the_sizing_and_scenario_files(veh, mission):
     d = tomllib.loads(A.VEHICLE_FILE.read_text(encoding="utf-8"))
     assert veh.liftoff_mass == pytest.approx(d["stack"]["liftoff_kg"], abs=1e-6)
     assert veh.ship.isp_sl == d["assumptions"]["ship_isp_sl"]
-    # The scenario file holds the documented values (and the code's defaults match it).
-    assert mission == A.Mission()
+    # The scenario file holds the documented values (P18-11: the dataclasses have no defaults).
     assert (veh.booster_tw, veh.ship_tw, veh.max_accel_g) == (1.4, 0.9, 4.0)     # S-06
     assert (veh.throttle_min, veh.throttle_max, veh.q_limit) == (0.40, 1.0, math.inf)  # P18-04
     assert (veh.diameter, veh.cd_mach) == (9.0, ((0.0, 0.5),))                     # S-07 placeholder
+    assert veh.ground_ref_offset == 0.0                                            # P18-10 placeholder
     assert (mission.separation_dv, mission.min_clearance, mission.ignition_max_q) == (1.0, 2.0, 1000.0)  # P18-08
     assert A.sizing_losses() == 1600.0                                             # S-04, for AV-3
 
@@ -108,7 +108,7 @@ def test_cpp_and_python_fly_the_same_trajectory(exe, veh, mission, cpp_solution)
     """Same vehicle, scenario and steering, two codes: the phase events (MECO, separation,
     ignition), the states of both stages, the losses, the margin and the flight extremes agree."""
     steering = _steer(cpp_solution)
-    c = A.run_cpp(exe, veh, steering, mission=mission, losses_assumed=A.sizing_losses())
+    c = A.run_cpp(exe, veh, steering=steering, mission=mission, losses_assumed=A.sizing_losses())
     b = A.fly_booster(veh, mission, steering[0])
     assert not b.error
     ship = A.fly_ship(veh, b.t_staged, b.y_staged, *steering[1:], dense=True)
@@ -152,7 +152,7 @@ def test_separation_conserves_momentum_in_both_codes(cpp_solution, veh):
 def test_ignition_waits_for_its_conditions_in_both_codes(exe, veh, mission, cpp_solution, change, check):
     m = replace(mission, **change)
     steering = _steer(cpp_solution)
-    c = A.run_cpp(exe, veh, steering, mission=m)
+    c = A.run_cpp(exe, veh, steering=steering, mission=m)
     b = A.fly_booster(veh, m, steering[0])
     assert c["ok"] and not b.error
     assert c["t_ignition"] > c["t_planned_ignition"] + 1.0
@@ -162,7 +162,7 @@ def test_ignition_waits_for_its_conditions_in_both_codes(exe, veh, mission, cpp_
     assert (b.clearance if check == "clearance_at_ignition" else b.q_ignition) == pytest.approx(target, rel=1e-6)
     # Never forced: a clearance that 10 s cannot give fails in both codes.
     far = replace(mission, min_clearance=1000.0)
-    c2 = A.run_cpp(exe, veh, steering, mission=far)
+    c2 = A.run_cpp(exe, veh, steering=steering, mission=far)
     assert not c2["ok"] and "ignition conditions not met" in c2["error"]
     assert "ignition conditions not met" in A.fly_booster(veh, far, steering[0]).error
 
@@ -199,14 +199,18 @@ def test_infeasible_searches_are_reported_not_hidden(exe, veh, mission):
 
 
 def test_gates_agree_between_the_codes(exe, veh, mission, cpp_solution):
-    """The gates are evaluated separately by each code from its own flight: they agree, pass for
-    the nominal case, and AV-3 fails in both if the sizing had assumed only 1400 m/s of losses."""
+    """The gates are evaluated separately by each code from its own flight: they agree and pass for
+    the nominal case. With an assumed allowance of only 1400 m/s, both report EXCEEDS as a finding,
+    and AV-3 still passes in both (P18-06 as approved: the allowance is compared, not enforced)."""
     kick = cpp_solution["steering"]["kick_deg"]
     sol = A.solve_kick(veh, mission, kick)
-    for assumed in (A.sizing_losses(), 1400.0):
+    for assumed, status in ((A.sizing_losses(), "WITHIN"), (1400.0, "EXCEEDS")):
         c = A.run_cpp(exe, veh, mission=mission, losses_assumed=assumed, kick=kick)
         py = A.gates(veh, mission, sol, assumed)
-        assert {k: v["pass"] for k, v in c["gates"].items()} == {k: v[0] for k, v in py.items()}
+        assert {k: v["pass"] for k, v in c["gates"].items()} == {k: py[k][0] for k in ("AV-1", "AV-2", "AV-3")}
+        assert all(v["pass"] for v in c["gates"].values())
+        assert c["allowance"]["status"] == py["allowance"][0] == status
+        assert c["allowance"]["ratio"] == pytest.approx(py["allowance"][1], rel=1e-6)
     assert all(g["pass"] for g in cpp_solution["gates"].values())
     assert cpp_solution["exit_code"] == 0
 
@@ -261,7 +265,7 @@ def test_cli_needs_the_vehicle_and_writes_telemetry(exe, veh, mission, cpp_solut
     assert r.returncode != 0
     assert "--booster" in r.stderr
     log = tmp_path / "ascent.csv"
-    c = A.run_cpp(exe, veh, _steer(cpp_solution), log=log, mission=mission)
+    c = A.run_cpp(exe, veh, steering=_steer(cpp_solution), log=log, mission=mission)
     assert c["ok"]
     rows = list(csv.DictReader(log.open()))
     assert list(rows[0]) == ["t_s", "phase", "altitude_m", "speed_mps", "air_speed_mps", "fpa_deg", "mass_kg",
@@ -275,7 +279,7 @@ def test_cli_needs_the_vehicle_and_writes_telemetry(exe, veh, mission, cpp_solut
     assert float(rows[-1]["mass_kg"]) == pytest.approx(c["y_cutoff"][6], abs=1e-3)
     assert min(float(x["throttle"]) for x in rows if float(x["thrust_n"]) > 0) >= veh.throttle_min
     # Reproducible: the same command gives the same output.
-    assert A.run_cpp(exe, veh, _steer(cpp_solution), mission=mission) == c
+    assert A.run_cpp(exe, veh, steering=_steer(cpp_solution), mission=mission) == c
 
 
 @pytest.mark.full  # sensitivity sweep: 2 solved ascents

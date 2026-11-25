@@ -88,6 +88,7 @@ Each still runs in every full run and in CI.
 | `Phase18Ascent.Full_MoreSpacecraftThrustSolvesAndLeavesMore` | thrust sensitivity, two solved ascents | 5.3 s |
 | `Phase18Ascent.Full_PitchOverTriggerAndStagingCoastSensitivity` | 6 solved ascents (P18-02) | 14 s |
 | `Phase18Ascent.Full_MinimumThrottleSweep` | 6 solved ascents (P18-04) | 11 s |
+| `Phase18cConvergence.Full_ResultsDoNotDependOnTheNumericalSettings` | L5 convergence: 9 solved ascents (P18-06) | 2 s |
 
 **Python (marker `full`):**
 - The campaigns already marked `slow` before T-01, now marked `full`:

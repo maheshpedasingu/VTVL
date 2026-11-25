@@ -80,7 +80,28 @@ rocket this heavy.
   Each has numbers to meet and tests behind it. The phase only counts as verified when they pass
   in both programs and the full test run passes on your laptop and on GitHub.
 
-## 6. Check list (please run once)
+## 6. Phase 18c: what the approved specification added
+
+- **What "passed" means:** every result now says exactly what passed.
+  - Each of the three gates has its numbers.
+  - AV-2 lists eight separate checks (C1 to C8), from the 4 g limit to "no ground contact".
+  - The losses are compared with the sizing's 1,600 m/s and reported as WITHIN or EXCEEDS. That's
+    a finding to look at, not a failure: the simulation is never bent to meet it.
+- **Why a flight ended:** every flight says why it ended, in one word (CUTOFF, GROUND_IMPACT,
+  STEP_LIMIT_EXCEEDED, and so on), with where and when, and how much computing it took.
+- **The ground:** the ground is now found precisely, even between two log samples. It is checked
+  from the end of the vertical rise (not on the pad), and never in a landing.
+- **One scenario file:** `config/ascent/expansion_ascent.toml` is the only place the scenario
+  lives.
+  - Python refuses it if anything is missing, misspelled, in the wrong unit, out of range or
+    inconsistent.
+  - The C++ program refuses to run unless it's given every value, and checks them again itself.
+  - Both work out a fingerprint (SHA-256) of the exact settings flown, and the tests check that the
+    two fingerprints match.
+- **Unchanged result:** the nominal answer didn't change at all: the same kick, the same 9.27 t, to
+  the last digit.
+
+## 7. Check list (please run once)
 
 - Rebuild with CMake. There's a new C++ file, `src/orbit/ascent.cpp`.
 - `ctest --preset windows-msvc-release` (all labels) and `cd python; python -m pytest --full; cd ..`.

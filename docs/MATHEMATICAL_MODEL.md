@@ -3173,3 +3173,132 @@ full run passes. The gates are not yet confirmed on the Windows laptop or in CI.
 - an acceleration violation not reported;
 - an infeasible candidate accepted;
 - AV-3 ignoring the sizing.
+
+## 37. Phase 18c: approved P18-06, P18-10 and P18-11 implemented
+
+The specification is `docs/specs/P18_06_10_11_REVISION.md`, approved 2026-11-25. This section
+records what was built and measured. **The validated nominal result is unchanged bit for bit:**
+kick 3.1620727361260257 deg, margin 9,274.183551168724 kg, losses 1,488.4163189526232 m/s,
+max-q 38,565.33351324778 Pa.
+
+### Exit gates (P18-06)
+
+**Library:** `evaluate_gates` returns a `GateReport`:
+- **AV-1:** the four insertion errors, defined in specification 2.1, with tolerances times
+  `tolerance_scale`.
+- **AV-2:** the eight constraints C1 to C8, each with its measured value, limit, applicability
+  and result.
+- **AV-3:** the loss identity and its sign checks.
+- **Allowance finding:** WITHIN, EXCEEDS or NOT_GIVEN, with the ratio.
+- **Orbit:** the osculating perigee and apogee altitudes.
+
+**The CLI** prints all of these, and its exit status is 0 only when all three gates pass.
+
+**Nominal flight:**
+- every constraint passes, and C2 is not applicable (no q limit);
+- losses are 0.930 of the 1600 m/s allowance (WITHIN);
+- the osculating perigee is at 199,999.93 m and the apogee at 200,000.0004 m. This is the J2
+  eccentricity, at the insertion tolerances.
+
+**Peaks:** the largest thrust acceleration is now refined between samples, as max-q was.
+
+### Ground contact, step limit and termination record (P18-10)
+
+**Ground contact:**
+- **Event:** h - h_ref = 0, with h the geodetic height of the centre of mass. The terrain is the
+  WGS 84 ellipsoid (stand-in), and h_ref = 0 m (UNRESOLVED placeholder).
+- **Location:** found in every interval by the Illinois method to 1e-10 s, and the state there is
+  re-integrated.
+- **Armed** in the pitch-over, gravity turn, coast, ignition wait and spacecraft phases; not in the
+  vertical rise from the pad, and never in a landing phase (`ground_rule_applies`).
+- **Already below when armed:** the flight ends at once.
+
+**Termination reasons.** Every flight ends with exactly one, recorded with the time, phase,
+state, height and integration counts (accepted, rejected, right-hand-side evaluations):
+- CUTOFF;
+- GROUND_IMPACT;
+- STEP_LIMIT_EXCEEDED;
+- PROPELLANT_DEPLETED;
+- IGNITION_CONDITIONS_NOT_MET;
+- PHASE_EVENT_NOT_REACHED, which also covers the booster using its ascent propellant before the
+  vertical rise or pitch-over ends;
+- INTEGRATION_FAILED (any other integrator failure; not expected);
+- INVALID_INPUT.
+
+**Step limit:** ceil(200,000 dt) per integration, at least 3. The nominal flight uses about 3.5
+accepted steps per second.
+
+### Scenario configuration (P18-11)
+
+**The scenario file:** `config/ascent/expansion_ascent.toml` gained the tables `[safety]`
+(ground_ref_offset_m, max_steps_per_second) and `[numerics]` (rtol, atol, sample_s,
+tolerance_scale), so every value the C++ uses has one documented source.
+
+**Python** (`validate_scenario`):
+- every key is required;
+- unknown tables and keys are refused, and a wrong unit suffix is named with the expected key;
+- values are range-checked;
+- consistency is checked: the throttle range, liftoff thrust, the kick range, coast against
+  separation, and the Cd table.
+
+The dataclasses have no defaults.
+
+**C++:**
+- every scenario option is required, and a missing one is refused by name;
+- the C++ validates the inputs itself;
+- invalid input gives INVALID_INPUT, on stderr and as JSON;
+- the model switches need `--test-model`.
+
+The library's struct defaults equal the scenario file, which a test checks.
+
+**Effective configuration:** 43 sorted `key=value` lines, values in "%.17g". The C++ and the
+Python each compute the SHA-256, the C++ with `src/core/sha256.hpp`, checked against the FIPS
+180-4 vectors. The two hashes are equal. The source files' SHA-256s are recorded as provenance.
+
+**One clarification from the specification:** values are written in "%.17g", which both
+languages produce identically, rather than as the "shortest round-trip". Both forms round-trip
+exactly.
+
+### Verification added
+
+**C++** (`tests/unit/test_phase18c_config.cpp`, 12 tests, one of them full):
+- SHA-256 vectors, including the padding boundaries;
+- the defaults against the file;
+- canonical text and hash;
+- library validation;
+- contact located between samples at h = h_ref to 1e-6 m, and earlier for h_ref = 100 m;
+- arming and the boundaries just below and above;
+- the landing exemption;
+- the step limit;
+- every termination reason produced.
+
+**L4 analytical:**
+- a gravity-free vacuum burn: rocket equation to 1e-9 and zero losses;
+- a vertical vacuum burn: no steering loss, and the identity closes;
+- after insertion, a two-body coast for one period stays within 1 m of circular and matches Kepler
+  propagation to 1 mm.
+
+**L5:** rtol 1e-8 to 1e-12, sample 0.5 and 2 s, and tolerance scale 0.1 and 10 change the margin by
+under 1 kg, the losses by under 0.01 m/s, and the peaks by under 1e-6 relative.
+
+**Existing tests updated:** `ExitGatesAreMeasuredNotAssumed` now checks the report: an allowance of
+1400 m/s gives EXCEEDS with AV-3 passing, and a broken identity fails AV-3.
+
+**Python** (`tests/test_ascent_config.py`):
+- the schema: each of the 28 fields missing, unknown keys and wrong suffixes, 23 range cases,
+  7 inconsistencies;
+- no defaults;
+- each of the 27 required CLI options missing;
+- the C++ validating its own inputs;
+- the model switches needing test mode;
+- the hash agreeing and following a change;
+- provenance;
+- GROUND_IMPACT found by both codes at the same time (1e-6 s) and position (1 m), also with
+  h_ref = 100 m;
+- STEP_LIMIT_EXCEEDED with its counts;
+- the unchanged baseline.
+
+**`test_ascent.py`:** the gates test now checks the WITHIN and EXCEEDS findings in both codes.
+
+**Verification level reached here:** L1 to L5 on Linux (gcc and clang). L6 (the Windows full run
+and CI) is still to be done. No level establishes physical validity (specification section 1).
