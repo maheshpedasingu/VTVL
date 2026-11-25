@@ -745,3 +745,43 @@ implementation and recorded in the specification:
   round-trip.
 
 Verified L1 to L5 on Linux. L6 (Windows full run, CI) is pending.
+
+## 2026-11-25 - H-T4: staleness judged by content (supersedes H-T2)
+
+**Decided by:** Mahesh Pedasingu (AskUserQuestion: "Content manifest"). **Recorded by:** Claude
+(AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| H-T4 | **Approved** (approach) | Replaces H-T2's timestamp comparison, which failed both ways: unzipped files with older times hid real changes (the 2026-11-24 Windows run tested old programs), and new files a program does not use flagged it (`src/core/sha256.hpp` and `vtvl_sim`, 2026-11-25). |
+
+**How H-T4 works:**
+- **Writing the manifest:** after each link, a POST_BUILD step (`tools/cmake/source_manifest.cmake`)
+  writes `<program>.sources` for `vtvl_sim`, `vtvl_fsw`, `vtvl_orbit` and `vtvl_core_crosscheck`.
+  - It starts from the program's own .cpp files and those of the project libraries it links.
+  - It follows every quoted include recursively, conditional ones too, so the set can only be
+    larger than what was compiled.
+  - A configure-time generated header counts as its template.
+  - An unresolved quoted include stops the build.
+  - Each line is `<sha256>  <path>`, sorted by path.
+- **Checking it:** `conftest.check_fresh` re-hashes every listed file and fails, naming up to five
+  changed or deleted files. A missing manifest also fails ("rebuild with CMake").
+  `VTVL_ALLOW_STALE_PROGRAMS=1` still turns the check off on purpose.
+- **Tests** (`tests/test_harness.py`):
+  - every program's manifest matches the current sources;
+  - a changed file fails even when the program is dated in the future;
+  - an old program date alone does not fail;
+  - a deleted file and a missing manifest fail;
+  - an independent Python include scan finds exactly the manifest's files, with the same SHA-256s.
+
+**Mutations:**
+- the hash comparison disabled: caught;
+- the scan not following includes (34 files down to 14 for `vtvl_orbit`): caught.
+
+A third mutation, dropping the include resolution relative to the including file, changed
+nothing, because every project include resolves under `src/`. It is an equivalent mutation.
+
+**Limits:**
+- Files outside `src/` that a program reads at run time (scenarios, ephemerides) are inputs, not
+  sources, and are not in the manifest.
+- The check says whether a program matches the current sources. It does not rebuild them.

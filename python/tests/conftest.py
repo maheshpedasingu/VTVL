@@ -140,41 +140,48 @@ def find_exe(name: str, env_var: str) -> Path | None:
 
 # The source folders (under src/) and the main file each program is built from, for the
 # staleness check below.
-_SOURCES = {
-    "vtvl_orbit": (["core", "orbit", "world"], "apps/vtvl_orbit.cpp"),
-    "vtvl_core_crosscheck": (["core"], "apps/core_crosscheck.cpp"),
-    "vtvl_sim": (["core", "fsw", "sim", "sensors", "world", "interfaces"], "apps/vtvl_sim.cpp"),
-    "vtvl_fsw": (["core", "fsw", "sim", "sensors", "world", "interfaces"], "apps/vtvl_fsw.cpp"),
-}
+def manifest_path(exe: Path) -> Path:
+    """The source manifest CMake writes next to a program after each link (decision H-T4)."""
+    return exe.with_name(exe.name + ".sources")
 
 
-def newest_source(name: str) -> tuple[Path, float] | None:
-    """The most recently modified source file `name` is built from, or None if unknown."""
-    if name not in _SOURCES:
+def stale_sources(exe: Path) -> list[str] | None:
+    """The project files whose content differs from what `exe` was built from, by its manifest
+    (SHA-256 per file): [] when current, None when there is no manifest."""
+    manifest = manifest_path(exe)
+    if not manifest.is_file():
         return None
-    folders, main = _SOURCES[name]
-    files = [ROOT / "src" / main]
-    for f in folders:
-        files += [q for q in (ROOT / "src" / f).rglob("*") if q.suffix in (".cpp", ".hpp", ".h")]
-    files = [q for q in files if q.is_file()]
-    newest = max(files, key=lambda q: q.stat().st_mtime)
-    return newest, newest.stat().st_mtime
+    changed = []
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, rel = line.split("  ", 1)
+        path = ROOT / rel
+        if not path.is_file():
+            changed.append(f"{rel} (deleted)")
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            changed.append(rel)
+    return changed
 
 
 def check_fresh(name: str, exe: Path) -> None:
-    """Fail if a source of `name` is newer than the program: a build that failed without
-    --clean-first leaves the old program in place, and the tests would check old code.
-    VTVL_ALLOW_STALE_PROGRAMS=1 turns this off (for example after touching files by hand)."""
+    """Fail if `exe` was not built from the current sources (decision H-T4, which replaces the
+    timestamp comparison of H-T2). The manifest written at link time lists the SHA-256 of every
+    project source and header the program includes; any that differs now means the program is
+    stale, whatever the file timestamps say (unzipped files can carry older times; a file the
+    program does not use is not in its manifest). VTVL_ALLOW_STALE_PROGRAMS=1 turns this off."""
     if os.environ.get("VTVL_ALLOW_STALE_PROGRAMS") == "1":
         return
-    found = newest_source(name)
-    if found is None:
-        return
-    src, mtime = found
-    if mtime > exe.stat().st_mtime + 2.0:  # 2 s for file systems with coarse time stamps
-        pytest.fail(f"{exe.name} is older than {src.relative_to(ROOT)}: rebuild with CMake (did the build "
-                    f"fail?). To run against the old program on purpose, set VTVL_ALLOW_STALE_PROGRAMS=1.",
-                    pytrace=False)
+    changed = stale_sources(exe)
+    if changed is None:
+        pytest.fail(f"{exe.name} has no source manifest ({manifest_path(exe).name}): it was built before "
+                    f"decision H-T4, or not by this project's CMake. Rebuild with CMake (--clean-first). To run "
+                    f"against it anyway, set VTVL_ALLOW_STALE_PROGRAMS=1.", pytrace=False)
+    if changed:
+        listed = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
+        pytest.fail(f"{exe.name} was not built from the current sources: {listed} changed since it was linked. "
+                    f"Rebuild with CMake (did the build fail?). To run against the old program on purpose, set "
+                    f"VTVL_ALLOW_STALE_PROGRAMS=1.", pytrace=False)
 
 
 def require_exe(name: str, env_var: str) -> Path:

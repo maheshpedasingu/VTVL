@@ -16,8 +16,9 @@ CI) has passed.
 
 ```powershell
 # Build. After unzipping a delivery, ALWAYS rebuild cleanly: the unzipped files can carry
-# timestamps older than your last build, and then CMake rebuilds nothing (and the tests' staleness
-# check, which also compares timestamps, cannot tell). While editing yourself, the quick build is fine.
+# timestamps older than your last build, and then CMake rebuilds nothing. The tests now catch
+# that by content (H-T4: each program's .sources manifest), and fail naming the changed files,
+# but the clean rebuild is what fixes it. While editing yourself, the quick build is fine.
 cmake --build --preset windows-msvc-release --clean-first    # after unzipping
 cmake --build --preset windows-msvc-release                  # after your own edits
 

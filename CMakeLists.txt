@@ -140,6 +140,55 @@ target_link_libraries(vtvl_core_crosscheck PRIVATE vtvl_core vtvl_warnings)
 add_executable(vtvl_bench benchmarks/bench_point_mass.cpp)
 target_link_libraries(vtvl_bench PRIVATE vtvl_simlib vtvl_warnings)
 
+# ---------------------------------------------------------------------------
+# Source manifests (decision H-T4): after each link, the programs the Python tests run get a
+# `<program>.sources` file next to them listing the SHA-256 of every project source and header
+# they are built from. The tests re-hash those files and fail, naming them, when the program was
+# not rebuilt after a change: staleness is judged by content, not by file timestamps.
+function(_vtvl_collect_sources target out_var)
+  set(result "")
+  set(pending "${target}")
+  set(visited "")
+  while(pending)
+    list(POP_FRONT pending t)
+    if(NOT TARGET ${t} OR t IN_LIST visited)
+      continue()
+    endif()
+    list(APPEND visited ${t})
+    get_target_property(type ${t} TYPE)
+    if(NOT type STREQUAL "INTERFACE_LIBRARY")
+      get_target_property(dir ${t} SOURCE_DIR)
+      get_target_property(srcs ${t} SOURCES)
+      foreach(s IN LISTS srcs)
+        if(s MATCHES "\\.(cpp|cc|cxx)$")
+          get_filename_component(abs "${s}" ABSOLUTE BASE_DIR "${dir}")
+          list(APPEND result "${abs}")
+        endif()
+      endforeach()
+      get_target_property(libs ${t} LINK_LIBRARIES)
+      if(libs)
+        list(APPEND pending ${libs})
+      endif()
+    endif()
+  endwhile()
+  set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+function(vtvl_source_manifest target)
+  _vtvl_collect_sources(${target} seeds)
+  list(JOIN seeds "|" seed_text)
+  add_custom_command(TARGET ${target} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DREPO_ROOT=${PROJECT_SOURCE_DIR} -DSRC_ROOT=${PROJECT_SOURCE_DIR}/src
+            "-DSEEDS=${seed_text}" -DOUT=$<TARGET_FILE:${target}>.sources
+            -P ${PROJECT_SOURCE_DIR}/tools/cmake/source_manifest.cmake
+    COMMENT "Source manifest for ${target}"
+    VERBATIM)
+endfunction()
+
+foreach(program IN ITEMS vtvl_sim_cli vtvl_fsw_cli vtvl_orbit_cli vtvl_core_crosscheck)
+  vtvl_source_manifest(${program})
+endforeach()
+
 if(VTVL_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
