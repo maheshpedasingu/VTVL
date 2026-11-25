@@ -123,6 +123,7 @@ add_library(vtvl_orbit
   src/orbit/entry.cpp
   src/orbit/entry_guidance.cpp
   src/orbit/ascent.cpp
+  src/orbit/recovery.cpp
 )
 target_link_libraries(vtvl_orbit PUBLIC vtvl_core PRIVATE vtvl_warnings)
 

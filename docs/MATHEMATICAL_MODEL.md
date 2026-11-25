@@ -3302,3 +3302,117 @@ under 1 kg, the losses by under 0.01 m/s, and the peaks by under 1e-6 relative.
 
 **Verification level reached here:** L1 to L5 on Linux (gcc and clang). L6 (the Windows full run
 and CI) is still to be done. No level establishes physical validity (specification section 1).
+
+## 38. Phase 19: booster return to the launch site, 3-DoF (H1, H2, S-08, P19-01 to P19-10)
+
+Code: `src/orbit/recovery.hpp/.cpp`, `vtvl_orbit recover`; independent reference
+`python/vtvl/recovery.py`; studies `python/vtvl/recovery_sweeps.py`; scenario
+`config/recovery/expansion_recovery.toml`. **All geometry is hypothetical test geometry
+(UNRESOLVED). Reaching the approach gate is NOT tower capture.**
+
+### Dynamics
+
+Point mass in ECI (ECI = ECEF at t = 0, as the ascent), state y = (r, v, m, ideal dv):
+
+    r'' = g_J2(r) + (F/m) u - rho |v_rel| v_rel Cd A / (2 m),   v_rel = v - omega_E z x r
+    m'  = -F / (g0 Isp(p)),    Isp(p) = Isp_vac - (Isp_vac - Isp_SL) p / 101325
+
+USSA-1976 (vacuum above 86 km); Cd = 1.0, A = pi 9^2 / 4 (S-08 / H2 placeholders). Thrust:
+F_avail = fraction x (liftoff-rated thrust / (g0 Isp_SL)) x g0 Isp(p); the liftoff-rated thrust is
+**computed** as booster_tw x liftoff mass x g0 = 39.66 MN (sized vehicle), never typed in. Throttle
+tau = clamp(a_cmd m / F_avail, 0.40, 1.0), then F <= 4 g x m (P19-09). Mass flow stops at the dry
+mass (the event is located to 1e-9 s and the flight reports PROPELLANT_DEPLETED). DOP853, rtol 1e-9,
+atol 1e-6, step limit 2e5 per second.
+
+### Frames and transforms (S-08)
+
+- ECI -> ECEF: r_ECEF = R_z(-omega_E t) r_ECI; ground-relative velocity
+  w_ECEF = R_z(-omega_E t) (v - omega_E z x r).
+- WGS 84 geodetic <-> ECEF: `frames.hpp` (C++, fixed-point); Bowring + 3 refinements (Python,
+  independent).
+- Pad ENU: origin at the pad on the ellipsoid (28.5 deg N, lon 0, h 0); e = (-sin lon, cos lon, 0),
+  u = geodetic up, n = u x e.
+- Tower frame: ENU at the ellipsoid point below pad ENU (tower_e, tower_n, 0) = (0, 500, 0); the
+  approach gate is the point 200 m above it (geodetic height), on the tower axis. Gate errors and
+  ground-relative velocities are expressed in this frame.
+- Zone: the circle of radius 1000 m about the ellipsoid point below pad ENU (5000, 0), distances in
+  its local horizontal plane. Keep-out: horizontal distance from the tower axis >= 2000 m at any
+  height (P19-07), measured along chords between samples so a sampled trajectory cannot step over it.
+- Impact: geodetic height 0 (P19-10).
+
+Regression tests: pad on the ellipsoid against the closed-form WGS 84 point; right-handed ENU; tower
+and zone where the site says (curvature: the zone's pad-ENU east is 1.5 mm short of 5000 m); a
+quarter turn maps ECI +x to ECEF -y; one sidereal day returns the frame; a point at rest on the Earth
+has zero ground velocity at any time; a due-east ground velocity at the pad appears along e.
+
+### Guidance (what it is, and its limits)
+
+| Phase | Method | Horizon / solver | Update | Tolerances |
+| --- | --- | --- | --- | --- |
+| Flip (P19-03) | turn toward the boostback aim at 10 deg/s, engines off | - | 0.1 s | engines on within 1 deg |
+| Boostback (P19-04) | impact-point predictor-corrector: Newton step on the predicted impact through a finite-difference 2x2 Jacobian (1 m/s perturbations of the inertial velocity along local east and north); thrust along that horizontal direction | ballistic prediction with J2 + drag to h = 0, up to 2000 s | 0.1 s (3 predictions per step) | cut-off when the predicted miss is <= 50 m or passes its minimum; the minimum inside the last step is located by golden section to 1e-6 s |
+| Coast | engines first (attitude retrograde to v_rel) | - | 0.1 s | entry interface at 70 km, descending |
+| Entry burn (P19-02) | retrograde, 30 % subset | predicted peak q and heating | 0.1 s | until both predicted peaks are within 60 kPa and 1 MW/m^2 |
+| Landing (P19-05) | ZEM/ZEV in the tower frame, a = 6 ZEM / t_go^2 - 2 ZEV / t_go, flat local effective gravity; t_go at ignition = ground speed / (0.8 F_avail / m - g) | ignition candidates every 0.5 s of the descent, each flown in full by prediction | 0.1 s | the gate criteria; the feasible candidate with the most propellant left |
+| Abort (P19-06) | impact-point burn (30 % subset) toward the zone centre, then ballistic | as boostback | 0.1 s | until the predicted impact is within 0.5 R or the propellant is gone |
+
+Phase gates (P19-01): at separation, after the boostback and at the entry interface the whole
+remaining guided flight is **predicted**; at the landing-ignition plan every candidate is flown (same dynamics, no abort); if it does
+not reach the approach gate within every criterion the booster aborts, and the reason and state are
+recorded (`predicted` in the JSON). An abort succeeds (ABORT_IN_ZONE) only if the predicted impact
+and the actual impact are both inside the zone and neither the predicted nor the flown abort
+trajectory enters the keep-out; otherwise ABORT_FAILED, with the distances. Executing an abort is not
+arriving in the zone.
+
+**Limitations (not optimal; not claimed to be).** The boostback burns horizontally only (no
+lofting); the landing guidance assumes flat gravity and no drag (feedback corrects them); the
+ignition search is a grid, not an optimiser; the turn is a rate limit on a point mass (no attitude
+dynamics, no gimbal, no grid fins, no capture: deferred to 6-DoF); aerodynamics are a constant Cd.
+
+### Results (Linux, gcc; the sized vehicle, the nominal ascent's separation state)
+
+Booster at separation: t = 157.25 s, 234.3 t (135.0 t dry + 99.3 t reserve), ~3.1 km/s inertial.
+
+- **The approved return is infeasible, and is reported so.** The separation phase gate predicts the
+  boostback running dry after 46.8 s of burning (99.26 t, ideal dv 1837 m/s, 4 g-limited) with the
+  impact still 391.5 km from the tower. The booster aborts at separation; the abort burn also runs
+  dry; impact 386.5 km from the zone centre: **ABORT_FAILED**. Flown peak q 153 kPa (limit 60 kPa,
+  margin -93 kPa); no propellant was left for an entry burn.
+- **The approved landing thrust cannot hover.** 3 % of 39.66 MN = 1.19 MN (sea level); at the dry
+  mass T/W = 0.90. No landing ignition reaches the gate; the descent studies below find the landing
+  first feasible between 6 % and 8 % (T/W at dry mass 1.8 to 2.4) in the synthetic case.
+- **More propellant alone does not make this return feasible with this guidance** (analysis,
+  `--no-abort`, separation state held fixed, the ascent NOT re-flown with the heavier booster): extra
+  150 t -> boostback-end impact 114.5 km from the tower; 300 t -> 16.7 km; 450 t -> 17.2 km;
+  600 t -> 80.8 km. The long horizontal-only burn of a heavier booster sinks into the atmosphere;
+  the boostback fraction does not help (30 % already exceeds the 4 g cap at these masses: 0.6 and
+  1.0 give the same flight). The ascent margin is 9.27 t, so the vehicle could not carry such
+  propellant anyway.
+- **Synthetic descent** (6 km above the tower, 300 m east, -220 m/s, 25 t propellant; hypothetical)
+  with 10 % landing thrust: GATE_REACHED, margins 4.99 m, 3.95 m, 1.97 m/s, 2.35 m/s; 18.2 t used.
+
+Sensitivity (`python -m vtvl.recovery_sweeps --out DIR --mission`; one value changed at a time):
+
+| Study | Values | Finding |
+| --- | --- | --- |
+| landing fraction | 0.03 to 0.15 | gate missed up to 0.06; reached from 0.08 (margins shown in the report) |
+| minimum throttle (landing 10 %) | 0.2 to 0.8 | reached at 0.2 and 0.4; missed at 0.6 and 0.8 (cannot throttle down enough) |
+| turn rate (landing 10 %) | 2 to 20 deg/s | no effect in the descent case (already retrograde) |
+| gate tolerances (landing 10 %) | x0.1 to x2 | reached at every scale (0.5 m / 0.2 m/s at x0.1) |
+| tower position (landing 10 %) | four positions | same result: the state is placed relative to the tower (frame consistency) |
+| zone location (landing 3 %, abort from 5 km) | five zones | in zone at (5000, 0), (4000, 0), (3000, 0); fails at (5000, 3000) and (2500, 0) |
+| boostback fraction (mission) | 0.3, 0.6, 1.0 | identical (4 g cap) |
+| return propellant (mission) | +0 to +450 t | never reaches the tower (above) |
+
+### Verification
+
+- L1/L2 (C++, `test_phase19_recovery.cpp`, 11 tests): frames and Earth rotation, thrust law, the
+  predictor, outcomes (gate reached with every margin, the 3 % landing aborting, abort in and out of
+  the zone), the turn-rate limit on every logged segment, invalid input, library defaults equal to
+  the scenario file.
+- L3 (Python): replay of every C++ segment with the independent dynamics: end-state agreement
+  2e-8 m (descent) and 1.3e-4 m (the 300 s mission flight); gate criteria re-evaluated from the
+  replayed state agree to 1e-8; the Python predictor from the replayed boostback end agrees with the
+  C++ prediction within 1 m.
+- L4: a 1 km drop against sqrt(2h/g) (0.1 %).
+None of this establishes physical validity: the vehicle, aerodynamics and engines are placeholders.

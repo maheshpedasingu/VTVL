@@ -18,6 +18,7 @@
 //   vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]
 //                                                         (one guided entry; truth dispersed by the scales)
 //   vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]  (ENT-V2; default 11000 -6.5 2500)
+//   vtvl_orbit recover (Phase 19; see run_recover for the REQUIRED options)
 //   vtvl_orbit ascent  (Phase 18; every scenario option REQUIRED, P18-11; built by python/vtvl/ascent.py
 //                       cpp_args from config/ascent/expansion_ascent.toml and the sizing file)
 //       --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC --ship DRY PROP RESERVE ISP_SL ISP_VAC
@@ -60,6 +61,7 @@
 #include "orbit/kepler.hpp"
 #include "orbit/moon.hpp"
 #include "orbit/propagator.hpp"
+#include "orbit/recovery.hpp"
 #include "orbit/time.hpp"
 #include "orbit/transfer.hpp"
 
@@ -512,6 +514,206 @@ State equatorial_entry(double speed) {
     return {{vtvl::orbit::earth::kRadius + 120e3, 0.0, 0.0}, {0.0, speed, 0.0}};
 }
 
+// Phase 19: booster return (3-DoF). Every option REQUIRED (no defaults; built by
+// python/vtvl/recovery.py cpp_args from config/recovery/expansion_recovery.toml and the ascent).
+//   vtvl_orbit recover --t0 S --state X Y Z VX VY VZ M (ECI, booster just after separation)
+//       --booster DRY ISP_SL ISP_VAC --liftoff-thrust N --fractions BOOSTBACK LANDING ENTRY
+//       --throttle MIN MAX --gmax G --turn-rate DEG_S --aero CD DIAMETER NOSE_RADIUS
+//       --site LAT_DEG TOWER_E TOWER_N CATCH_H GATE_H --zone E N RADIUS --keepout RADIUS
+//       --gate-tol HPOS VPOS HSPEED VSPEED --limits Q_PA HEAT_W_M2 ENTRY_INTERFACE_M
+//       --guidance FLIP_DEG BOOSTBACK_TOL_M PLAN_THROTTLE IGNITION_GRID_S ABORT_MARGIN DT_S
+//       --rtol X --atol X --max-steps-per-second N
+//       optional: --no-abort (ANALYSIS ONLY: no phase-gate aborts) --start-phase flip|coast|entry-burn|descent --commands FILE (segments, for replay)
+template <std::size_t N>
+void print_arr(const char* name, const std::array<double, N>& y) {
+    std::printf("\"%s\": [", name);
+    for (std::size_t i = 0; i < N; ++i) std::printf("%s%.17g", i ? ", " : "", y[i]);
+    std::printf("]");
+}
+
+int recover_invalid(const std::string& msg) {
+    std::fprintf(stderr, "vtvl_orbit recover: %s\n", msg.c_str());
+    std::printf("{\"recovery\": {\"ok\": false, \"outcome\": \"INVALID_INPUT\", \"reason\": \"%s\"}}\n", json_escape(msg).c_str());
+    return 1;
+}
+
+int run_recover(const std::vector<std::string>& a) {
+    namespace rc = vtvl::orbit::recovery;
+    rc::Booster b;
+    rc::Site s;
+    rc::GateTolerance tol;
+    rc::Limits lim;
+    rc::Guidance g;
+    rc::Options o;
+    double t0 = 0.0;
+    rc::Y y0{};
+    std::string commands_file;
+    rc::Phase start = rc::Phase::Flip;
+    try {
+        using Set = std::function<void(const std::vector<double>&)>;
+        const std::map<std::string, std::pair<std::size_t, Set>> opts{
+            {"--t0", {1, [&](const auto& x) { t0 = x[0]; }}},
+            {"--state", {7, [&](const auto& x) { for (std::size_t i = 0; i < 7; ++i) y0[i] = x[i]; }}},
+            {"--booster", {3, [&](const auto& x) { b.dry = x[0]; b.isp_sl = x[1]; b.isp_vac = x[2]; }}},
+            {"--liftoff-thrust", {1, [&](const auto& x) { b.liftoff_rated_thrust = x[0]; }}},
+            {"--fractions", {3, [&](const auto& x) { b.boostback_fraction = x[0]; b.landing_fraction = x[1]; b.entry_fraction = x[2]; }}},
+            {"--throttle", {2, [&](const auto& x) { b.throttle_min = x[0]; b.throttle_max = x[1]; }}},
+            {"--gmax", {1, [&](const auto& x) { b.max_accel_g = x[0]; }}},
+            {"--turn-rate", {1, [&](const auto& x) { b.turn_rate_deg = x[0]; }}},
+            {"--aero", {3, [&](const auto& x) { b.cd = x[0]; b.diameter = x[1]; b.nose_radius = x[2]; }}},
+            {"--site", {5, [&](const auto& x) { s.pad_latitude_deg = x[0]; s.tower_e = x[1]; s.tower_n = x[2]; s.catch_height = x[3]; s.gate_height = x[4]; }}},
+            {"--zone", {3, [&](const auto& x) { s.zone_e = x[0]; s.zone_n = x[1]; s.zone_radius = x[2]; }}},
+            {"--keepout", {1, [&](const auto& x) { s.keepout_radius = x[0]; }}},
+            {"--gate-tol", {4, [&](const auto& x) { tol = {x[0], x[1], x[2], x[3]}; }}},
+            {"--limits", {3, [&](const auto& x) { lim = {x[0], x[1], x[2]}; }}},
+            {"--guidance", {6, [&](const auto& x) { g = {x[0], x[1], x[2], x[3], x[4], x[5]}; }}},
+            {"--rtol", {1, [&](const auto& x) { o.rtol = x[0]; }}},
+            {"--atol", {1, [&](const auto& x) { o.atol = x[0]; }}},
+            {"--max-steps-per-second", {1, [&](const auto& x) { o.max_steps_per_second = x[0]; }}},
+        };
+        std::set<std::string> seen;
+        for (std::size_t k = 0; k < a.size(); ++k) {
+            const std::string& x = a[k];
+            if (!seen.insert(x).second) throw std::invalid_argument("option given twice: " + x);
+            if (x == "--no-abort") {
+                o.abort_enabled = false;
+            } else if (x == "--start-phase") {
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --start-phase");
+                const std::string v = a[++k];
+                start = v == "flip" ? rc::Phase::Flip : v == "coast" ? rc::Phase::Coast : v == "entry-burn" ? rc::Phase::EntryBurn
+                        : v == "descent" ? rc::Phase::Descent : throw std::invalid_argument("--start-phase: flip|coast|entry-burn|descent");
+            } else if (x == "--commands") {
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --commands");
+                commands_file = a[++k];
+            } else if (const auto it = opts.find(x); it != opts.end()) {
+                const std::size_t n = it->second.first;
+                if (k + n >= a.size()) throw std::invalid_argument("missing values after " + x);
+                std::vector<double> v;
+                for (std::size_t i = 1; i <= n; ++i) v.push_back(num(a[k + i].c_str()));
+                for (const double d : v) {
+                    if (!std::isfinite(d)) throw std::invalid_argument("non-finite value after " + x);
+                }
+                it->second.second(v);
+                k += n;
+            } else {
+                throw std::invalid_argument("unknown option: " + x);
+            }
+        }
+        for (const auto& [name, spec] : opts) {
+            if (!seen.count(name)) throw std::invalid_argument("missing required option " + name);
+        }
+        if (y0[6] < b.dry) throw std::invalid_argument("--state mass is below the booster dry mass");
+        if (!(g.dt > 0.0 && g.ignition_grid > 0.0 && g.landing_plan_throttle > 0.0 && g.landing_plan_throttle <= 1.0 &&
+              g.flip_tolerance_deg > 0.0 && g.boostback_tolerance > 0.0 && g.abort_margin > 0.0 && g.abort_margin <= 1.0)) {
+            throw std::invalid_argument("--guidance values out of range");
+        }
+        if (!(tol.horizontal_position > 0.0 && tol.vertical_position > 0.0 && tol.horizontal_speed > 0.0 && tol.vertical_speed > 0.0)) {
+            throw std::invalid_argument("--gate-tol values must be > 0");
+        }
+        if (!(lim.q_limit > 0.0 && lim.heat_limit > 0.0 && lim.entry_interface > 0.0)) throw std::invalid_argument("--limits must be > 0");
+        if (!(o.rtol > 0.0 && o.atol > 0.0 && o.max_steps_per_second >= 1.0)) throw std::invalid_argument("bad numerical settings");
+        b.validate();
+        s.validate();
+    } catch (const std::exception& e) {
+        return recover_invalid(e.what());
+    }
+    rc::Result r;
+    try {
+        r = rc::fly_return(b, s, tol, lim, g, o, t0, y0, !commands_file.empty(), start);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "vtvl_orbit recover: %s\n", e.what());
+        std::printf("{\"recovery\": {\"ok\": false, \"outcome\": \"INTEGRATION_FAILED\", \"reason\": \"%s\"}}\n", json_escape(e.what()).c_str());
+        return 2;
+    }
+    if (!commands_file.empty()) {
+        std::ofstream f(commands_file);
+        f << "t,t_end,phase,ux,uy,uz,fraction,accel_cmd\n";
+        char line[400];
+        for (const auto& c : r.commands) {
+            std::snprintf(line, sizeof line, "%.17g,%.17g,%s,%.17g,%.17g,%.17g,%.17g,%.17g\n", c.t, c.t_end, rc::to_string(c.phase),
+                          c.u.x, c.u.y, c.u.z, c.fraction, std::isinf(c.accel_cmd) ? -1.0 : c.accel_cmd);
+            f << line;
+        }
+    }
+    const auto num_or_null = [](double x) {
+        char buf[64];
+        if (!std::isfinite(x)) return std::string("null");
+        std::snprintf(buf, sizeof buf, "%.17g", x);
+        return std::string(buf);
+    };
+    const auto impact = [&](const char* name, const rc::Impact& i) {
+        std::printf("\"%s\": {\"found\": %s, \"t\": %s, \"pad_e\": %s, \"pad_n\": %s, \"zone_distance\": %s, "
+                    "\"tower_distance\": %s, \"peak_q\": %s, \"peak_heat\": %s, \"min_tower_distance\": %s}",
+                    name, i.found ? "true" : "false", num_or_null(i.t).c_str(), num_or_null(i.pad_e).c_str(),
+                    num_or_null(i.pad_n).c_str(), num_or_null(i.zone_distance).c_str(), num_or_null(i.tower_distance).c_str(),
+                    num_or_null(i.peak_q).c_str(), num_or_null(i.peak_heat).c_str(), num_or_null(i.min_tower_distance).c_str());
+    };
+    const double g_surface = vtvl::orbit::earth::kMu / (vtvl::orbit::earth::kRadius * vtvl::orbit::earth::kRadius);
+    const double f_land_sl = b.mdot(b.landing_fraction) * rc::kG0 * b.isp_sl;
+    std::printf("{\"recovery\": {\"ok\": true, \"outcome\": \"%s\", \"reason\": \"%s\",\n", rc::to_string(r.outcome),
+                json_escape(r.reason).c_str());
+    std::printf(" \"labels\": {\"geometry\": \"HYPOTHETICAL test geometry, UNRESOLVED (S-08)\", "
+                "\"gate\": \"approach gate only - NOT tower capture\", \"analysis_only\": %s},\n",
+                r.analysis_only ? "\"--no-abort: phase-gate predictions and aborts OFF - analysis, not a verdict\"" : "null");
+    std::printf(" \"thrust\": {\"liftoff_rated_n\": %.17g, \"boostback_max_sl_n\": %.17g, \"landing_max_sl_n\": %.17g, "
+                "\"landing_min_sl_n\": %.17g, \"landing_tw_at_dry_mass_sl\": %.17g, \"landing_tw_at_ignition\": %.17g},\n",
+                b.liftoff_rated_thrust, b.mdot(b.boostback_fraction) * rc::kG0 * b.isp_sl * b.throttle_max,
+                f_land_sl * b.throttle_max, f_land_sl * b.throttle_min, f_land_sl * b.throttle_max / (b.dry * g_surface),
+                r.min_landing_tw);
+    std::printf(" \"abort\": {\"aborted\": %s, \"phase\": \"%s\", \"t\": %.17g, ", r.abort_phase != rc::Phase::Done ? "true" : "false",
+                rc::to_string(r.abort_phase), r.abort_time);
+    print_arr("state", r.abort_state);
+    std::printf("},\n \"propellant\": {\"start_kg\": %.17g, \"left_kg\": %.17g, \"used_kg\": %.17g},\n", r.propellant_start,
+                r.propellant_left, r.propellant_start - r.propellant_left);
+    std::printf(" \"burns\": [");
+    for (std::size_t i = 0; i < r.burns.size(); ++i) {
+        const auto& u = r.burns[i];
+        std::printf("%s{\"name\": \"%s\", \"t_start\": %.17g, \"t_end\": %.17g, \"propellant_kg\": %.17g, \"ideal_dv\": %.17g}",
+                    i ? ", " : "", u.name.c_str(), u.t_start, u.t_end, u.propellant, u.ideal_dv);
+    }
+    std::printf("],\n \"gate\": [");
+    for (std::size_t i = 0; i < r.gate.size(); ++i) {
+        const auto& c = r.gate[i];
+        std::printf("%s{\"name\": \"%s\", \"value\": %.17g, \"limit\": %.17g, \"margin\": %.17g, \"pass\": %s}", i ? ", " : "",
+                    json_escape(c.name).c_str(), c.value, c.limit, c.margin, c.pass ? "true" : "false");
+    }
+    std::printf("],\n ");
+    impact("impact", r.impact);
+    std::printf(",\n ");
+    impact("boostback_prediction", r.boostback_prediction);
+    {
+        const auto& p = r.predicted;
+        std::printf(",\n \"predicted\": {\"evaluated\": %s, \"from\": \"%s\", \"t\": %.17g, \"outcome\": \"%s\", \"reason\": \"%s\", "
+                    "\"propellant_used_kg\": %.17g, \"propellant_left_kg\": %.17g, \"min_landing_tw\": %.17g, \"peak_q\": %.17g, "
+                    "\"peak_heat\": %.17g, \"burns\": [",
+                    p.evaluated ? "true" : "false", rc::to_string(p.from), p.t, rc::to_string(p.outcome), json_escape(p.reason).c_str(),
+                    p.propellant_used, p.propellant_left, p.min_landing_tw, p.peak_q, p.peak_heat);
+        for (std::size_t i = 0; i < p.burns.size(); ++i) {
+            const auto& u = p.burns[i];
+            std::printf("%s{\"name\": \"%s\", \"t_start\": %.17g, \"t_end\": %.17g, \"propellant_kg\": %.17g, \"ideal_dv\": %.17g}",
+                        i ? ", " : "", u.name.c_str(), u.t_start, u.t_end, u.propellant, u.ideal_dv);
+        }
+        std::printf("], \"gate\": [");
+        for (std::size_t i = 0; i < p.gate.size(); ++i) {
+            const auto& g2 = p.gate[i];
+            std::printf("%s{\"name\": \"%s\", \"value\": %.17g, \"limit\": %.17g, \"margin\": %.17g, \"pass\": %s}", i ? ", " : "",
+                        json_escape(g2.name).c_str(), g2.value, g2.limit, g2.margin, g2.pass ? "true" : "false");
+        }
+        std::printf("]}");
+    }
+    std::printf(",\n \"limits\": {\"q_limit\": %.17g, \"q_margin\": %.17g, \"heat_limit\": %.17g, \"heat_margin\": %.17g, "
+                "\"keepout_radius\": %.17g, \"keepout_margin\": %s, \"keepout_applies\": %s}",
+                lim.q_limit, lim.q_limit - r.peak_q, lim.heat_limit, lim.heat_limit - r.peak_heat, s.keepout_radius,
+                num_or_null(r.min_tower_distance - s.keepout_radius).c_str(), r.abort_phase != rc::Phase::Done ? "true" : "false");
+    std::printf(",\n \"flown\": {\"peak_q\": %s, \"peak_heat\": %s, \"min_tower_distance\": %s},", num_or_null(r.peak_q).c_str(),
+                num_or_null(r.peak_heat).c_str(), num_or_null(r.min_tower_distance).c_str());
+    std::printf("\n \"landing_ignition\": %.17g, \"landing_time_to_go\": %.17g, \"t_end\": %.17g, \"steps\": %ld,\n ",
+                r.landing_ignition, r.landing_time_to_go, r.t_end, r.steps);
+    print_arr("y_end", r.y_end);
+    std::printf("}}\n");
+    return r.outcome == rc::Outcome::GateReached ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -726,6 +928,9 @@ int main(int argc, char** argv) {
         }
         if (mode == "ascent") {
             return run_ascent(std::vector<std::string>(argv + 2, argv + argc));
+        }
+        if (mode == "recover") {
+            return run_recover(std::vector<std::string>(argv + 2, argv + argc));
         }
         if (mode == "entry-campaign") {
             if (argc != 4 && argc != 7) {

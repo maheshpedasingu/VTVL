@@ -106,6 +106,9 @@ Each still runs in every full run and in CI.
 - `test_ascent::test_pitchover_and_coast_sensitivity_in_both_codes`: 4 re-solved ascents, each
   confirmed by the Python.
 - `test_orbit::test_entry_campaign_command`: the ENT-V2 campaign through the CLI.
+- `test_recovery::test_full_*` (Phase 19): the mission-scale return from the ascent's separation
+  state and its replay, the boostback prediction cross-check, the descent and zone sweeps (about
+  1 minute).
 
 **Every requirement keeps a fast check.**
 - C++: the nominal guided entry, the corridor, the free-return design and the solved ascent stay

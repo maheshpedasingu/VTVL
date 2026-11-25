@@ -785,3 +785,99 @@ nothing, because every project include resolves under `src/`. It is an equivalen
 - Files outside `src/` that a program reads at run time (scenarios, ephemerides) are inputs, not
   sources, and are not in the manifest.
 - The check says whether a program matches the current sources. It does not rebuild them.
+
+## 2026-11-25 - Phase 19: booster return (H1 approved; S-08 recovery-site and engine placeholders)
+
+**Decided by:** Mahesh Pedasingu (AskUserQuestion). **Recorded by:** Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| H1 | **Approved** | Boostback to the launch site, atmospheric descent and a landing burn to a tower approach gate. This phase is **3-DoF**: point-mass translation; variable mass; boostback guidance to the launch site; a rate-limited thrust-direction reversal; drag from documented assumptions; a controlled landing burn; a numerically defined approach gate; explicit success and failure conditions; an independent Python reference; C++/Python cross-checks, regression tests and sensitivity studies. **Deferred to the 6-DoF phase:** grid-fin forces, attitude dynamics, gimbal dynamics and physical tower capture. **No recovery is assumed:** the actual propellant use is computed and its feasibility reported, and the 1800 m/s reserve (S-05) is not assumed sufficient. The ascent and hop baselines are kept. |
+| H2 | **Approved** (indicator) | Sutton-Graves heating as a limit indicator (Part 3 section 1.2). |
+| S-08 | **Approved, all UNRESOLVED placeholders** (hypothetical test geometry, not a real site or tower) | **Frame:** pad ENU (+x east, +y north, +z up), origin at the pad reference point on the WGS 84 ellipsoid. Positions and tolerances are configurable. |
+
+**S-08 values.** These are hypothetical test geometry, not a real site or tower:
+
+- **Tower:** reference at pad ENU (0, +500, 0) m. Catch point 100 m above the local ground.
+- **Approach gate:** 200 m above the local ground at the tower. Every criterion is reported
+  separately, with its margin, in the tower frame:
+  - horizontal position error <= 5 m;
+  - vertical position error within +/-5 m;
+  - horizontal speed <= 2 m/s;
+  - vertical speed 0 +/-5 m/s.
+- **Velocities:** relative to the ground (Earth-fixed), in ENU.
+- **Reaching the gate is not capture.** Capture needs a separate, validated contact and
+  relative-motion model.
+- **Abort safe zone:** a circle of radius 1000 m centred at pad ENU (+5000, 0). Acceptance needs
+  all of:
+  - the predicted abort impact is inside the circle;
+  - the actual impact is inside the circle;
+  - neither the predicted nor the actual post-abort trajectory enters the tower keep-out region
+    (radius 2000 m around the tower).
+
+  An abort that is carried out is not the same as an arrival in the safe zone.
+- **Engines:**
+  - boostback thrust is 30 % of the total liftoff-rated thrust;
+  - landing thrust is 3 %;
+  - the minimum throttle is 0.40 for both;
+  - the thrust direction turns at most 10 deg/s, in every phase.
+
+  The thrust in newtons and the thrust-to-weight come from the configured vehicle at each moment;
+  nothing is hard-coded.
+- **Aerodynamics and limits:**
+  - booster Cd 1.0 (engines first) on a 9 m diameter;
+  - an entry burn if the predicted peak dynamic pressure exceeds 60 kPa or the predicted
+    Sutton-Graves heating exceeds 1 MW/m2, with a nose radius of 4.5 m.
+
+**Guidance (approved approach: predictor-corrector):**
+- **Boostback:** the impact point is predicted with gravity and drag, and the thrust direction and
+  burn duration are corrected toward the target. The prediction is redone as the state changes.
+- **Landing burn:** the ignition time and throttle are solved so the booster reaches the gate.
+  Infeasible solutions are rejected.
+- **Abort:** gate feasibility is evaluated continuously, and the predicted reason and state are
+  recorded.
+
+**Correction recorded:** the option text gave a landing thrust-to-weight of about 1.7. That was
+wrong. With the sized vehicle, 3 % of 39.66 MN is 1.19 MN, against about 1.33 MN of weight near the
+booster's 135 t dry mass, so the thrust-to-weight is about 0.9. The model computes this and reports
+the consequence.
+
+**Proposed** (guidance and model parameters this phase needs that the approved values do not set;
+all configurable, for review):
+
+| ID | Proposed |
+| --- | --- |
+| P19-01 | The gate "corridor" is defined by feasibility, not new numbers: at each phase gate (boostback complete, entry interface, landing ignition) the remaining guided flight is predicted; if it cannot reach the approach gate within every criterion with the propellant left, the booster aborts |
+| P19-02 | The entry burn uses the boostback engine subset (30 %), retrograde to the ground-relative velocity, starting at the entry interface (70 km, Part 1 section 2.2), until the predicted peaks are within the limits |
+| P19-03 | The flip is complete (engines may light) when the thrust direction is within 1 deg of the commanded direction; the attitude turns at the same 10 deg/s limit with the engines off |
+| P19-04 | The boostback ends when the predicted ballistic impact point is within 50 m of its target (the tower reference); the residual is for the landing burn |
+| P19-05 | The landing burn uses zero-effort-miss / zero-effort-velocity (ZEM/ZEV) guidance in the tower frame; its time to go at ignition is set by a planning throttle of 0.8; the ignition time is the one, among those found feasible by prediction on a 0.5 s grid, that leaves the most propellant |
+| P19-06 | Abort: an impact-point burn (boostback engine subset) aimed at the zone centre until the predicted impact is within half the zone radius, or the propellant runs out; then ballistic |
+| P19-07 | The tower keep-out is a vertical cylinder of unlimited height (the conservative reading of "region of radius 2000 m") |
+| P19-08 | Guidance runs every 0.1 s, with commands held between updates; predictions use the same dynamics (J2, USSA-1976, drag) as the flight |
+| P19-09 | The vehicle's 4 g thrust-acceleration limit (S-06) also applies to the return burns |
+| P19-10 | Impact means geodetic height 0 (the WGS 84 ellipsoid; no terrain or sea-surface model) |
+
+## 2026-11-25 - Phase 19 implemented (3-DoF); findings and new proposals
+
+Implemented as approved (H1, H2, S-08) with the P19-01 to P19-10 proposals as written. Those stay
+**Proposed** (configurable; MATHEMATICAL_MODEL section 38 describes each). Nothing in the approved
+values was changed.
+
+**Findings (computed, not assumed):**
+1. The approved return is **infeasible**: the boostback needs more than the 99.3 t reserve (it runs
+   dry with the predicted impact 391.5 km from the tower); the separation phase gate aborts, and the
+   abort cannot reach the zone either (ABORT_FAILED, 386.5 km).
+2. The approved 3 % landing thrust (T/W 0.90 at the dry mass) cannot reach the gate from any
+   ignition time.
+3. With the proposed horizontal-only boostback guidance, extra return propellant (analysis, up to
+   +600 t) never brings the impact to the tower; the ascent margin (9.27 t) could not carry it.
+4. The boostback fraction above 30 % changes nothing while the 4 g cap (P19-09) applies.
+
+**Proposed (for review; not implemented):**
+
+| ID | Proposed |
+| --- | --- |
+| P19-11 | Boostback guidance may also steer the vertical component (a lofted boostback); to be compared with the horizontal-only P19-04 on the same cases, without a claim of optimality |
+| P19-12 | Record the H1 return-to-launch-site profile as infeasible for the sized vehicle and choose what to study next: a downrange landing (no boostback), a larger reserve with a re-sized vehicle, or a different staging point |
+| P19-13 | Revisit the 3 % landing fraction (S-08): the descent study needs about 8 % with this guidance |
