@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
+
 from vtvl import recovery as rc
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -65,7 +67,7 @@ def zone_cases():
     b0 = replace(rc.booster_from_files(), landing_fraction=0.03)
     cases = []
     for e, n, radius in ((5000.0, 0.0, 1000.0), (4000.0, 0.0, 1000.0), (3000.0, 0.0, 1000.0),
-                         (5000.0, 3000.0, 1000.0), (2500.0, 0.0, 1000.0)):
+                         (5000.0, 3000.0, 1000.0), (3500.0, 0.0, 1000.0)):
         cases.append(("zone_e_n_radius (landing 0.03)", (e, n, radius), b0, replace(s0, zone_e=e, zone_n=n, zone_radius=radius),
                       t0, {}))
     return cases
@@ -111,12 +113,50 @@ def run_mission(exe: Path, t_sep: float, y_sep, case) -> dict:
     return row
 
 
+def downrange_cases():
+    """Phase 20 (P20-02 test list): from the nominal separation state with the NOMINAL site fixed.
+    (study, value, separation velocity change along the downrange ground track [m/s], overrides)."""
+    return [("downrange nominal", "approved values", 0.0, {}),
+            ("downrange shortfall (separation -20 m/s along track)", -20.0, -20.0, {}),
+            ("downrange overshoot (separation +20 m/s along track)", 20.0, 20.0, {}),
+            ("downrange high heating (heat limit 0.2 MW/m^2)", 0.2e6, 0.0, {("limits", "heat_limit_w_m2"): 0.2e6}),
+            ("downrange tilt limit", 5.0, 0.0, {("entry_steering", "tilt_max_deg"): 5.0}),
+            ("downrange tilt limit", 30.0, 0.0, {("entry_steering", "tilt_max_deg"): 30.0}),
+            ("downrange miss tolerance", 500.0, 0.0, {("entry_steering", "miss_tolerance_m"): 500.0}),
+            ("downrange miss tolerance", 2000.0, 0.0, {("entry_steering", "miss_tolerance_m"): 2000.0})]
+
+
+def run_downrange(exe: Path, t_sep: float, y_sep, site, case) -> dict:
+    """With aborts ON (the verdict) and the entry report; the site is the nominal one."""
+    name, value, dv, ov = case
+    cfg = rc.DOWNRANGE_FILE
+    b, tol = rc.booster_from_files(cfg), rc.tolerance_from_file(cfg)
+    y = np.array(y_sep, float)
+    if dv:
+        # along the horizontal ground velocity at separation
+        g = rc.ground_velocity_ecef(y, t_sep)
+        lat, lon, _ = rc.geodetic(rc.eci_to_ecef(y[:3], t_sep))
+        e, n, _ = rc.enu_axes(lat, lon)
+        h = (g @ e) * e + (g @ n) * n
+        y[3:6] += rc.ecef_to_eci(dv * h / np.linalg.norm(h), t_sep)
+    out = rc.run_cpp(exe, b, site, tol, t_sep, y, config=cfg, overrides=ov)
+    row = _summary(name, value, out)
+    row["entry"] = out["entry"]
+    row["predicted_entry_reason"] = out["predicted"]["reason"]
+    row["flown_peak_q"] = out["flown"]["peak_q"]
+    row["flown_peak_heat"] = out["flown"]["peak_heat"]
+    row["burns"] = out["burns"]
+    return row
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--exe", type=Path, default=None)
     ap.add_argument("--mission", action="store_true", help="also the mission-scale runs (minutes)")
     ap.add_argument("--jobs", type=int, default=2)
+    ap.add_argument("--downrange-only", action="store_true", help="only the Phase 20 downrange cases")
+    ap.add_argument("--separation", type=Path, default=None, help="JSON with t_separation, y_booster_separation")
     a = ap.parse_args(argv)
     exe = a.exe
     if exe is None:
@@ -128,6 +168,23 @@ def main(argv=None) -> int:
             if exe:
                 break
     rows = []
+    if a.downrange_only:
+        from vtvl import recovery_dispersions as rd
+        if a.separation:
+            sj = json.loads(a.separation.read_text())
+            t_sep, y_sep = sj["t_separation"], np.array(sj["y_booster_separation"][:7])
+        else:
+            t_sep, y_sep = rc.separation_state(exe)
+        site, _ = rd.nominal_site(exe, t_sep, y_sep)
+        with ThreadPoolExecutor(a.jobs) as pool:
+            rows = list(pool.map(lambda c: run_downrange(exe, t_sep, y_sep, site, c), downrange_cases()))
+        a.out.mkdir(parents=True, exist_ok=True)
+        (a.out / "downrange_sweeps.json").write_text(json.dumps(rows, indent=1, default=str))
+        for r in rows:
+            e = r["entry"]
+            print(f"{r['study']} | {r['value']} | {r['outcome']} | entry {e['status']} (predicted: {r['predicted_entry_reason'][:160]}) "
+                  f"| flown q {r['flown_peak_q'] / 1e3:.0f} kPa | left {r['propellant_left_kg'] / 1e3:.1f} t")
+        return 0
     with ThreadPoolExecutor(a.jobs) as pool:
         rows += list(pool.map(lambda c: run_descent(exe, c), descent_cases()))
         rows += list(pool.map(lambda c: run_zone(exe, c), zone_cases()))

@@ -341,7 +341,11 @@ TEST(Phase19Config, LibraryDefaultsEqualTheScenarioFile) {
         {"guidance.flip_tolerance_deg", g.flip_tolerance_deg}, {"guidance.boostback_tolerance_m", g.boostback_tolerance},
         {"guidance.landing_plan_throttle", g.landing_plan_throttle}, {"guidance.ignition_grid_s", g.ignition_grid},
         {"guidance.abort_margin", g.abort_margin}, {"guidance.dt_s", g.dt},
-        {"guidance.boostback_vertical", g.boostback_vertical ? 1.0 : 0.0}, {"numerics.rtol", o.rtol},
+        {"guidance.boostback_vertical", g.boostback_vertical ? 1.0 : 0.0},
+        {"entry_steering.tilt_max_deg", g.entry_tilt_max_deg}, {"entry_steering.miss_tolerance_m", g.entry_miss_tolerance},
+        {"entry_steering.reserve_update_s", g.reserve_update}, {"environment.density_scale", o.env.density_scale},
+        {"environment.wind_east_mps", o.env.wind_east}, {"environment.wind_north_mps", o.env.wind_north},
+        {"environment.wind_ceiling_m", o.env.wind_ceiling}, {"downrange.uprange_m", 0.0}, {"numerics.rtol", o.rtol},
         {"numerics.atol", o.atol}, {"numerics.max_steps_per_second", o.max_steps_per_second}};
     EXPECT_TRUE(c.size() == lib.size());
     for (const auto& [k, v] : lib) {

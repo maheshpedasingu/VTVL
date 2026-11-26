@@ -34,6 +34,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <vector>
@@ -78,6 +79,12 @@ struct Site {   // S-08, hypothetical test geometry (UNRESOLVED)
     double zone_n{0.0};
     double zone_radius{1000.0};
     double keepout_radius{2000.0};
+    // P20-01 (downrange): when both are finite, the recovery site ("tower" in the code) is this
+    // geodetic ground point instead of pad ENU (tower_e, tower_n), and zone_e / zone_n are offsets
+    // in the SITE's local ENU (not the pad's). Set by downrange_site(); NaN: launch-site mode.
+    double site_lat_deg{std::numeric_limits<double>::quiet_NaN()};
+    double site_lon_deg{std::numeric_limits<double>::quiet_NaN()};
+    bool downrange() const { return std::isfinite(site_lat_deg) && std::isfinite(site_lon_deg); }
     void validate() const;
 };
 
@@ -102,6 +109,21 @@ struct Guidance {   // P19-03 to P19-08 (proposed)
     double abort_margin{0.5};           // of the zone radius
     double dt{0.1};                     // guidance update [s]
     bool boostback_vertical{true};      // P19-11/P19-14 (approved): the impact-point burns may also steer upward
+    // P20-02 (approved, UNRESOLVED): entry-burn steering. 0: the P19-02 retrograde burn (ends when the
+    // predicted peaks are within the limits). > 0: retrograde tilted toward the impact correction by
+    // at most this angle; ends when the peaks are within the limits AND the predicted miss is <=
+    // entry_miss_tolerance; never uses the landing reserve, recomputed every reserve_update seconds.
+    double entry_tilt_max_deg{0.0};
+    double entry_miss_tolerance{50.0};  // m
+    double reserve_update{1.0};         // s
+};
+
+// P20-04 (approved, UNRESOLVED): the atmosphere as flown (dispersions). Nominal: 1, no wind.
+struct Environment {
+    double density_scale{1.0};          // x USSA-1976 density
+    double wind_east{0.0};              // m/s, local east at the vehicle, below the ceiling
+    double wind_north{0.0};             // m/s, local north
+    double wind_ceiling{20000.0};       // m (geodetic); no wind above
 };
 
 struct Options {
@@ -111,6 +133,7 @@ struct Options {
     // ANALYSIS ONLY (never a verdict): fly the guided return without the phase-gate predictions
     // and aborts (P19-01), to measure what the return itself does and needs. Labelled.
     bool abort_enabled{true};
+    Environment env;                    // the guidance predicts with the same atmosphere (no estimator)
 };
 
 enum class Phase { Flip, Boostback, Coast, EntryBurn, Descent, LandingBurn, AbortFlip, AbortBurn, AbortCoast, Done };
@@ -164,6 +187,18 @@ struct Impact {
     static constexpr double kInfDist = std::numeric_limits<double>::infinity();
 };
 
+// P20-01: the downrange recovery site from a separation state. The natural (no-burn) impact of
+// (t, y) with the nominal atmosphere becomes the site; the abort zone centre is `uprange` metres
+// from it, opposite the horizontal ground velocity at the impact (P20-03). Every other value of
+// `base` is kept. Throws if there is no impact within the prediction horizon.
+struct DownrangeSite {
+    Site site;
+    Impact natural;                 // with pad-ENU e, n of the impact
+    double track_azimuth_deg{0.0};  // of the ground velocity at impact, from north toward east
+};
+[[nodiscard]] DownrangeSite downrange_site(const Booster& b, const Site& base, double uprange, const Options& o, double t,
+                                         const Y& y);
+
 // Ballistic prediction (no thrust) from (t, y) to the ground, with the flight's dynamics.
 [[nodiscard]] Impact predict_impact(const Booster& b, const Site& site, const Options& o, double t, const Y& y);
 
@@ -201,6 +236,23 @@ struct Predicted {
     double peak_heat{0.0};
 };
 
+// P20-02: what the entry burn did.
+struct EntryReport {
+    std::string status{"NOT_FLOWN"};    // NOT_FLOWN, NOT_NEEDED, COMPLETE, INFEASIBLE, DEPLETED, GROUND
+    std::string reason;
+    double t_start{0.0};
+    double t_end{0.0};
+    double max_tilt_deg{0.0};           // the largest angle flown from retrograde (includes the turn-rate lag)
+    double max_tilt_cmd_deg{0.0};       // the largest commanded steering angle (<= the tilt limit)
+    double miss_start{0.0};             // predicted impact miss from the site [m]
+    double miss_end{0.0};
+    double peak_q_end{0.0};             // predicted peaks at the end [Pa], [W/m^2]
+    double peak_heat_end{0.0};
+    double propellant_used{0.0};        // kg
+    double reserve_end{0.0};            // landing reserve at the end [kg] (NaN: landing infeasible)
+    bool landing_feasible_end{false};
+};
+
 struct Result {
     Outcome outcome{Outcome::None};
     std::string reason;          // why, in words (aborts: the predicted failure)
@@ -224,6 +276,7 @@ struct Result {
     bool analysis_only{false};     // aborts were disabled (abort_enabled false)
     long steps{0};
     Predicted predicted;           // the last phase-gate prediction (P19-01)
+    EntryReport entry;             // P20-02
     std::vector<Command> commands;
 };
 

@@ -1,0 +1,25 @@
+# Phase 20 dispersion study (P20-04, approved 2026-11-26; hypothetical, UNRESOLVED).
+# Read by python/vtvl/recovery_dispersions.py. Sampling convention:
+#   * separation position: N(0, sigma) per ECI axis, independently [m];
+#   * separation velocity: N(0, sigma) per ECI axis, independently [m/s];
+#   * air density scale: 1 + sigma_rel z, z ~ N(0, 1) clipped to [-clip, +clip] (positive for clip < 10);
+#   * drag coefficient scale: 1 + sigma_rel z, likewise;
+#   * wind: fixed speed, direction uniform in [0, 360) deg (direction the wind blows FROM, from north
+#     toward east), horizontal, constant below the ceiling, zero above;
+#   * all parameters independent (no correlations); one draw per case, in the order listed.
+# 100 cases are a study, not a statistical safety certification.
+
+[sampling]
+seed = 20261126
+cases = 100
+clip_sigma = 3.0
+
+[separation]
+position_sigma_m = 100.0
+velocity_sigma_mps = 1.0
+
+[atmosphere]
+density_sigma_rel = 0.10
+cd_sigma_rel = 0.10
+wind_speed_mps = 10.0
+wind_ceiling_m = 20000.0

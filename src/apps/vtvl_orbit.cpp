@@ -523,7 +523,10 @@ State equatorial_entry(double speed) {
 //       --gate-tol HPOS VPOS HSPEED VSPEED --limits Q_PA HEAT_W_M2 ENTRY_INTERFACE_M
 //       --guidance FLIP_DEG BOOSTBACK_TOL_M PLAN_THROTTLE IGNITION_GRID_S ABORT_MARGIN DT_S
 //       --rtol X --atol X --max-steps-per-second N --boostback-vertical 0|1
-//       optional: --no-abort (ANALYSIS ONLY: no phase-gate aborts) --start-phase flip|coast|entry-burn|descent --commands FILE (segments, for replay)
+//       --entry-steering TILT_DEG MISS_M RESERVE_UPDATE_S --environment DENSITY_SCALE WIND_E WIND_N CEILING_M
+//       optional: --no-abort (ANALYSIS ONLY: no phase-gate aborts) --start-phase flip|coast|entry-burn|descent
+//                 --downrange UPRANGE_M (P20: the site is the natural impact of --state; starts at coast)
+//                 --downrange-site LAT_DEG LON_DEG ZONE_E ZONE_N (a given site and zone offset, site ENU) --commands FILE (segments, for replay)
 template <std::size_t N>
 void print_arr(const char* name, const std::array<double, N>& y) {
     std::printf("\"%s\": [", name);
@@ -549,6 +552,9 @@ int run_recover(const std::vector<std::string>& a) {
     rc::Y y0{};
     std::string commands_file;
     rc::Phase start = rc::Phase::Flip;
+    bool start_given = false;
+    double uprange = 0.0;  // > 0: downrange recovery (P20-01), the site computed from --state
+    bool given_site = false;
     try {
         using Set = std::function<void(const std::vector<double>&)>;
         const std::map<std::string, std::pair<std::size_t, Set>> opts{
@@ -570,6 +576,17 @@ int run_recover(const std::vector<std::string>& a) {
             {"--rtol", {1, [&](const auto& x) { o.rtol = x[0]; }}},
             {"--atol", {1, [&](const auto& x) { o.atol = x[0]; }}},
             {"--max-steps-per-second", {1, [&](const auto& x) { o.max_steps_per_second = x[0]; }}},
+            {"--entry-steering", {3, [&](const auto& x) {
+                 g.entry_tilt_max_deg = x[0];
+                 g.entry_miss_tolerance = x[1];
+                 g.reserve_update = x[2];
+             }}},
+            {"--environment", {4, [&](const auto& x) {
+                 o.env.density_scale = x[0];
+                 o.env.wind_east = x[1];
+                 o.env.wind_north = x[2];
+                 o.env.wind_ceiling = x[3];
+             }}},
             {"--boostback-vertical", {1, [&](const auto& x) {
                  if (x[0] != 0.0 && x[0] != 1.0) throw std::invalid_argument("--boostback-vertical must be 0 or 1");
                  g.boostback_vertical = x[0] == 1.0;
@@ -581,7 +598,20 @@ int run_recover(const std::vector<std::string>& a) {
             if (!seen.insert(x).second) throw std::invalid_argument("option given twice: " + x);
             if (x == "--no-abort") {
                 o.abort_enabled = false;
+            } else if (x == "--downrange") {
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --downrange");
+                uprange = num(a[++k].c_str());
+                if (!(uprange > 0.0) || !std::isfinite(uprange)) throw std::invalid_argument("--downrange: the uprange distance must be > 0");
+            } else if (x == "--downrange-site") {  // a given site (dispersions: the NOMINAL site)
+                if (k + 4 >= a.size()) throw std::invalid_argument("missing values after --downrange-site");
+                s.site_lat_deg = num(a[k + 1].c_str());
+                s.site_lon_deg = num(a[k + 2].c_str());
+                s.zone_e = num(a[k + 3].c_str());
+                s.zone_n = num(a[k + 4].c_str());
+                k += 4;
+                given_site = true;
             } else if (x == "--start-phase") {
+                start_given = true;
                 if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --start-phase");
                 const std::string v = a[++k];
                 start = v == "flip" ? rc::Phase::Flip : v == "coast" ? rc::Phase::Coast : v == "entry-burn" ? rc::Phase::EntryBurn
@@ -616,13 +646,28 @@ int run_recover(const std::vector<std::string>& a) {
         }
         if (!(lim.q_limit > 0.0 && lim.heat_limit > 0.0 && lim.entry_interface > 0.0)) throw std::invalid_argument("--limits must be > 0");
         if (!(o.rtol > 0.0 && o.atol > 0.0 && o.max_steps_per_second >= 1.0)) throw std::invalid_argument("bad numerical settings");
+        if (!(g.entry_tilt_max_deg >= 0.0 && g.entry_tilt_max_deg < 90.0 && g.entry_miss_tolerance > 0.0 && g.reserve_update > 0.0)) {
+            throw std::invalid_argument("--entry-steering: need 0 <= tilt < 90 deg, miss tolerance > 0, reserve update > 0");
+        }
+        if (!(o.env.density_scale > 0.0 && o.env.wind_ceiling >= 0.0)) {
+            throw std::invalid_argument("--environment: need density scale > 0 and ceiling >= 0");
+        }
         b.validate();
-        s.validate();
+        if (uprange > 0.0 && given_site) throw std::invalid_argument("give --downrange or --downrange-site, not both");
+        if (uprange > 0.0 || given_site) {
+            if (!start_given) start = rc::Phase::Coast;  // no boostback downrange (P20-02)
+        }
+        if (uprange <= 0.0) s.validate();
     } catch (const std::exception& e) {
         return recover_invalid(e.what());
     }
     rc::Result r;
+    rc::DownrangeSite dr;
     try {
+        if (uprange > 0.0) {
+            dr = rc::downrange_site(b, s, uprange, o, t0, y0);
+            s = dr.site;
+        }
         r = rc::fly_return(b, s, tol, lim, g, o, t0, y0, !commands_file.empty(), start);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "vtvl_orbit recover: %s\n", e.what());
@@ -714,6 +759,34 @@ int run_recover(const std::vector<std::string>& a) {
     std::printf("\n \"landing_ignition\": %.17g, \"landing_time_to_go\": %.17g, \"t_end\": %.17g, \"steps\": %ld,\n ",
                 r.landing_ignition, r.landing_time_to_go, r.t_end, r.steps);
     print_arr("y_end", r.y_end);
+    {
+        const auto& e = r.entry;
+        std::printf(",\n \"entry\": {\"status\": \"%s\", \"reason\": \"%s\", \"t_start\": %.17g, \"t_end\": %.17g, "
+                    "\"max_tilt_deg\": %.17g, \"max_tilt_cmd_deg\": %.17g, \"miss_start\": %s, \"miss_end\": %s, \"peak_q_end\": %.17g, \"peak_heat_end\": %.17g, "
+                    "\"propellant_used_kg\": %.17g, \"reserve_end_kg\": %s, \"landing_feasible_end\": %s, \"tilt_limit_deg\": %.17g, "
+                    "\"miss_tolerance\": %.17g}",
+                    e.status.c_str(), json_escape(e.reason).c_str(), e.t_start, e.t_end, e.max_tilt_deg, e.max_tilt_cmd_deg, num_or_null(e.miss_start).c_str(),
+                    num_or_null(e.miss_end).c_str(), e.peak_q_end, e.peak_heat_end, e.propellant_used, num_or_null(e.reserve_end).c_str(),
+                    e.landing_feasible_end ? "true" : "false", g.entry_tilt_max_deg, g.entry_miss_tolerance);
+        std::printf(",\n \"environment\": {\"density_scale\": %.17g, \"wind_east\": %.17g, \"wind_north\": %.17g, \"wind_ceiling\": %.17g}",
+                    o.env.density_scale, o.env.wind_east, o.env.wind_north, o.env.wind_ceiling);
+        if (uprange > 0.0 || given_site) {
+            if (given_site) dr.natural.t = std::numeric_limits<double>::quiet_NaN();
+            const rc::Frames f = rc::make_frames(s);
+            const auto z = rc::pad_enu(f, f.zone);
+            const auto si = rc::pad_enu(f, f.tower);
+            // Distance from the natural impact to where the flight ended (the gate, or an impact).
+            const auto end_ecef = rc::eci_to_ecef({r.y_end[0], r.y_end[1], r.y_end[2]}, r.t_end);
+            const auto dn = end_ecef - f.tower;
+            const double end_from_site = std::hypot(dot(dn, f.te), dot(dn, f.tn));
+            std::printf(",\n \"downrange\": {\"label\": \"HYPOTHETICAL simulation target at the natural impact - not a real-world site\", "
+                        "\"site_lat_deg\": %.17g, \"site_lon_deg\": %.17g, \"site_pad_e\": %.17g, \"site_pad_n\": %.17g, "
+                        "\"natural_impact_t\": %s, \"track_azimuth_deg\": %.17g, \"uprange_m\": %.17g, \"zone_pad_e\": %.17g, "
+                        "\"zone_pad_n\": %.17g, \"zone_site_e\": %.17g, \"zone_site_n\": %.17g, \"end_from_site_m\": %.17g}",
+                        s.site_lat_deg, s.site_lon_deg, si.x, si.y, num_or_null(dr.natural.t).c_str(), dr.track_azimuth_deg, uprange, z.x, z.y, s.zone_e,
+                        s.zone_n, end_from_site);
+        }
+    }
     std::printf("}}\n");
     return r.outcome == rc::Outcome::GateReached ? 0 : 1;
 }

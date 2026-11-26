@@ -109,6 +109,14 @@ class Site:
     zone_n: float
     zone_radius: float
     keepout_radius: float
+    # P20-01 (downrange): the site as a geodetic ground point; zone_e / zone_n are then offsets in
+    # the SITE's local ENU. None: launch-site mode (pad ENU tower_e, tower_n).
+    site_lat_deg: float | None = None
+    site_lon_deg: float | None = None
+
+    @property
+    def downrange(self) -> bool:
+        return self.site_lat_deg is not None and self.site_lon_deg is not None
 
 
 @dataclass(frozen=True)
@@ -136,9 +144,15 @@ def make_frames(s: Site) -> Frames:
         la, lo, _ = geodetic(pad + de * e + dn * n)
         return la, lo
 
-    tla, tlo = below(s.tower_e, s.tower_n)
+    if s.downrange:
+        tla, tlo = math.radians(s.site_lat_deg), math.radians(s.site_lon_deg)
+    else:
+        tla, tlo = below(s.tower_e, s.tower_n)
     te, tn, tu = enu_axes(tla, tlo)
-    zla, zlo = below(s.zone_e, s.zone_n)
+    if s.downrange:
+        zla, zlo, _ = geodetic(to_ecef(tla, tlo, 0.0) + s.zone_e * te + s.zone_n * tn)
+    else:
+        zla, zlo = below(s.zone_e, s.zone_n)
     ze, zn, _ = enu_axes(zla, zlo)
     return Frames(pad, e, n, u, to_ecef(tla, tlo, 0.0), te, tn, tu, to_ecef(tla, tlo, s.gate_height),
                   to_ecef(zla, zlo, 0.0), ze, zn)
@@ -182,8 +196,32 @@ SCHEMA = {
     "guidance": {"flip_tolerance_deg": _P, "boostback_tolerance_m": _P, "landing_plan_throttle": _F,
                  "ignition_grid_s": _P, "abort_margin": _F, "dt_s": _P,
                  "boostback_vertical": (lambda x: x in (0, 1), "0 or 1")},
+    "entry_steering": {"tilt_max_deg": (lambda x: 0 <= x < 90, "in [0, 90)"), "miss_tolerance_m": _P,
+                       "reserve_update_s": _P},
+    "environment": {"density_scale": _P, "wind_east_mps": _ANY, "wind_north_mps": _ANY,
+                    "wind_ceiling_m": (lambda x: x >= 0, ">= 0")},
+    "downrange": {"uprange_m": (lambda x: x >= 0, ">= 0 (0: launch-site mode)")},
     "numerics": {"rtol": _P, "atol": _P, "max_steps_per_second": (lambda x: x >= 1, ">= 1")},
 }
+DOWNRANGE_FILE = ROOT / "config" / "recovery" / "expansion_downrange.toml"
+DISPERSION_FILE = ROOT / "config" / "recovery" / "downrange_dispersions.toml"
+
+
+@dataclass(frozen=True)
+class Environment:
+    """P20-04: the atmosphere as flown. Wind: local east/north components [m/s] below the ceiling."""
+    density_scale: float = 1.0
+    wind_east: float = 0.0
+    wind_north: float = 0.0
+    wind_ceiling: float = 20000.0
+
+
+NOMINAL = Environment()
+
+
+def environment_from_file(config: Path = RECOVERY_FILE) -> Environment:
+    e = load_config(config)["environment"]
+    return Environment(e["density_scale"], e["wind_east_mps"], e["wind_north_mps"], e["wind_ceiling_m"])
 
 
 def load_config(path: Path = RECOVERY_FILE) -> dict:
@@ -289,12 +327,26 @@ def thrust(b: Booster, fraction: float, accel: float, m: float, p: float) -> flo
     return min(tau * f_av, b.max_accel_g * G0 * m)
 
 
-def rhs(b: Booster, u, fraction: float, accel: float, y):
+def v_air(env: Environment, y) -> np.ndarray:
+    """Air-relative velocity (ECI): v - omega x r - wind (local east/north at the vehicle's
+    ECI longitude, which is the same direction; zero above the ceiling)."""
+    r, v = np.asarray(y[:3]), np.asarray(y[3:6])
+    w = v - np.cross(OMEGA, r)
+    if env.wind_east or env.wind_north:
+        lat, lon, h = geodetic(r)
+        if h < env.wind_ceiling:
+            e, n, _ = enu_axes(lat, lon)
+            w = w - env.wind_east * e - env.wind_north * n
+    return w
+
+
+def rhs(b: Booster, u, fraction: float, accel: float, y, env: Environment = NOMINAL):
     r, v, m = y[:3], y[3:6], y[6]
     p, rho, _ = atmosphere(max(height(r), -1e3))
+    rho *= env.density_scale
     f = thrust(b, fraction, accel, m, p)
     a = gravity(r) + np.asarray(u) * (f / m)
-    vr = v - np.cross(OMEGA, r)
+    vr = v_air(env, y)
     if rho > 0.0:
         a = a - 0.5 * rho * np.linalg.norm(vr) * b.cd * b.area / m * vr
     isp = isp_at_pressure(b.isp_sl, b.isp_vac, p)
@@ -320,14 +372,14 @@ class Impact:
     min_tower_distance: float = math.inf
 
 
-def predict_impact(b: Booster, site: Site, t: float, y, horizon: float = 2000.0) -> Impact:
+def predict_impact(b: Booster, site: Site, t: float, y, horizon: float = 2000.0, env: Environment = NOMINAL) -> Impact:
     """Ballistic (no thrust) to geodetic height 0 (P19-10), with the peaks along the way."""
     f = make_frames(site)
     y8 = np.zeros(8)
     y8[: len(y)] = y
     ev = lambda _t, yy: height(yy[:3])  # noqa: E731
     ev.terminal, ev.direction = True, -1
-    sol = solve_ivp(lambda _t, yy: rhs(b, (1, 0, 0), 0.0, 0.0, yy), (t, t + horizon), y8,
+    sol = solve_ivp(lambda _t, yy: rhs(b, (1, 0, 0), 0.0, 0.0, yy, env), (t, t + horizon), y8,
                     method="DOP853", rtol=RTOL, atol=ATOL, events=ev, dense_output=True)
     if not sol.t_events[0].size:
         return Impact(False)
@@ -342,7 +394,8 @@ def predict_impact(b: Booster, site: Site, t: float, y, horizon: float = 2000.0)
     for tt in np.arange(t, ti, 0.25):
         yy = sol.sol(tt)
         _, rho, _ = atmosphere(max(height(yy[:3]), 0.0))
-        vr = np.linalg.norm(yy[3:6] - np.cross(OMEGA, yy[:3]))
+        rho *= env.density_scale
+        vr = np.linalg.norm(v_air(env, yy))
         imp.peak_q = max(imp.peak_q, 0.5 * rho * vr * vr)
         imp.peak_heat = max(imp.peak_heat, heat(b, rho, vr))
         imp.min_tower_distance = min(imp.min_tower_distance, tower_axis_distance(f, eci_to_ecef(yy[:3], tt)))
@@ -375,7 +428,7 @@ def read_commands(path: Path) -> list[dict]:
     return out
 
 
-def replay(b: Booster, t0: float, y0, commands: list[dict]):
+def replay(b: Booster, t0: float, y0, commands: list[dict], env: Environment = NOMINAL):
     """Fly the C++ segments with this module's dynamics; returns (t, y) at the end."""
     y = np.zeros(8)
     y[: len(y0)] = y0
@@ -384,7 +437,7 @@ def replay(b: Booster, t0: float, y0, commands: list[dict]):
         if abs(c["t"] - t) > 1e-9:
             raise ValueError(f"segments are not contiguous at t = {t} (next starts {c['t']})")
         if c["t_end"] > c["t"]:
-            sol = solve_ivp(lambda _t, yy, c=c: rhs(b, c["u"], c["fraction"], c["accel"], yy), (c["t"], c["t_end"]), y,
+            sol = solve_ivp(lambda _t, yy, c=c: rhs(b, c["u"], c["fraction"], c["accel"], yy, env), (c["t"], c["t_end"]), y,
                             method="DOP853", rtol=RTOL, atol=ATOL)
             if not sol.success:
                 raise RuntimeError(sol.message)
@@ -397,11 +450,14 @@ def replay(b: Booster, t0: float, y0, commands: list[dict]):
 
 def cpp_args(b: Booster, site: Site, tol: GateTolerance, t0: float, y0, config: Path = RECOVERY_FILE,
              commands: Path | None = None, no_abort: bool = False, start_phase: str | None = None,
-             overrides: dict | None = None) -> list[str]:
+             overrides: dict | None = None, env: Environment | None = None) -> list[str]:
     c = load_config(config)
     for (table, key), value in (overrides or {}).items():
         c[table][key] = value
-    li, gu, nu = c["limits"], c["guidance"], c["numerics"]
+    li, gu, nu, es = c["limits"], c["guidance"], c["numerics"], c["entry_steering"]
+    if env is None:
+        e = c["environment"]
+        env = Environment(e["density_scale"], e["wind_east_mps"], e["wind_north_mps"], e["wind_ceiling_m"])
     args = ["recover", "--t0", repr(t0), "--state", *map(repr, map(float, y0[:7])),
             "--booster", repr(b.dry), repr(b.isp_sl), repr(b.isp_vac), "--liftoff-thrust", repr(b.liftoff_rated_thrust),
             "--fractions", repr(b.boostback_fraction), repr(b.landing_fraction), repr(b.entry_fraction),
@@ -416,7 +472,13 @@ def cpp_args(b: Booster, site: Site, tol: GateTolerance, t0: float, y0, config: 
                                       gu["ignition_grid_s"], gu["abort_margin"], gu["dt_s"])),
             "--rtol", repr(nu["rtol"]), "--atol", repr(nu["atol"]),
             "--max-steps-per-second", repr(float(nu["max_steps_per_second"])),
-            "--boostback-vertical", str(int(gu["boostback_vertical"]))]
+            "--boostback-vertical", str(int(gu["boostback_vertical"])),
+            "--entry-steering", repr(es["tilt_max_deg"]), repr(es["miss_tolerance_m"]), repr(es["reserve_update_s"]),
+            "--environment", repr(env.density_scale), repr(env.wind_east), repr(env.wind_north), repr(env.wind_ceiling)]
+    if site.downrange:  # a given site (the dispersion cases fly to the NOMINAL site)
+        args += ["--downrange-site", repr(site.site_lat_deg), repr(site.site_lon_deg), repr(site.zone_e), repr(site.zone_n)]
+    elif c["downrange"]["uprange_m"] > 0:
+        args += ["--downrange", repr(c["downrange"]["uprange_m"])]
     if commands is not None:
         args += ["--commands", str(commands)]
     if no_abort:
@@ -450,6 +512,44 @@ def with_mass(y, mass: float) -> np.ndarray:
 
 
 __all__ = [n for n in dir() if not n.startswith("_")] + ["replace"]
+
+
+# --- P20-01: the downrange site (independent of the C++) ---------------------------------------
+
+@dataclass(frozen=True)
+class DownrangeSite:
+    site: Site
+    impact_t: float
+    impact_ecef: np.ndarray
+    pad_e: float
+    pad_n: float
+    track_azimuth_deg: float
+
+
+def downrange_site(b: Booster, base: Site, uprange: float, t: float, y) -> DownrangeSite:
+    """The natural (no-burn) impact of (t, y) in the NOMINAL atmosphere becomes the site; the
+    abort zone centre is `uprange` metres opposite the horizontal ground velocity at impact."""
+    if not uprange > 0:
+        raise ValueError("uprange must be > 0")
+    y8 = np.zeros(8)
+    y8[: len(y)] = y
+    ev = lambda _t, yy: height(yy[:3])  # noqa: E731
+    ev.terminal, ev.direction = True, -1
+    sol = solve_ivp(lambda _t, yy: rhs(b, (1, 0, 0), 0.0, 0.0, yy), (t, t + 2000.0), y8, method="DOP853",
+                    rtol=RTOL, atol=ATOL, events=ev)
+    if not sol.t_events[0].size:
+        raise ValueError("no natural impact within 2000 s")
+    ti, yi = sol.t_events[0][0], sol.y_events[0][0]
+    r_ecef = eci_to_ecef(yi[:3], ti)
+    lat, lon, _ = geodetic(r_ecef)
+    e, n, _ = enu_axes(lat, lon)
+    w = ground_velocity_ecef(yi, ti)
+    we, wn = w @ e, w @ n
+    wh = math.hypot(we, wn)
+    site = replace(base, site_lat_deg=math.degrees(lat), site_lon_deg=math.degrees(lon),
+                   zone_e=float(-uprange * we / wh), zone_n=float(-uprange * wn / wh))
+    enu = pad_enu(make_frames(base), r_ecef)
+    return DownrangeSite(site, float(ti), r_ecef, float(enu[0]), float(enu[1]), math.degrees(math.atan2(we, wn)))
 
 
 # --- Hypothetical test states ------------------------------------------------------------------

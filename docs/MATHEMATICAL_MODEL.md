@@ -3463,3 +3463,90 @@ The loft saves 18 to 37 t of boostback propellant when there is propellant to sp
 nothing with the actual reserve. **No case returns the booster**; with the nominal reserve the
 approved profile still ends ABORT_FAILED (397.7 km from the tower). The nominal-mission result is the
 same as horizontal-only.
+
+## 39. Phase 20: downrange booster recovery, 3-DoF (P20-01 to P20-05)
+
+Code: `recovery.hpp/.cpp` (`downrange_site`, `Environment`, the steered entry burn), `vtvl_orbit
+recover --downrange UPRANGE` or `--downrange-site LAT LON ZONE_E ZONE_N`; Python reference
+`python/vtvl/recovery.py` (`downrange_site`, `Environment`, `v_air`); studies
+`python/vtvl/recovery_dispersions.py` and `recovery_sweeps.py --downrange-only`; scenario
+`config/recovery/expansion_downrange.toml`, dispersions `config/recovery/downrange_dispersions.toml`.
+**HYPOTHETICAL, UNRESOLVED. The natural impact is a simulation target, not a real-world landing
+site. Reaching the approach gate is not capture.**
+
+### Site and frames (P20-01, P20-03)
+
+- Site: the natural impact of the separation state (no thrust, J2, USSA-1976, drag on v_rel, the
+  NOMINAL atmosphere: a dispersed case never moves the site), at geodetic height 0. Its geodetic
+  latitude and longitude define the site frame (local geodetic ENU), the gate (200 m above it) and
+  the keep-out (2 km from its vertical axis).
+- Abort zone: centre at the ellipsoid point below site-ENU (zone_e, zone_n) = -5000 m x (unit
+  horizontal ground velocity at the natural impact), i.e. 5 km uprange (P20-I1); radius 1 km. The
+  validation refuses a zone not wholly outside the keep-out (5 - 1 > 2 km here).
+- Misses (impact to target) are measured in the target's own horizontal plane (a target 874 km
+  away is not distorted by the pad's tangent plane; this also applies to the Phase 19 targets, a
+  sub-metre change there).
+- Current site (regression reference only): pad ENU (874.233 km E, 37.631 km N), 28.5443 deg N,
+  8.9698 deg E; natural impact 476.8 s after liftoff; ground track azimuth 92.6 deg.
+
+### Atmosphere as flown (P20-04)
+
+rho = density_scale x rho_USSA; v_rel = v - omega x r - w, where w = wind_east e_local +
+wind_north n_local below the ceiling (20 km) and zero above. The guidance predicts with the same
+atmosphere (no estimator, P20-I6), so dispersion results are optimistic for the guidance.
+
+### Entry burn (P20-02, P20-05)
+
+Engines first from separation (no boostback; the flight starts at the coast). At the 70 km entry
+interface, if the predicted flight exceeds the limits or misses the site by more than 50 m:
+thrust u = the retrograde direction (-v_rel) turned toward the impact-correction direction (the
+P19-14 upward-only Newton step) by at most 15 deg, rate-limited at 10 deg/s, every 0.1 s. Every 1 s
+the landing plan (P19-05) is solved from the current state ("if cut off now"): its propellant is
+the reserve. The burn stops:
+- COMPLETE: predicted peak q <= 60 kPa, peak heating <= 1 MW/m^2 and predicted miss <= 50 m;
+- INFEASIBLE: the reserve is reached first (the cut-off is located exactly at it, so the reserve
+  is never used), or the air-relative velocity turns upward (P20-05);
+- DEPLETED: the propellant runs out while no landing is feasible (no reserve to protect, P20-I5).
+INFEASIBLE / DEPLETED are reported as such and trigger the abort to the zone (P19-01). The report
+records the commanded and flown steering angles, the predicted miss and peaks at the start and the
+end, the propellant used and the reserve.
+
+### Results (Linux, gcc; the nominal separation state)
+
+**No downrange recovery reaches the approach gate.** The entry-interface phase gate predicts: the
+steered entry burn uses 79.6 t (ideal dv 1383 m/s) and reaches the 19.7 t landing reserve with the
+predicted peak q still 114.7 kPa (limit 60 kPa, the binding constraint) and the predicted miss
+904 m. The booster aborts; its impact is 485 m from the zone centre and its flown path never comes
+within 4.5 km of the site (keep-out 2 km), BUT it flies through **424 kPa** (7 x the limit) with no
+entry burn: ABORT_IN_ZONE, with "LIMITS EXCEEDED" in the reason. This is not a safe abort.
+
+| Case (aborts on; the nominal site) | Outcome | Entry predicted at the interface | Flown peak q |
+| --- | --- | --- | --- |
+| nominal | ABORT_IN_ZONE | reserve reached: peak q 114.7 kPa, miss 904 m | 424 kPa |
+| separation -20 m/s along track (shortfall) | ABORT_IN_ZONE | propellant ran out (no feasible landing to protect) | 435 kPa |
+| separation +20 m/s (overshoot) | ABORT_IN_ZONE | reserve reached: 114.2 kPa, miss 333 m | 394 kPa |
+| heating limit 0.2 MW/m^2 | ABORT_IN_ZONE | as nominal (heating is not binding) | 424 kPa |
+| tilt limit 5 deg | ABORT_IN_ZONE | propellant ran out | 424 kPa |
+| tilt limit 30 deg | ABORT_IN_ZONE | reserve reached: 114.8 kPa, miss 321 m | 424 kPa |
+| miss tolerance 500 m | ABORT_IN_ZONE | reserve reached: 117.6 kPa, miss 1235 m | 424 kPa |
+| miss tolerance 2000 m | ABORT_IN_ZONE | propellant ran out | 424 kPa |
+
+**Dispersion study** (100 cases, seed 20261126, the approved moderate set; all cases included):
+0 reached the gate; 100 aborted at the entry interface (93 predicted to reach the reserve first,
+7 predicted to run out with no feasible landing); 100 ended in the zone (4.50 to 4.73 km from the
+site) and **100 exceeded the q limit in flight** (354 to 554 kPa, median 417 kPa); none exceeded the
+heating limit (330 to 405 kW/m^2). 100 cases are a study, not a certification.
+
+**Finding:** with the 99.3 t reserve and the 30 % entry engines, the entry burn cannot bring the
+predicted peak dynamic pressure down to 60 kPa while keeping the landing reserve; the miss
+tolerance and the tilt limit are not the binding constraints.
+
+### Verification
+
+C++ `test_phase20_downrange.cpp` (5 tests: wind drift and ceiling, density, the site is its own
+natural impact and the zone is 5 km uprange, the site ignores a dispersed atmosphere, inconsistent
+geometry refused; Full_: the commanded tilt never exceeds 15 deg and an infeasible entry is reported).
+Python `test_downrange.py`: files, sampling (reproducible, bounded, positive, zero dispersion =
+nominal, wind convention), the Python site, the C++ site against the Python site (1e-7 deg), a
+flight in wind and denser air replayed by the Python dynamics (1e-4 m); FULL: the mission flight
+stops exactly at the landing reserve (1 kg), and a 3-case dispersion smoke run.

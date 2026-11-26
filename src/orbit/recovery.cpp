@@ -57,9 +57,27 @@ struct Atmo {
     double rho{0.0};
 };
 
-Atmo air(double h) {
+Atmo air(const Environment& e, double h) {
     const auto a = world::ussa1976_state(h, kUssaR0);
-    return {a.pressure_pa, a.density_kg_m3};
+    return {a.pressure_pa, a.density_kg_m3 * e.density_scale};
+}
+
+// Air-relative velocity (ECI): v - omega x r - wind; the wind is horizontal, along the local east
+// and north at the vehicle (taken in the ECI frame at the same longitude, which is the same
+// direction), and zero above the ceiling (P20-04).
+Vec3 v_air(const Environment& e, const Y& y) {
+    const Vec3 r = pos(y);
+    Vec3 w = vel(y) - omega_cross(r);
+    if (e.wind_east != 0.0 || e.wind_north != 0.0) {
+        const auto g = ecef_to_geodetic(r);  // latitude and height do not depend on the rotation
+        if (g.h < e.wind_ceiling) {
+            const Vec3 east{-std::sin(g.lon), std::cos(g.lon), 0.0};
+            const Vec3 up{std::cos(g.lat) * std::cos(g.lon), std::cos(g.lat) * std::sin(g.lon), std::sin(g.lat)};
+            const Vec3 north = cross(up, east);
+            w = w - east * e.wind_east - north * e.wind_north;
+        }
+    }
+    return w;
 }
 
 // Thrust [N] for a command at mass m and ambient pressure p (throttle law of recovery.hpp).
@@ -72,15 +90,15 @@ double thrust(const Booster& b, const Cmd& c, double m, double p) {
     return std::min(thr * f_av, b.max_accel_g * kG0 * m);  // P19-09: never above the limit
 }
 
-Y rhs(const Booster& b, const Cmd& c, const Y& y) {
+Y rhs(const Booster& b, const Environment& env, const Cmd& c, const Y& y) {
     const Vec3 r = pos(y);
     const Vec3 v = vel(y);
     const double m = y[6];
-    const Atmo a = air(height(y));
+    const Atmo a = air(env, height(y));
     const double f = thrust(b, c, m, a.p);
     Vec3 acc = gravity(r) + c.u * (f / m);
     if (a.rho > 0.0) {
-        const Vec3 vr = v - omega_cross(r);
+        const Vec3 vr = v_air(env, y);
         acc = acc + vr * (-0.5 * a.rho * norm(vr) * b.cd * b.area() / m);
     }
     const double isp = ascent::isp_at_pressure(b.isp_sl, b.isp_vac, a.p);
@@ -103,7 +121,7 @@ IntegrationResult<8> integrate(Ctx& c, const Cmd& cmd, double t0, const Y& y0, d
     io.rtol = c.o.rtol;
     io.atol = c.o.atol;
     io.max_steps = std::max(3L, static_cast<long>(std::ceil(c.o.max_steps_per_second * std::abs(t1 - t0))));
-    auto r = integrate_dop853<8>([&](double, const Y& y) { return rhs(c.b, cmd, y); }, t0, y0, t1, io);
+    auto r = integrate_dop853<8>([&](double, const Y& y) { return rhs(c.b, c.o.env, cmd, y); }, t0, y0, t1, io);
     c.steps += r.steps;
     if (!r.ok) throw std::runtime_error("recovery: integration failed (" + r.error + ") at t = " + std::to_string(t0));
     return r;
@@ -228,6 +246,11 @@ void Site::validate() const {
     need(pad_latitude_deg > -90.0 && pad_latitude_deg < 90.0, "pad latitude must be in (-90, 90)");
     need(catch_height > 0.0 && gate_height > catch_height, "need 0 < catch height < gate height");
     need(zone_radius > 0.0 && keepout_radius > 0.0, "zone and keep-out radii must be > 0");
+    need(std::isfinite(site_lat_deg) == std::isfinite(site_lon_deg), "give both site latitude and longitude, or neither");
+    need(!downrange() || (site_lat_deg > -90.0 && site_lat_deg < 90.0), "site latitude must be in (-90, 90)");
+    // The geometry must be consistent: the zone wholly outside the keep-out.
+    need(std::hypot(zone_e - (downrange() ? 0.0 : tower_e), zone_n - (downrange() ? 0.0 : tower_n)) - zone_radius > keepout_radius,
+         "the abort zone must lie wholly outside the keep-out");
 }
 
 const char* to_string(Phase p) {
@@ -276,11 +299,18 @@ Frames make_frames(const Site& s) {
         e = {-std::sin(g.lon), std::cos(g.lon), 0.0};
         n = cross(u, e);
     };
-    const Geodetic tg = ground_below(s.tower_e, s.tower_n);
+    const Geodetic tg = s.downrange() ? Geodetic{s.site_lat_deg * kDeg, s.site_lon_deg * kDeg, 0.0}
+                                      : ground_below(s.tower_e, s.tower_n);
     f.tower = geodetic_to_ecef(tg);
     axes(tg, f.te, f.tn, f.tu);
     f.gate = geodetic_to_ecef({tg.lat, tg.lon, s.gate_height});
-    const Geodetic zg = ground_below(s.zone_e, s.zone_n);
+    // Launch-site mode: the zone is below pad ENU (zone_e, zone_n). Downrange (P20-03): below the
+    // SITE's local ENU offset (zone_e, zone_n).
+    const Geodetic zg = s.downrange() ? [&] {
+        const auto g = ecef_to_geodetic(f.tower + f.te * s.zone_e + f.tn * s.zone_n);
+        return Geodetic{g.lat, g.lon, 0.0};
+    }()
+                                      : ground_below(s.zone_e, s.zone_n);
     f.zone = geodetic_to_ecef(zg);
     Vec3 zu;
     axes(zg, f.ze, f.zn, zu);
@@ -305,8 +335,8 @@ Impact predict(Ctx& c, double t, Y y) {
         // there is no air (the integrator's accuracy does not depend on the step).
         const double tn = t + (height(y) > 100e3 ? 5.0 : 0.5);
         const Advance a = advance(c, coast, t, y, tn);
-        const Atmo at = air(std::max(0.0, height(a.y)));
-        const double vr = norm(vel(a.y) - omega_cross(pos(a.y)));
+        const Atmo at = air(c.o.env, std::max(0.0, height(a.y)));
+        const double vr = norm(v_air(c.o.env, a.y));
         imp.peak_q = std::max(imp.peak_q, 0.5 * at.rho * vr * vr);
         imp.peak_heat = std::max(imp.peak_heat, heat(c.b, at.rho, vr));
         imp.min_tower_distance = std::min(imp.min_tower_distance, tower_axis_distance(c.fr, ecef_of(y, t), ecef_of(a.y, a.t)));
@@ -338,11 +368,26 @@ struct Aim {
     Impact impact;
 };
 
-Aim aim_impact(Ctx& c, double t, const Y& y, double te, double tn) {
+// An impact target: a ground point (ECEF) and its local horizontal axes; misses are measured in
+// that plane (so a distant downrange site is not distorted by the pad's tangent plane).
+struct Target {
+    Vec3 p;
+    Vec3 e;
+    Vec3 n;
+};
+Target tower_target(const Frames& f) { return {f.tower, f.te, f.tn}; }
+Target zone_target(const Frames& f) { return {f.zone, f.ze, f.zn}; }
+std::pair<double, double> miss_en(const Target& tg, const Vec3& impact_ecef) {
+    const Vec3 d = impact_ecef - tg.p;
+    return {dot(d, tg.e), dot(d, tg.n)};
+}
+
+Aim aim_impact(Ctx& c, double t, const Y& y, const Target& tg) {
     Aim a;
     a.impact = predict(c, t, y);
     if (!a.impact.found) return a;
-    a.error = std::hypot(a.impact.pad_e - te, a.impact.pad_n - tn);
+    const auto [m0e, m0n] = miss_en(tg, a.impact.ecef);
+    a.error = std::hypot(m0e, m0n);
     const Vec3 r_ecef = ecef_of(y, t);
     const auto g = ecef_to_geodetic(r_ecef);
     const Vec3 up_ecef{std::cos(g.lat) * std::cos(g.lon), std::cos(g.lat) * std::sin(g.lon), std::sin(g.lat)};
@@ -359,11 +404,12 @@ Aim aim_impact(Ctx& c, double t, const Y& y, double te, double tn) {
         yp[5] += dirs[kk].z;
         const Impact ip = predict(c, t, yp);
         if (!ip.found) return a;
-        jac[0][kk] = ip.pad_e - a.impact.pad_e;
-        jac[1][kk] = ip.pad_n - a.impact.pad_n;
+        const auto [me, mn] = miss_en(tg, ip.ecef);
+        jac[0][kk] = me - m0e;
+        jac[1][kk] = mn - m0n;
     }
-    const double ex = te - a.impact.pad_e;
-    const double ey = tn - a.impact.pad_n;
+    const double ex = -m0e;
+    const double ey = -m0n;
     // Minimum-norm solution of J dv = err over the first n directions: dv = J^T (J J^T)^-1 err
     // (for n = 2 this is the plain inverse).
     const auto solve = [&](int n, bool& ok) {
@@ -397,9 +443,11 @@ Aim aim_impact(Ctx& c, double t, const Y& y, double te, double tn) {
     return a;
 }
 
-double impact_error(Ctx& c, double t, const Y& y, double te, double tn) {
+double impact_error(Ctx& c, double t, const Y& y, const Target& tg) {
     const Impact i = predict(c, t, y);
-    return i.found ? std::hypot(i.pad_e - te, i.pad_n - tn) : kInf;
+    if (!i.found) return kInf;
+    const auto [me, mn] = miss_en(tg, i.ecef);
+    return std::hypot(me, mn);
 }
 
 struct Flight {
@@ -425,8 +473,8 @@ Advance seg(Ctx& c, Flight& fl, Phase ph, const Cmd& cmd, double t1) {
     fl.min_tower = std::min(fl.min_tower, tower_axis_distance(c.fr, ecef_of(fl.y, fl.t), ecef_of(a.y, a.t)));
     fl.t = a.t;
     fl.y = a.y;
-    const Atmo at = air(std::max(0.0, height(a.y)));
-    const double vr = norm(vel(a.y) - omega_cross(pos(a.y)));
+    const Atmo at = air(c.o.env, std::max(0.0, height(a.y)));
+    const double vr = norm(v_air(c.o.env, a.y));
     fl.peak_q = std::max(fl.peak_q, 0.5 * at.rho * vr * vr);
     fl.peak_heat = std::max(fl.peak_heat, heat(c.b, at.rho, vr));
     return a;
@@ -436,8 +484,8 @@ void add_burn(Flight& fl, const char* name, double t0, const Y& y0) {
     fl.r.burns.push_back({name, t0, fl.t, y0[6] - fl.y[6], fl.y[7] - y0[7]});
 }
 
-Vec3 retrograde_eci(const Y& y) {
-    const Vec3 vr = vel(y) - omega_cross(pos(y));
+Vec3 retrograde_eci(const Environment& e, const Y& y) {
+    const Vec3 vr = v_air(e, y);
     return normalized(vr * -1.0);
 }
 
@@ -477,7 +525,7 @@ std::vector<GateCheck> gate_checks(Ctx& c, double t, const Y& y) {
 LandingRun fly_landing(Ctx& c, Flight* fl, double t_ig, const Y& y_ig, const Vec3& u_ig) {
     LandingRun lr;
     const double m0 = y_ig[6];
-    const Atmo a0 = air(std::max(0.0, height(y_ig)));
+    const Atmo a0 = air(c.o.env, std::max(0.0, height(y_ig)));
     const double f_full = c.b.mdot(c.b.landing_fraction) * kG0 * ascent::isp_at_pressure(c.b.isp_sl, c.b.isp_vac, a0.p);
     const double g_loc = norm(gravity(pos(y_ig)));
     lr.tw_full = f_full / (m0 * g_loc);
@@ -578,7 +626,7 @@ Plan plan_landing(Ctx& c, double t0, const Y& y0, const Vec3& u0) {
     double closest_score = -kInf;
     for (int i = 0; i < 4000; ++i) {
         if (height(y) < c.site.gate_height) break;
-        const Vec3 u = retrograde_eci(y);
+        const Vec3 u = retrograde_eci(c.o.env, y);
         (void)u0;
         LandingRun lr = fly_landing(c, nullptr, t, y, u);
         pl.tw_full = lr.tw_full;
@@ -674,9 +722,7 @@ void abort_to_zone(Ctx& c, Flight& fl, Phase at, const std::string& why) {
     fl.r.abort_phase = at;
     fl.r.abort_time = fl.t;
     fl.r.abort_state = fl.y;
-    const Vec3 zpad = pad_enu(c.fr, c.fr.zone);
-    const double target_e = zpad.x;
-    const double target_n = zpad.y;
+    const Target ztg = zone_target(c.fr);
     const double accept = c.g.abort_margin * c.site.zone_radius;
     // The keep-out applies to the abort trajectory (from the decision on): track it separately
     // from the flight before (which, flying to the tower, approaches it by design).
@@ -696,7 +742,7 @@ void abort_to_zone(Ctx& c, Flight& fl, Phase at, const std::string& why) {
         Y y_burn{};
         double prev = predicted.zone_distance;
         for (int i = 0; i < 100000; ++i) {
-            const Aim aim = aim_impact(c, fl.t, fl.y, target_e, target_n);
+            const Aim aim = aim_impact(c, fl.t, fl.y, ztg);
             if (!aim.impact.found || norm(aim.u) < 0.5) break;
             const double zd = aim.impact.zone_distance;
             if (zd <= accept || (burning && zd > prev)) break;
@@ -726,7 +772,7 @@ void abort_to_zone(Ctx& c, Flight& fl, Phase at, const std::string& why) {
     }
     // Ballistic to the ground, engines first.
     const double pred_min_tower = predicted.min_tower_distance;
-    coast_until(c, fl, Phase::AbortCoast, [](const Y& y) { return retrograde_eci(y); }, nullptr);
+    coast_until(c, fl, Phase::AbortCoast, [&c](const Y& y) { return retrograde_eci(c.o.env, y); }, nullptr);
     finish_impact(c, fl);
     const double min_tower = abort_min();
     fl.r.impact.min_tower_distance = min_tower;
@@ -741,6 +787,12 @@ void abort_to_zone(Ctx& c, Flight& fl, Phase at, const std::string& why) {
                   predicted.zone_distance, fl.r.impact.zone_distance, c.site.zone_radius, pred_min_tower, min_tower,
                   c.site.keepout_radius);
     fl.r.reason += msg;
+    // An abort in the zone is not a safe abort: say when the flight exceeded its load limits.
+    if (fl.peak_q > c.lim.q_limit || fl.peak_heat > c.lim.heat_limit) {
+        std::snprintf(msg, sizeof msg, "; LIMITS EXCEEDED in flight: peak q %.0f Pa (limit %.0f), peak heating %.3g W/m^2 (limit %.3g)",
+                      fl.peak_q, c.lim.q_limit, fl.peak_heat, c.lim.heat_limit);
+        fl.r.reason += msg;
+    }
 }
 
 Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool allow_abort, bool keep) {
@@ -771,11 +823,11 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
         return done();
     };
     const auto fall = [&](const std::string& why) {
-        coast_until(c, fl, Phase::Coast, [](const Y& y) { return retrograde_eci(y); }, nullptr);
+        coast_until(c, fl, Phase::Coast, [&c](const Y& y) { return retrograde_eci(c.o.env, y); }, nullptr);
         finish_impact(c, fl);
         return why;
     };
-    const Vec3 tower_pad = pad_enu(c.fr, c.fr.tower);
+    const Target ttg = tower_target(c.fr);
     Phase ph = start;
 
     // Phase gate at separation (P19-01): is the whole guided return feasible from here?
@@ -792,7 +844,7 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
         Y y_burn{};
         double prev = kInf;
         for (int i = 0; i < 100000; ++i) {
-            const Aim aim = aim_impact(c, fl.t, fl.y, tower_pad.x, tower_pad.y);
+            const Aim aim = aim_impact(c, fl.t, fl.y, ttg);
             if (!aim.impact.found || norm(aim.u) < 0.5) {
                 fl.r.outcome = Outcome::GroundImpact;
                 fl.r.reason = "boostback: no impact prediction";
@@ -813,7 +865,7 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
             // Refine the cutoff inside the step when the error would pass its minimum (golden section).
             if (burning) {
                 const Advance a = advance(c, cmd, fl.t, fl.y, fl.t + c.g.dt);
-                const double e_end = a.ground ? kInf : impact_error(c, a.t, a.y, tower_pad.x, tower_pad.y);
+                const double e_end = a.ground ? kInf : impact_error(c, a.t, a.y, ttg);
                 if (!a.depleted && !a.ground && e_end > c.g.boostback_tolerance && e_end <= prev) {
                     seg(c, fl, Phase::Boostback, cmd, fl.t + c.g.dt);
                     continue;
@@ -825,7 +877,7 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
                     double hi = fl.t + c.g.dt;
                     const auto err_at = [&](double tt) {
                         const Y yy = integrate(c, cmd, fl.t, fl.y, tt).y;
-                        return impact_error(c, tt, yy, tower_pad.x, tower_pad.y);
+                        return impact_error(c, tt, yy, ttg);
                     };
                     double x1 = hi - gr * (hi - lo);
                     double x2 = lo + gr * (hi - lo);
@@ -889,7 +941,7 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
 
     // B1c: coast, engines first, to the entry interface.
     if (ph == Phase::Coast) {
-        const bool at_ei = coast_until(c, fl, Phase::Coast, [](const Y& y) { return retrograde_eci(y); },
+        const bool at_ei = coast_until(c, fl, Phase::Coast, [&c](const Y& y) { return retrograde_eci(c.o.env, y); },
                                        [&](double, const Y& y) {
                                            const double vr_up = dot(vel(y) - omega_cross(pos(y)), normalized(pos(y)));
                                            return height(y) <= c.lim.entry_interface && vr_up < 0.0;
@@ -907,42 +959,129 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
         }
     }
 
-    // B2a: entry burn if the predicted peaks exceed the limits (P19-02).
+    // B2a: entry burn (P19-02 retrograde; P20-02 steered with the landing reserve protected).
     if (ph == Phase::EntryBurn) {
+        EntryReport& er = fl.r.entry;
+        const bool steer = c.g.entry_tilt_max_deg > 0.0;
         const auto over = [&](const Impact& i) { return i.peak_q > c.lim.q_limit || i.peak_heat > c.lim.heat_limit; };
+        const auto miss_of = [&](const Impact& i) {
+            if (!i.found) return kInf;
+            const auto [me, mn] = miss_en(ttg, i.ecef);
+            return std::hypot(me, mn);
+        };
+        const auto objectives_met = [&](const Impact& i) {
+            return i.found && !over(i) && (!steer || miss_of(i) <= c.g.entry_miss_tolerance);
+        };
         Impact pr = predict(c, fl.t, fl.y);
-        if (over(pr)) {
+        er.t_start = fl.t;
+        er.miss_start = miss_of(pr);
+        const double m_start = fl.y[6];
+        const auto close_report = [&](const char* status, const std::string& why) {
+            er.status = status;
+            er.reason = why;
+            er.t_end = fl.t;
+            er.miss_end = miss_of(pr);
+            er.peak_q_end = pr.peak_q;
+            er.peak_heat_end = pr.peak_heat;
+            er.propellant_used = m_start - fl.y[6];
+        };
+        if (objectives_met(pr)) {
+            close_report("NOT_NEEDED", "");
+        } else {
             bool burning = false;
             double t_burn = 0.0;
             Y y_burn{};
-            for (int i = 0; i < 100000 && over(pr); ++i) {
-                const Vec3 want = retrograde_eci(fl.y);
+            double reserve = kInf;      // landing reserve [kg]; inf until computed / while infeasible
+            bool land_ok = false;
+            double next_reserve = fl.t;
+            std::string stop;           // "" while burning
+            for (int i = 0; i < 100000; ++i) {
+                if (steer && fl.t >= next_reserve - 1e-12) {  // P20-02: every reserve_update seconds
+                    const Plan pl = plan_landing(c, fl.t, fl.y, fl.u);
+                    land_ok = pl.feasible;
+                    reserve = land_ok ? pl.best.propellant_used : kInf;
+                    next_reserve = fl.t + c.g.reserve_update;
+                }
+                const Vec3 retro = retrograde_eci(c.o.env, fl.y);
+                Vec3 want = retro;
+                if (steer && miss_of(pr) > c.g.entry_miss_tolerance) {
+                    const Aim aim = aim_impact(c, fl.t, fl.y, ttg);
+                    if (aim.impact.found && norm(aim.u) > 0.5) want = turn(retro, aim.u, c.g.entry_tilt_max_deg * kDeg);
+                }
+                // P20-05 (proposed): a retrograde burn that has turned the air-relative velocity upward
+                // cannot lower the predicted peaks any more (the booster climbs and falls again).
+                if (burning && steer && dot(v_air(c.o.env, fl.y), normalized(pos(fl.y))) > 0.0) {
+                    stop = "REVERSED";
+                    break;
+                }
+                if (burning) er.max_tilt_cmd_deg = std::max(er.max_tilt_cmd_deg, angle(want, retro) / kDeg);
                 fl.u = turn(fl.u, want, max_turn(c));
                 if (!burning && angle(fl.u, want) <= c.g.flip_tolerance_deg * kDeg) {
                     burning = true;
                     t_burn = fl.t;
                     y_burn = fl.y;
                 }
+                if (burning) er.max_tilt_deg = std::max(er.max_tilt_deg, angle(fl.u, retro) / kDeg);
                 Cmd cmd;
                 cmd.u = fl.u;
                 cmd.fraction = burning ? c.b.entry_fraction : 0.0;
-                const Advance a = seg(c, fl, Phase::EntryBurn, cmd, fl.t + c.g.dt);
+                double t_next = fl.t + c.g.dt;
+                bool at_reserve = false;
+                if (burning && steer && land_ok) {
+                    const double floor_m = c.b.dry + reserve;
+                    if (fl.y[6] <= floor_m + 1e-9) {
+                        stop = "INFEASIBLE";
+                        break;
+                    }
+                    const Y y1 = integrate(c, cmd, fl.t, fl.y, t_next).y;
+                    if (y1[6] < floor_m) {  // never into the reserve: stop exactly at it
+                        t_next = locate(c, cmd, fl.t, fl.y, t_next, y1, [floor_m](const Y& q) { return q[6] - floor_m; }).first;
+                        at_reserve = true;
+                    }
+                }
+                const Advance a = seg(c, fl, Phase::EntryBurn, cmd, t_next);
                 if (a.ground) {
+                    if (burning) add_burn(fl, "entry", t_burn, y_burn);
                     finish_impact(c, fl);
+                    close_report("GROUND", "reached the ground during the entry burn");
                     fl.r.outcome = Outcome::GroundImpact;
                     fl.r.reason = "reached the ground during the entry burn";
                     return done();
                 }
                 if (a.depleted) {
                     add_burn(fl, "entry", t_burn, y_burn);
+                    pr = predict(c, fl.t, fl.y);
+                    close_report("DEPLETED", "propellant ran out during the entry burn");
                     fall("propellant ran out during the entry burn");
                     fl.r.outcome = Outcome::PropellantDepleted;
                     fl.r.reason = "propellant ran out during the entry burn";
                     return done();
                 }
                 pr = predict(c, fl.t, fl.y);
+                if (objectives_met(pr)) {
+                    stop = "COMPLETE";
+                    break;
+                }
+                if (at_reserve) {
+                    stop = "INFEASIBLE";
+                    break;
+                }
             }
             if (burning) add_burn(fl, "entry", t_burn, y_burn);
+            er.reserve_end = steer && land_ok ? reserve : std::numeric_limits<double>::quiet_NaN();
+            er.landing_feasible_end = land_ok;
+            if (stop == "INFEASIBLE" || stop == "REVERSED") {
+                char msg[360];
+                std::snprintf(msg, sizeof msg,
+                              "%s before the entry objectives: predicted miss %.0f m (tolerance %.0f m), peak q %.0f Pa "
+                              "(limit %.0f), peak heating %.3g W/m^2 (limit %.3g)",
+                              stop == "REVERSED" ? "the burn turned the air-relative velocity upward"
+                                                 : ("landing reserve (" + std::to_string(static_cast<long>(reserve)) + " kg) reached").c_str(),
+                              miss_of(pr), c.g.entry_miss_tolerance, pr.peak_q, c.lim.q_limit, pr.peak_heat, c.lim.heat_limit);
+                close_report("INFEASIBLE", msg);
+                return abort_or_stop(Phase::EntryBurn, std::string("entry burn infeasible: ") + msg, Outcome::GateMissed);
+            }
+            close_report(stop.empty() ? "COMPLETE" : stop.c_str(), "");
         }
         ph = Phase::Descent;
     }
@@ -952,7 +1091,7 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
         const Plan pl = plan_landing(c, fl.t, fl.y, fl.u);
         fl.r.min_landing_tw = pl.tw_full;
         if (!pl.feasible) return abort_or_stop(Phase::Descent, "landing ignition: " + pl.why, Outcome::GateMissed);
-        const bool reached = coast_until(c, fl, Phase::Descent, [](const Y& y) { return retrograde_eci(y); },
+        const bool reached = coast_until(c, fl, Phase::Descent, [&c](const Y& y) { return retrograde_eci(c.o.env, y); },
                                          [&](double t, const Y&) { return t >= pl.t_ig - 1e-9; });
         if (!reached) {
             finish_impact(c, fl);
@@ -995,6 +1134,65 @@ Impact predict_impact(const Booster& b, const Site& site, const Options& o, doub
     const Guidance g;
     Ctx c{b, site, tol, lim, g, o, make_frames(site), 0};
     return predict(c, t, y);
+}
+
+DownrangeSite downrange_site(const Booster& b, const Site& base, double uprange, const Options& o, double t,
+                             const Y& y) {
+    b.validate();
+    if (!(uprange > 0.0)) throw std::invalid_argument("recovery: the uprange distance must be > 0");
+    Options nominal = o;
+    nominal.env = Environment{};  // the site comes from the nominal atmosphere, never a dispersed one
+    Site s = base;
+    s.site_lat_deg = std::numeric_limits<double>::quiet_NaN();
+    s.site_lon_deg = std::numeric_limits<double>::quiet_NaN();
+    s.zone_e = s.tower_e + base.keepout_radius + base.zone_radius + 1.0;  // any valid launch-site geometry for the prediction
+    s.zone_n = s.tower_n;
+    const GateTolerance tol;
+    const Limits lim;
+    const Guidance g;
+    Ctx c{b, s, tol, lim, g, nominal, make_frames(s), 0};
+    DownrangeSite out;
+    // The impact and the ground velocity there, from one ballistic flight.
+    Impact imp;
+    Y yi{};
+    {
+        const Cmd coast{};
+        double tt = t;
+        Y yy = y;
+        bool hit = false;
+        while (tt < t + 2000.0) {
+            const Advance a = advance(c, coast, tt, yy, tt + (height(yy) > 100e3 ? 5.0 : 0.5));
+            tt = a.t;
+            yy = a.y;
+            if (a.ground) {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit) throw std::runtime_error("recovery: no natural impact within 2000 s of separation");
+        imp = predict(c, t, y);
+        yi = yy;
+        imp.t = tt;
+    }
+    const auto gi = ecef_to_geodetic(ecef_of(yi, imp.t));
+    out.natural = imp;
+    const Vec3 up{std::cos(gi.lat) * std::cos(gi.lon), std::cos(gi.lat) * std::sin(gi.lon), std::sin(gi.lat)};
+    const Vec3 east{-std::sin(gi.lon), std::cos(gi.lon), 0.0};
+    const Vec3 north = cross(up, east);
+    const Vec3 w = ground_vel_ecef(yi, imp.t);
+    const double we = dot(w, east);
+    const double wn = dot(w, north);
+    const double wh = std::hypot(we, wn);
+    if (wh < 1e-6) throw std::runtime_error("recovery: no horizontal ground velocity at the natural impact (uprange undefined)");
+    out.track_azimuth_deg = std::atan2(we, wn) / kDeg;
+    Site d = base;
+    d.site_lat_deg = gi.lat / kDeg;
+    d.site_lon_deg = gi.lon / kDeg;
+    d.zone_e = -uprange * we / wh;  // P20-03: uprange, opposite the ground velocity at impact
+    d.zone_n = -uprange * wn / wh;
+    d.validate();
+    out.site = d;
+    return out;
 }
 
 Result fly_return(const Booster& b, const Site& site, const GateTolerance& tol, const Limits& lim, const Guidance& g,

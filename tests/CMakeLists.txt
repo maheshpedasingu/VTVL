@@ -33,6 +33,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phase18_ascent.cpp
   unit/test_phase18c_config.cpp
   unit/test_phase19_recovery.cpp
+  unit/test_phase20_downrange.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

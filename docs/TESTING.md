@@ -109,6 +109,10 @@ Each still runs in every full run and in CI.
 - `test_recovery::test_full_*` (Phase 19): the mission-scale return from the ascent's separation
   state and its replay, the boostback prediction cross-check, the descent and zone sweeps (about
   1 minute).
+- `test_downrange::test_full_*` (Phase 20): the mission-scale downrange flight and a 3-case
+  dispersion smoke run (about 3 minutes). The 100-case study is a separate command
+  (`python -m vtvl.recovery_dispersions --out DIR --exe PATH`, about 75 minutes on 2 cores);
+  its output is generated, do not commit it.
 
 **Every requirement keeps a fast check.**
 - C++: the nominal guided entry, the corridor, the free-return design and the solved ascent stay

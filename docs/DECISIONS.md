@@ -920,3 +920,46 @@ local up component >= 0), as the default; horizontal-only stays available for co
 reserve the loft never engages (same as horizontal-only, 397.7 km short, ABORT_FAILED); with extra
 propellant it saves 18 to 37 t of boostback propellant, but no case returns the booster (the entry
 burn runs dry). **P19-12 is now due:** choose the next recovery profile.
+
+## 2026-11-26 - P19-12 decided: downrange recovery (Phase 20); P20-01 to P20-04 approved
+
+**P19-12 Approved:** the next recovery profile is a downrange landing with no boostback.
+
+All values below are hypothetical, **UNRESOLVED** simulation assumptions, not real-world safety
+limits. The natural impact is a simulation target, not a suitable real-world landing site, until
+terrain, maritime safety and recovery-site constraints are modelled.
+
+- **P20-01 Approved (site):** the recovery site is the computed ballistic (no-burn) impact of the
+  nominal booster separation state, with the documented gravity (J2) and drag model and the NOMINAL
+  atmosphere; expressed in pad ENU; recomputed whenever the ascent or the separation state changes
+  (never stored). The current value (about 874 km downrange, 38 km north) is a regression reference
+  only. Report the distance between the natural impact and the actual end point. Validated
+  independently in Python.
+- **P20-02 Approved (entry-burn-only steering):** no boostback or divert burn. Thrust retrograde to
+  the air-relative velocity, tilted toward the impact correction (the P19-14 Newton step) by at most
+  15 deg. The burn ends successfully only when the predicted peak q and heating are within their
+  limits AND the predicted miss is <= 50 m. The landing reserve and feasibility are recomputed every
+  1 s from the current state; the reserve is never used; reaching it first is reported INFEASIBLE.
+  The landing burn (ZEM/ZEV, P19-05) stays a separate phase. 15 deg and 50 m are configurable,
+  not validated, and swept.
+- **P20-03 Approved (rules):** the S-08 gate (catch point 100 m, gate 200 m above the ellipsoid
+  ground reference; 5 m, +-5 m, 2 m/s, 0 +- 5 m/s), abort zone radius 1 km centred 5 km **uprange**
+  of the site, keep-out 2 km around the site; recomputed with the site; checked for consistency
+  (zone wholly outside the keep-out); predicted and actual impacts and the whole predicted and flown
+  abort trajectories evaluated; an abort in the zone is not declared safe on its impact point alone.
+- **P20-04 Approved (dispersions):** separation position 100 m and velocity 1 m/s (1 sigma per ECI
+  axis), density and Cd 10 % (relative, 1 sigma), wind 10 m/s from a random direction below 20 km,
+  100 cases, a fixed recorded seed (config/recovery/downrange_dispersions.toml).
+
+**Interpretations made in implementing (Proposed; for review):**
+
+| ID | Proposed |
+| --- | --- |
+| P20-I1 | "Uprange" = opposite the horizontal ground velocity at the natural impact (in the site's local ENU) |
+| P20-I2 | Wind: fixed 10 m/s speed (not a sampled speed), direction uniform; "from" azimuth convention |
+| P20-I3 | Density and Cd scale = 1 + sigma z, z ~ N(0, 1) clipped at +-3 sigma (positive); all parameters independent |
+| P20-I4 | Sampling is done in Python (the recorded seed); the C++ flies each case; the dispersion cases fly to the NOMINAL site |
+| P20-I5 | While the landing is predicted infeasible from the current state, no reserve exists to protect; the entry burn continues and the later landing plan decides |
+| P20-I6 | The guidance predicts with the same (dispersed) atmosphere as the truth (no estimator): the dispersion results are optimistic for the guidance |
+| P20-05 | The steered entry burn stops (INFEASIBLE) if the air-relative velocity turns upward: a retrograde burn that has reversed the descent cannot lower the predicted peaks (seen on slow synthetic entries) |
+| P20-06 | The site validation now also requires the launch-site zone to lie wholly outside the keep-out; the Phase 19 zone-sweep case (2500, 0) violated it and was replaced by (3500, 0) |

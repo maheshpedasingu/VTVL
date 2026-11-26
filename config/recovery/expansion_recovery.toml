@@ -52,6 +52,20 @@ abort_margin = 0.5                  # of the zone radius
 dt_s = 0.1                          # guidance update
 boostback_vertical = 1              # P19-11/P19-14 (approved): 1 upward-only loft, 0 horizontal only
 
+[entry_steering]                    # P20-02 (approved, UNRESOLVED); 0 tilt: the P19-02 retrograde burn
+tilt_max_deg = 0.0
+miss_tolerance_m = 50.0
+reserve_update_s = 1.0
+
+[environment]                       # P20-04: the atmosphere as flown; nominal here
+density_scale = 1.0
+wind_east_mps = 0.0
+wind_north_mps = 0.0
+wind_ceiling_m = 20000.0
+
+[downrange]                         # P20-01/P20-03: 0 = return to the launch site (this file)
+uprange_m = 0.0
+
 [numerics]
 rtol = 1e-9
 atol = 1e-6
