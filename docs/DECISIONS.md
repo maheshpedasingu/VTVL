@@ -963,3 +963,23 @@ terrain, maritime safety and recovery-site constraints are modelled.
 | P20-I6 | The guidance predicts with the same (dispersed) atmosphere as the truth (no estimator): the dispersion results are optimistic for the guidance |
 | P20-05 | The steered entry burn stops (INFEASIBLE) if the air-relative velocity turns upward: a retrograde burn that has reversed the descent cannot lower the predicted peaks (seen on slow synthetic entries) |
 | P20-06 | The site validation now also requires the launch-site zone to lie wholly outside the keep-out; the Phase 19 zone-sweep case (2500, 0) violated it and was replaced by (3500, 0) |
+
+## 2026-11-26 - Phase 20 items reviewed; P21 trade study approved
+
+- **Approved:** P20-I1 to P20-I5, P20-05 and P20-06 as implemented (values still UNRESOLVED).
+- **P20-I6 flagged (stays Proposed):** the guidance predicting with the true dispersed atmosphere is
+  optimistic; to be revisited in a later navigation/estimator phase. Dispersion results stay
+  labelled optimistic for the guidance.
+- **P21 Approved:** the recovery trade study (docs/specs/P21_RECOVERY_TRADE_STUDY.md), analysis
+  only; no model, baseline or approved value changes.
+
+## 2026-11-26 - P21 trade study results; P21-01 proposed
+
+Results in MATHEMATICAL_MODEL section 40. The first run (bisection) was invalid and was not used;
+the scan found no feasible case for propellant 99.3 to 500 t, q limits 60 to 120 kPa and entry
+fractions 0.3 to 0.7. Above 150 t the binding failure is the impact miss (9 to 39 km), caused by the
+site being the no-burn natural impact; the q limit binds only at the 99.3 t reserve.
+
+| ID | Proposed |
+| --- | --- |
+| P21-01 | Redefine the downrange site (superseding P20-01's no-burn natural impact) as the impact of the nominal guided trajectory: a retrograde entry burn that stops when the predicted peaks are within the limits, then the descent, all computed (never stored); then re-run the Phase 20 nominal case, the dispersions and the P21 grid |

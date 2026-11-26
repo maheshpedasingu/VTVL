@@ -3550,3 +3550,43 @@ Python `test_downrange.py`: files, sampling (reproducible, bounded, positive, ze
 nominal, wind convention), the Python site, the C++ site against the Python site (1e-7 deg), a
 flight in wind and denser air replayed by the Python dynamics (1e-4 m); FULL: the mission flight
 stops exactly at the landing reserve (1 kg), and a 3-case dispersion smoke run.
+
+## 40. P21: recovery trade study (analysis only)
+
+Spec: docs/specs/P21_RECOVERY_TRADE_STUDY.md (approved 2026-11-26). Driver
+`python -m vtvl.recovery_trade`. **ANALYSIS, HYPOTHETICAL: the ascent is NOT re-flown; results bound
+the need and are not a design; the guidance is the approved P19/P20 guidance, not an optimum.**
+Feasible = with aborts off, the entry burn COMPLETE (or not needed) and GATE_REACHED.
+
+Method note: the first run used bisection from a 700 t upper end and was invalid (feasibility is not
+monotone: at 700 t the entry completed but the booster was too heavy for the landing thrust, T/W
+0.78). It was replaced by a scan of 99.3, 150, 200, 250, 300, 350, 400 and 500 t.
+
+### T1: propellant at separation x q limit (60, 80, 100, 120 kPa) x entry fraction (0.3, 0.5, 0.7)
+
+**No feasible case on the grid** (96 flights). The failure modes, identical for all four q limits:
+
+| Propellant | What fails | Predicted at the end of the entry burn |
+| --- | --- | --- |
+| 99.3 t (reserve) | the landing reserve is reached | peak q 115 kPa, miss 0.9 km |
+| 150, 200 t | propellant runs out (no feasible landing to protect) | q 37 to 43 kPa, miss 14 to 35 km |
+| 250 to 500 t | the burn turns the air-relative velocity upward (P20-05) | q 40 to 67 kPa, miss 9 to 39 km |
+
+- From 150 t upward the entry burn meets 60 kPa (or nearly): **q is not the binding limit there; the
+  miss is.** A retrograde entry burn shortens the range by tens of kilometres; the 15 deg steering
+  tilt cannot win it back.
+- 0.5 and 0.7 give identical flights: both are held at the 4 g cap (P19-09).
+- The q limit only binds at the 99.3 t reserve, where the miss is small.
+
+### T2: slower separation (99.3 t, 60 kPa, 30 %), the nominal site held
+
+-100 to -500 m/s along the track: all PROPELLANT_DEPLETED, peak q 58 to 65 kPa, miss 37 to 177 km
+(the slower booster falls short of the fixed site).
+
+### Finding
+
+With entry-burn-only steering, the cause of infeasibility is **the site definition (P20-01: the
+no-burn natural impact)**, not the propellant or the q limit: every entry burn that reduces the
+dynamic pressure moves the impact tens of kilometres uprange of that site. A site at the impact of
+the nominal *burned* trajectory (where a real recovery vessel would be placed) has not been studied:
+proposed as P21-01.
