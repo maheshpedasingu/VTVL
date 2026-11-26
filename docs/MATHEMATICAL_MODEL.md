@@ -3443,3 +3443,23 @@ thrusting **downward** (the thrust's up component stays near -0.85 for most of t
 enough propellant it drives the booster into the ground. With the reserve it gets 53 km closer than
 horizontal-only, but neither returns. No return was feasible in any case; the closest analysis case
 (horizontal only, +300 t, four times the reserve) completes the boostback but not the entry burn.
+
+### 38c. P19-14 upward-only loft (approved 2026-11-26)
+
+The vertical steering of P19-11 is constrained to upward or level: the minimum-norm change
+dv = J^T (J J^T)^-1 e over local east, north and up is used when its up component is >= 0;
+otherwise the constrained minimum-norm solution lies on the boundary up = 0, which is the
+horizontal-only solution. `guidance.boostback_vertical = 1` (default) is now this loft; `0` is
+horizontal only.
+
+| Return propellant (analysis, `--no-abort`) | Upward-only loft | Horizontal only |
+| --- | --- | --- |
+| 99.3 t (reserve) | runs dry, 397.7 km from the tower (identical: the unconstrained step pointed down throughout, so the loft never engaged) | same |
+| +150 t | runs dry, 83.9 km | runs dry, 99.5 km |
+| +300 t | boostback complete with 372.8 t; entry burn runs dry (26.5 t) | boostback 391.2 t; entry burn runs dry (8.1 t) |
+| +450 t | boostback 490.6 t; entry burn runs dry (58.6 t) | boostback 527.2 t; entry burn runs dry (22.1 t) |
+
+The loft saves 18 to 37 t of boostback propellant when there is propellant to spare, and does
+nothing with the actual reserve. **No case returns the booster**; with the nominal reserve the
+approved profile still ends ABORT_FAILED (397.7 km from the tower). The nominal-mission result is the
+same as horizontal-only.

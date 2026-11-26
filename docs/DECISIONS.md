@@ -911,3 +911,12 @@ the entry burn runs dry.
 | ID | Proposed |
 | --- | --- |
 | P19-14 | Constrain the vertical steering of P19-11 to upward only (the thrust's local up component >= 0, a true loft); otherwise make horizontal-only the default again. To be compared on the same cases |
+
+## 2026-11-26 - P19-14 approved and implemented: upward-only loft
+
+**P19-14 Approved:** the vertical steering of P19-11 is limited to upward or level (the thrust's
+local up component >= 0), as the default; horizontal-only stays available for comparison
+(`guidance.boostback_vertical` 1 / 0). Results in MATHEMATICAL_MODEL section 38c: with the 99.3 t
+reserve the loft never engages (same as horizontal-only, 397.7 km short, ABORT_FAILED); with extra
+propellant it saves 18 to 37 t of boostback propellant, but no case returns the booster (the entry
+burn runs dry). **P19-12 is now due:** choose the next recovery profile.

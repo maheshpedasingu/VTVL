@@ -348,10 +348,10 @@ Aim aim_impact(Ctx& c, double t, const Y& y, double te, double tn) {
     const Vec3 up_ecef{std::cos(g.lat) * std::cos(g.lon), std::cos(g.lat) * std::sin(g.lon), std::sin(g.lat)};
     const Vec3 east_ecef = normalized(Vec3{-std::sin(g.lon), std::cos(g.lon), 0.0});
     const Vec3 north_ecef = cross(up_ecef, east_ecef);
-    const int n = c.g.boostback_vertical ? 3 : 2;
     const std::array<Vec3, 3> dirs{eci_dir(east_ecef, t), eci_dir(north_ecef, t), eci_dir(up_ecef, t)};
     std::array<std::array<double, 3>, 2> jac{};  // d(impact e, n) / d(v along dir k)
-    for (int k = 0; k < n; ++k) {
+    const int n_dirs = c.g.boostback_vertical ? 3 : 2;
+    for (int k = 0; k < n_dirs; ++k) {
         const auto kk = static_cast<std::size_t>(k);
         Y yp = y;
         yp[3] += dirs[kk].x;
@@ -364,23 +364,34 @@ Aim aim_impact(Ctx& c, double t, const Y& y, double te, double tn) {
     }
     const double ex = te - a.impact.pad_e;
     const double ey = tn - a.impact.pad_n;
-    // Minimum-norm solution dv = J^T (J J^T)^-1 err (for n = 2 this is the plain inverse).
-    double m00 = 0.0, m01 = 0.0, m11 = 0.0;
-    for (int k = 0; k < n; ++k) {
-        const auto kk = static_cast<std::size_t>(k);
-        m00 += jac[0][kk] * jac[0][kk];
-        m01 += jac[0][kk] * jac[1][kk];
-        m11 += jac[1][kk] * jac[1][kk];
-    }
-    const double det = m00 * m11 - m01 * m01;
-    if (std::abs(det) < 1e-12 * std::max(1.0, m00 * m11)) return a;
-    const double l0 = (m11 * ex - m01 * ey) / det;
-    const double l1 = (-m01 * ex + m00 * ey) / det;
-    Vec3 dv{};
-    for (int k = 0; k < n; ++k) {
-        const auto kk = static_cast<std::size_t>(k);
-        dv = dv + dirs[kk] * (jac[0][kk] * l0 + jac[1][kk] * l1);
-    }
+    // Minimum-norm solution of J dv = err over the first n directions: dv = J^T (J J^T)^-1 err
+    // (for n = 2 this is the plain inverse).
+    const auto solve = [&](int n, bool& ok) {
+        double m00 = 0.0, m01 = 0.0, m11 = 0.0;
+        for (int k = 0; k < n; ++k) {
+            const auto kk = static_cast<std::size_t>(k);
+            m00 += jac[0][kk] * jac[0][kk];
+            m01 += jac[0][kk] * jac[1][kk];
+            m11 += jac[1][kk] * jac[1][kk];
+        }
+        const double det = m00 * m11 - m01 * m01;
+        ok = std::abs(det) >= 1e-12 * std::max(1.0, m00 * m11);
+        Vec3 out{};
+        if (!ok) return out;
+        const double l0 = (m11 * ex - m01 * ey) / det;
+        const double l1 = (-m01 * ex + m00 * ey) / det;
+        for (int k = 0; k < n; ++k) {
+            const auto kk = static_cast<std::size_t>(k);
+            out = out + dirs[kk] * (jac[0][kk] * l0 + jac[1][kk] * l1);
+        }
+        return out;
+    };
+    bool ok = false;
+    Vec3 dv = solve(n_dirs, ok);
+    // P19-14: upward only. If the minimum-norm change points down, the constrained minimum-norm
+    // solution (up component >= 0) lies on the boundary up = 0: the horizontal solution.
+    if (n_dirs == 3 && (!ok || dot(dv, dirs[2]) < 0.0)) dv = solve(2, ok);
+    if (!ok) return a;
     if (norm(dv) < 1e-15) return a;
     a.u = normalized(dv);
     return a;

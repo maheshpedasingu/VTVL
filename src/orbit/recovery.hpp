@@ -101,7 +101,7 @@ struct Guidance {   // P19-03 to P19-08 (proposed)
     double ignition_grid{0.5};          // s
     double abort_margin{0.5};           // of the zone radius
     double dt{0.1};                     // guidance update [s]
-    bool boostback_vertical{true};      // P19-11 (approved): the impact-point burns may steer vertically
+    bool boostback_vertical{true};      // P19-11/P19-14 (approved): the impact-point burns may also steer upward
 };
 
 struct Options {

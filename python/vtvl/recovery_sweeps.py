@@ -87,7 +87,7 @@ def run_zone(exe: Path, case) -> dict:
 
 def mission_cases():
     b0, s0, t0 = rc.booster_from_files(), rc.site_from_file(), rc.tolerance_from_file()
-    cases = [("mission nominal", "approved values (lofted, P19-11)", b0, {}, False),
+    cases = [("mission nominal", "approved values (upward-only loft, P19-11/14)", b0, {}, False),
              ("mission horizontal-only boostback (P19-04)", "boostback_vertical 0", b0, {"vertical": 0}, False)]
     for f in (0.6, 1.0):
         cases.append(("mission boostback_fraction (no abort, analysis)", f, replace(b0, boostback_fraction=f), {}, True))

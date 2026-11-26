@@ -50,7 +50,7 @@ landing_plan_throttle = 0.8
 ignition_grid_s = 0.5
 abort_margin = 0.5                  # of the zone radius
 dt_s = 0.1                          # guidance update
-boostback_vertical = 1              # P19-11 (approved): 1 lofted (may steer vertically), 0 horizontal only
+boostback_vertical = 1              # P19-11/P19-14 (approved): 1 upward-only loft, 0 horizontal only
 
 [numerics]
 rtol = 1e-9
