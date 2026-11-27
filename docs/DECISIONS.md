@@ -1007,3 +1007,13 @@ the nominal burn defining it runs dry (limits_met false). Nominal flight: infeas
 281 kPa. Dispersions: 0/100 reach the gate, 100/100 exceed the q limit in flight. P21 grid: no
 feasible case; the closest is 150 t (q 64 kPa, miss 1.1 km at the landing reserve). With the
 approved entry-burn-only guidance and this vehicle, no studied combination recovers the booster.
+
+## 2026-11-27 - P21-I1 approved; booster recovery closed (Phases 19 to 21)
+
+- **P21-I1 Approved** as written.
+- **Recovery CLOSED:** INFEASIBLE FOR THE CURRENT VEHICLE CONFIGURATION AND ENTRY-BURN-ONLY
+  GUIDANCE (closure report docs/reports/RECOVERY_CLOSURE_P19_P21.md). Not a claim that every
+  booster-recovery architecture is infeasible. All code, tests, configurations and archived outputs
+  are kept; no historical result was changed; the ascent baseline is unchanged.
+- **Proposed (not approved, no work started):** 6-DoF booster recovery research (report section 9),
+  to be specified and approved separately before any implementation.
