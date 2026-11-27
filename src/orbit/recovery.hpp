@@ -126,6 +126,10 @@ struct Environment {
     double wind_ceiling{20000.0};       // m (geodetic); no wind above
 };
 
+// Events (depletion, ground, reserve floor) are located by bisection on re-integration to this
+// width [s] (E4-A1: event-location settings documented and reported).
+inline constexpr double kEventLocationTolerance = 1e-9;
+
 struct Options {
     double rtol{1e-9};
     double atol{1e-6};

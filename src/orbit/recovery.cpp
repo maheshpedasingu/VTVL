@@ -127,13 +127,14 @@ IntegrationResult<8> integrate(Ctx& c, const Cmd& cmd, double t0, const Y& y0, d
     return r;
 }
 
-// Root of g on [t0, t1] (g(t0) > 0 >= g(t1)) by bisection on re-integration, to 1e-9 s.
+// Root of g on [t0, t1] (g(t0) > 0 >= g(t1)) by bisection on re-integration, to
+// kEventLocationTolerance (1e-9 s).
 std::pair<double, Y> locate(Ctx& c, const Cmd& cmd, double t0, const Y& y0, double t1, const Y& y1,
                             const std::function<double(const Y&)>& g) {
     double a = t0;
     double bnd = t1;
     Y yb = y1;
-    for (int i = 0; i < 80 && bnd - a > 1e-9; ++i) {
+    for (int i = 0; i < 80 && bnd - a > kEventLocationTolerance; ++i) {
         const double m = 0.5 * (a + bnd);
         const Y ym = integrate(c, cmd, t0, y0, m).y;
         if (g(ym) <= 0.0) {

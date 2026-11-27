@@ -1,6 +1,7 @@
 # VTVL expansion, Part 1: audit, concept of operations, two-stage architecture, roadmap
 
-Status: written 2026-11-23 as Proposed; **revised 2026-11-27** for the results of Phases 12 to 21
+Status: **approved by the owner on 2026-11-27** (tracker #16; DECISIONS 2026-11-27), as revised that
+day. Written 2026-11-23 as Proposed; **revised 2026-11-27** for the results of Phases 12 to 21
 (status notes in sections 1 and 3; section 4 replaced by the approved, amended E8 scope; section 5
 gains the actual phases; section 6 gains a status line). The earlier text is in the Git history.
 Answers section 7 of the Mission Expansion Addendum (`docs/directives/MISSION_EXPANSION_ADDENDUM.md`).

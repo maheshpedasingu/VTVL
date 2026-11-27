@@ -1,6 +1,7 @@
 # VTVL expansion, Part 3: booster recovery, tower capture, entry, requirements, traceability, V&V
 
-Status: written 2026-11-23 as Proposed; **revised 2026-11-27** for the results of Phases 12 to 21
+Status: **approved by the owner on 2026-11-27** (tracker #16; DECISIONS 2026-11-27), as revised that
+day. Written 2026-11-23 as Proposed; **revised 2026-11-27** for the results of Phases 12 to 21
 and the H8 amendments (sections 4 to 6 rewritten; status notes added to sections 1 to 3 and 7).
 Addendum deliverables 3, 8, 9, 10, 11 and 12. Builds on Parts 1 and 2. The earlier text is in the
 Git history. Status words follow section 6.4; nothing here makes a hypothetical value a verified one.

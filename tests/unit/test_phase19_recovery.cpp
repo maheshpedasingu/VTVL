@@ -318,6 +318,12 @@ std::map<std::string, double> read_config() {
     return out;
 }
 
+// E4-A1-G1: the event-location tolerance the output reports is the one the locator uses; the
+// documented value (MATHEMATICAL_MODEL 38) is 1e-9 s.
+TEST(Phase19Config, EventLocationToleranceIsTheDocumentedValue) {
+    EXPECT_TRUE(rc::kEventLocationTolerance == 1e-9);
+}
+
 TEST(Phase19Config, LibraryDefaultsEqualTheScenarioFile) {
     const auto c = read_config();
     const rc::Booster b;

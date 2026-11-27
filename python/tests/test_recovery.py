@@ -192,6 +192,23 @@ def test_landing_reaches_the_gate_and_replays(exe, tmp_path, booster, site, tol)
     assert out["propellant"]["used_kg"] == pytest.approx(out["burns"][0]["propellant_kg"], abs=1e-6)
 
 
+@pytest.mark.parametrize("config", [rc.RECOVERY_FILE, rc.DOWNRANGE_FILE])
+def test_output_reports_the_effective_solver_settings(exe, booster, site, tol, config):
+    """E4-A1-G1: every run reports the solver settings it used, equal to what it was given."""
+    numerics = tomllib.loads(config.read_text())["numerics"]
+    y0 = rc.descent_test_state(site, booster)
+    for overrides in (None, {("numerics", "rtol"): 1e-10, ("numerics", "atol"): 1e-7}):
+        out = rc.run_cpp(exe, booster, site, tol, 0.0, y0, config=config, start_phase="descent",
+                         overrides=overrides)
+        want = dict(numerics, **{k: v for (_, k), v in (overrides or {}).items()})
+        n = out["numerical"]
+        assert n["integrator"] == "DOP853"
+        assert n["rtol"] == want["rtol"] and n["atol"] == want["atol"]
+        assert n["max_steps_per_second"] == want["max_steps_per_second"]
+        assert n["event_location"] == "bisection on re-integration"
+        assert n["event_location_tolerance_s"] == 1e-9  # MATHEMATICAL_MODEL 38; E4-A1
+
+
 def test_three_percent_landing_thrust_aborts_and_replays(exe, tmp_path, booster, site, tol):
     b = rc.replace(booster, landing_fraction=0.03)  # the former S-08 value (superseded by P19-13)
     y0 = rc.descent_test_state(site, b)

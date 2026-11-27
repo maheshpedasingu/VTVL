@@ -3324,6 +3324,18 @@ tau = clamp(a_cmd m / F_avail, 0.40, 1.0), then F <= 4 g x m (P19-09). Mass flow
 mass (the event is located to 1e-9 s and the flight reports PROPELLANT_DEPLETED). DOP853, rtol 1e-9,
 atol 1e-6, step limit 2e5 per second.
 
+*Added 2026-11-27 (Phase 22, E4-A1-G1):* every `vtvl_orbit recover` result, including an
+INTEGRATION_FAILED one, carries a `numerical` block with the settings actually used: integrator
+(DOP853), rtol, atol, maximum steps per second, and the event-location method and tolerance
+(bisection on re-integration, `kEventLocationTolerance` = 1e-9 s, for depletion, ground and the
+reserve floor). Output only: 31 recovery runs (descent, zone, launch-site and downrange nominal
+cases) gave identical results and command records before and after (Linux GCC). Tests:
+`Phase19Config.EventLocationToleranceIsTheDocumentedValue`,
+`test_output_reports_the_effective_solver_settings` (both configuration files, with and without
+overrides). The boostback cut-off's golden-section search (1e-6 s) is a guidance tolerance, not an
+integration event, and is not in the block. No event-location accuracy test or convergence study
+exists for the recovery (E4-A1-G2, G3: deferred to Phase 25).
+
 ### Frames and transforms (S-08)
 
 - ECI -> ECEF: r_ECEF = R_z(-omega_E t) r_ECI; ground-relative velocity

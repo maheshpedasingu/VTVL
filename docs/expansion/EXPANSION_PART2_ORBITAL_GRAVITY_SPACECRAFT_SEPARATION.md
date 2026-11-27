@@ -1,6 +1,7 @@
 # VTVL expansion, Part 2: orbital mechanics, Earth–Moon gravity, spacecraft mission, stage separation
 
-Status: written 2026-11-23 as Proposed; **revised 2026-11-27** with status notes for the results of
+Status: **approved by the owner on 2026-11-27** (tracker #16; DECISIONS 2026-11-27), as revised that
+day. Written 2026-11-23 as Proposed; **revised 2026-11-27** with status notes for the results of
 Phases 12 to 21 (sections 1 to 5; the plan text is kept as written, the earlier version is in the
 Git history). Addendum deliverables 5, 6, 4 and 7. Status words follow Part 3 section 6.4.
 

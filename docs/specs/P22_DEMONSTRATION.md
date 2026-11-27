@@ -1,10 +1,9 @@
 # Phase 22: the reproducible demonstration (specification)
 
-Status: **Proposed, amended 2026-11-27 after the owner's review; awaiting approval of the amended
-specification.** Written under the approved, amended E8 and the Post-Phase 21 Engineering Work
+Status: **Approved, as amended, by the owner on 2026-11-27** (tracker #18; DECISIONS 2026-11-27).
+Amended 2026-11-27 after the owner's review. Written under the approved, amended E8 and the Post-Phase 21 Engineering Work
 Execution Directive. Decisions (section 9): P22-01, P22-02, P22-05, P22-06, P22-07 approved;
-P22-03 approved amended; P22-04 approved conditionally. Nothing is built until the owner approves
-this amended document. Amended again 2026-11-27: E4-A1-G1 is an exit gate of this phase,
+P22-03 approved amended; P22-04 approved conditionally. P22-06A approved. P22-04's numerical tolerance stays UNRESOLVED until measured. Amended again 2026-11-27: E4-A1-G1 is an exit gate of this phase,
 E4-A1-G2 and G3 are deferred to Phase 25 (section 10). The 31 December date is no longer mandatory (owner, 2026-11-27): no
 step here is shortened to meet a date. Unresolved items: section 10.
 
@@ -213,12 +212,12 @@ SKIPPED alone (no archive) does not change the exit code but is printed in the s
 
 | Item | Depends on / state |
 | --- | --- |
-| Approval of this amended specification | The owner; nothing is built before it |
+| Approval of this amended specification | **Approved** 2026-11-27 |
 | Build (tracker #19) | That approval |
 | P22-04 numerical tolerance | **UNRESOLVED**: measured on Windows (MSVC Release) and Linux (GCC, Clang) during the build, then a separate approval |
 | D3 convergence result | Measured during the build; the "shrinks as the tolerance tightens" check could fail, and would then be reported, not tuned |
 | D3 conservation at rtol 1e-12 over 10 periods | The 1e-10 bound comes from a shorter test; if not met it is reported FAIL and brought to the owner |
 | D4 archive check | Needs `VTVL_recovery_outputs_P19_P21.zip` on the machine; otherwise SKIPPED |
 | D4 under the E4 amendment | E4-A1-G1 (solver settings in the recovery output) is an **exit gate of this phase** (owner, 2026-11-27). E4-A1-G2 (no dedicated event-location accuracy test; bisection to 1e-9 s) and E4-A1-G3 (no recovery convergence study) are **formally deferred** to the 6-DoF recovery specification (Phase 25): the demonstration reports them as limitations of D4 and does not fix them |
-| P22-06A (new, Proposed) | P22-06 does not say what a component whose check is UNRESOLVED (for example D4 (c) before P22-04 is approved) reports, or which exit code follows. Recommended: the component reports UNRESOLVED, which is not PASS, so the exit code is 1. Needs the owner's decision |
+| P22-06A (**Approved** 2026-11-27) | A component with an UNRESOLVED check (for example D4 (c) before P22-04's tolerance is approved) reports UNRESOLVED, which is not PASS; the exit code is 1 |
 | Final validation (tracker #21) | Build and demonstration document done; ctest fast and full and `pytest --full` on both platforms |

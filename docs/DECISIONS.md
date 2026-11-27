@@ -1113,3 +1113,17 @@ This entry supersedes the words "Proposed actions" for G1 to G3 in the E4-A1 ent
 | Part 3 section 5 | E4-A1 traceability row shows the G1 to G3 disposition |
 | Parts 2 and 3 | Four quoted status notes rewrapped so that no line starts with Markdown emphasis or code after a word (they rendered as "invtvl_orbit", "section 3.Not", "arenot", "spacecraft:not") |
 | docs/specs/P22_DEMONSTRATION.md | E4-A1-G1 added as an exit gate (section 1, D4 check (e), checklist); G2 and G3 deferred (section 10); "gravity level G1" spelled out where it could be confused with the gap G1 |
+
+## 2026-11-27 - Expansion Parts 1 to 3 approved; Phase 22 specification approved; P22-06A
+
+**Decided by:** Mahesh Pedasingu (owner), through AskUserQuestion on 2026-11-27. **Recorded by:**
+Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| Expansion Parts 1 to 3 (tracker #16) | **Approved** | The three documents as revised on 2026-11-27 (Phases 12 to 21 status notes, the six review fixes and cleanups). This approves the documents as the current record; decisions inside them keep their own statuses (for example F6 to F9 and H3 to H5 stay Proposed) |
+| Phase 22 specification (tracker #18) | **Approved, as amended** | docs/specs/P22_DEMONSTRATION.md: the four components (hop, ascent, orbit propagation, recovery finding), P22-01 to P22-07 as recorded above, E4-A1-G1 an exit gate, E4-A1-G2 and G3 deferred to Phase 25. The build may start |
+| P22-06A | **Approved** | A component with an UNRESOLVED check reports UNRESOLVED, which is not PASS; the exit code is 1 |
+
+Still open within Phase 22: the P22-04 numerical tolerance (UNRESOLVED until measured on Windows and
+Linux, then a separate approval).

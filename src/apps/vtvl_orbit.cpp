@@ -685,7 +685,10 @@ int run_recover(const std::vector<std::string>& a) {
         if (!site_only) r = rc::fly_return(b, s, tol, lim, g, o, t0, y0, !commands_file.empty(), start);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "vtvl_orbit recover: %s\n", e.what());
-        std::printf("{\"recovery\": {\"ok\": false, \"outcome\": \"INTEGRATION_FAILED\", \"reason\": \"%s\"}}\n", json_escape(e.what()).c_str());
+        std::printf("{\"recovery\": {\"ok\": false, \"outcome\": \"INTEGRATION_FAILED\", \"reason\": \"%s\", "
+                    "\"numerical\": {\"integrator\": \"DOP853\", \"rtol\": %.17g, \"atol\": %.17g, \"max_steps_per_second\": %.17g, "
+                    "\"event_location\": \"bisection on re-integration\", \"event_location_tolerance_s\": %.17g}}}\n",
+                    json_escape(e.what()).c_str(), o.rtol, o.atol, o.max_steps_per_second, rc::kEventLocationTolerance);
         return 2;
     }
     if (!commands_file.empty() && site_only) r.commands = dr.commands;  // the nominal burned-site flight
@@ -719,6 +722,11 @@ int run_recover(const std::vector<std::string>& a) {
     std::printf(" \"labels\": {\"geometry\": \"HYPOTHETICAL test geometry, UNRESOLVED (S-08)\", "
                 "\"gate\": \"approach gate only - NOT tower capture\", \"analysis_only\": %s},\n",
                 r.analysis_only ? "\"--no-abort: phase-gate predictions and aborts OFF - analysis, not a verdict\"" : "null");
+    // E4-A1-G1: the effective solver settings of this run.
+    std::printf(" \"numerical\": {\"integrator\": \"DOP853\", \"rtol\": %.17g, \"atol\": %.17g, "
+                "\"max_steps_per_second\": %.17g, \"event_location\": \"bisection on re-integration\", "
+                "\"event_location_tolerance_s\": %.17g},\n",
+                o.rtol, o.atol, o.max_steps_per_second, rc::kEventLocationTolerance);
     std::printf(" \"thrust\": {\"liftoff_rated_n\": %.17g, \"boostback_max_sl_n\": %.17g, \"landing_max_sl_n\": %.17g, "
                 "\"landing_min_sl_n\": %.17g, \"landing_tw_at_dry_mass_sl\": %.17g, \"landing_tw_at_ignition\": %.17g},\n",
                 b.liftoff_rated_thrust, b.mdot(b.boostback_fraction) * rc::kG0 * b.isp_sl * b.throttle_max,
