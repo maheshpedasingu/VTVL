@@ -1041,3 +1041,46 @@ tracker #16. No approved value or baseline was changed.
 | ID | Proposed |
 | --- | --- |
 | E4-D1 | **Deviation found:** E4 (approved 2026-11-23) prescribes fixed-step RK4 for powered, separation and contact phases; Phases 18 to 21 integrate powered flight with adaptive DOP853 and located events, and no decision recorded the change. The hop still uses RK4. To decide: amend E4 for the 3-DoF analysis programs (`vtvl_orbit`), or record the deviation as is. Nothing is changed until then |
+
+## 2026-11-27 - E4 amended (E4-A1); Phase 22 decisions; deadline
+
+**Decided by:** Mahesh Pedasingu (owner), through AskUserQuestion on 2026-11-27. **Recorded by:**
+Claude (AI assistant).
+
+**Deadline.** The 31 December 2026 date in E8 is no longer mandatory (owner). E8's scope (four
+demonstration components, documents, orbital module, sizing tool) is unchanged; no step is shortened
+to meet a date.
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| E4-D1 | **Resolved by E4-A1** | The deviation of 2026-11-27 is recorded as a scoped amendment, not left as an undocumented deviation |
+| E4-A1 | **Approved** (scoped amendment of E4; E4 as approved on 2026-11-23 is kept as the historical decision) | 1. The VTVL hop keeps its approved fixed-step RK4 integration. 2. The 3-DoF orbital and powered-flight analysis programs (`vtvl_orbit`) may use adaptive DOP853 integration with explicitly documented relative tolerance, absolute tolerance and event-location settings. 3. Future 6-DoF simulation keeps fixed-step RK4 under E4 unless a separate engineering decision approves a change. Integration error is distinguished from physical-model accuracy wherever results are stated |
+| P22-01 | **Approved** | The demonstration driver is a Python module (`vtvl.demo`) calling the existing programs and functions |
+| P22-02 | **Approved** | The hop component flies `guided_landing.toml` with the flight software in its own process (SIL) |
+| P22-03 | **Approved, amended** | Orbit propagation over 10 orbital periods, 60 s output sampling, requested rtol 1e-12. Amendments: the integration method (DOP853) and the absolute tolerance documented explicitly; numerical convergence validation added; the relevant conservation errors reported; solver tolerance not treated as proof of physical accuracy |
+| P22-04 | **Approved conditionally** | The recovery numerical tolerance stays UNRESOLVED until identical deterministic cases are measured on Windows and Linux; the actual differences are recorded and the final tolerance justified from them; categorical outcome classifications must agree exactly; classification checks are never weakened for numerical variation |
+| P22-05 | **Approved** | SIL equality in the hop component |
+| P22-06 | **Approved** | Exit codes 0 / 1 / 2; SKIPPED alone does not fail |
+| P22-07 | **Approved** | The recovery cases are re-flown from the live ascent separation state |
+
+The specification (docs/specs/P22_DEMONSTRATION.md) is amended accordingly and awaits the owner's
+approval of the amended text; no build before it.
+
+| ID | Proposed |
+| --- | --- |
+| P22-06A | Found while amending the specification: P22-06 does not say what a component whose check is UNRESOLVED reports, or its exit code. Recommended: UNRESOLVED is not PASS, so exit code 1 |
+
+**E4-A1 verification, as checked on 2026-11-27 (no code changed):**
+
+| Item asked | Finding |
+| --- | --- |
+| The hop's integration method and baseline unchanged | No source, configuration or test of the hop was changed by this decision or by Phases 12 to 22; the hop's run (`guided_landing.toml`) on the Linux build lands within the touchdown limits, and its SIL run gives an identical touchdown block. Test evidence: ctest on the Linux GCC build, 2026-11-27: fast, full and V14_fsw_isolation, 3 of 3 passed (60 s); Windows ctest for the current commits is still due (tracker #1) |
+| `vtvl_orbit` records its effective solver configuration | **Ascent: yes** (`effective_configuration`: rtol, atol, max steps per second, sample; plus step, rejected-step and evaluation counts). **Recovery: no**: the JSON does not echo rtol, atol or max steps per second (they come from the configuration file on the command line). **propagate: partly**: tolerances are arguments, not echoed; step counts are printed |
+| Event detection and event-location accuracy tested | **Ascent: yes**, events located to 1e-10 s by the Illinois method; tests `Phase18Ascent.PhasesEndExactlyOnTheirEvents`, `Phase18cGround.ContactIsAnEventLocatedOnTheTerrain`. **Recovery: partly**: events (depletion, ground, reserve) located by bisection on re-integration to 1e-9 s; tested only indirectly (`Phase19Predictor.ShortDropMatchesTheFallTime` against sqrt(2h/g)); no dedicated location-accuracy test |
+| Numerical convergence assessed | **Ascent: yes**, `Phase18cConvergence.Full_ResultsDoNotDependOnTheNumericalSettings` (rtol 1e-8 to 1e-12; sample interval). **Recovery: no** (closure report section 2; tracker #26). **Orbit propagation:** order and tolerance proportionality (ORB-V6); D3 adds a convergence check |
+| C++/Python reference checks remain independent | Yes: the ascent's Python reference re-solves the kick independently (`test_python_finds_the_same_kick_angle_independently`); orbit propagation is compared with SciPy DOP853 step for step; the recovery is replayed by Python with its own dynamics from the C++ command record |
+| Documentation distinguishes integration error from model accuracy | Part 1 section 5, Part 2 section 1, Part 3 section 5 and the Phase 22 specification state it; MATHEMATICAL_MODEL is unchanged |
+
+The three recovery gaps (solver settings not recorded, no dedicated event-location test, no
+convergence study) are **Proposed actions** (E4-A1-G1 to G3, tracker), not done: closing them
+changes code and tests and needs the owner's approval.

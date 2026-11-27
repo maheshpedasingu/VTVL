@@ -16,7 +16,9 @@ the vehicle and environment files.
 > time scales with the leap-second table. Each C++ routine has a NumPy/SciPy reference (F10).
 > Deviation from F1: the default relative tolerance is set per use and stated in every result
 > (1e-10 in the ascent, 1e-9 in the recovery), not a single 1e-12; in the ascent's L5 study, 1e-8 to 1e-12
-> change the margin by under 1 kg (no such study was made for the recovery).
+> change the margin by under 1 kg (no such study was made for the recovery). Powered flight in
+> `vtvl_orbit` also uses DOP853, which 1.2 below did not foresee: E4 amended by E4-A1
+> (2026-11-27, Part 1 section 5); the hop and future 6-DoF keep fixed-step RK4.
 
 ### 1.1 What must be computed
 

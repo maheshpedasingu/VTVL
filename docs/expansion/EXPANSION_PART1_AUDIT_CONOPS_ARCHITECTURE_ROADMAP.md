@@ -152,7 +152,8 @@ shown.
 
 ## 4. What can honestly be ready by 31 December 2026
 
-**Revised 2026-11-27 to the approved, amended E8.** The scope first written here (documents,
+**Revised 2026-11-27 to the approved, amended E8.** The 31 December date is no longer mandatory
+(owner, 2026-11-27): the scope below stands, and no step is shortened to meet a date. The scope first written here (documents,
 orbital module, sizing tool, a demonstration of "hop + orbit propagation") is superseded; the
 original text is in the Git history.
 
@@ -207,19 +208,22 @@ different order, as analysis in `vtvl_orbit` rather than in the 6-DoF executive:
 | 19, 20, 21 | Booster recovery: return to launch site, downrange, trade study (3-DoF) | Implemented, tested; **closed, infeasible** |
 | 22 | The reproducible December demonstration (E8) | Specification next |
 
-**Deviation found in the 2026-11-27 revision (for the owner's decision):** E4 (approved) says
-fixed-step RK4 for powered, separation and contact phases. The Phase 18 to 21 powered flight is
-integrated with adaptive DOP853 (rtol 1e-10 ascent, 1e-9 recovery) with events located, and no
-decision records the change. The results are not in question (in the ascent's L5 study, rtol 1e-8 to
-1e-12 change the margin by under 1 kg and the losses by under 0.01 m/s, and the Python references
-agree; no such study was made for the recovery flights), but the record and the code
-disagree. The hop still uses fixed-step RK4. Options: amend E4 for the 3-DoF analysis programs, or
-record a deviation.
+**E4 amended (E4-A1, approved 2026-11-27).** The deviation found in this revision (Phase 18 to 21
+powered flight integrated with adaptive DOP853, rtol 1e-10 ascent and 1e-9 recovery, events
+located, while E4 said fixed-step RK4) is now a scoped amendment: the hop keeps fixed-step RK4;
+`vtvl_orbit`'s 3-DoF analysis programs may use DOP853 with documented relative and absolute
+tolerances and event-location settings; future 6-DoF simulation keeps RK4 unless a separate decision
+changes it. Evidence (DECISIONS 2026-11-27): the ascent records its solver settings, locates its
+events to 1e-10 s with tests, and has an L5 convergence study (rtol 1e-8 to 1e-12 change the margin
+by under 1 kg and the losses by under 0.01 m/s). The recovery does not record its solver settings,
+has no dedicated event-location test and no convergence study: Proposed actions E4-A1-G1 to G3.
+Tolerances bound integration error only; they are not evidence of physical accuracy.
 
 ## 6. Decisions to approve
 
-Status 2026-11-27: E1 to E5 approved; E6 and E7 approved with notes, E8 approved amended
-(2026-11-27). E4: see the deviation in section 5. See DECISIONS.md.
+Status 2026-11-27: E1 to E5 approved; E6 and E7 approved with notes, E8 approved amended (the
+31 December date no longer mandatory); E4 amended by E4-A1 (section 5), the row below kept as
+approved on 2026-11-23. See DECISIONS.md.
 
 | ID | Decision | Recommended | Alternatives |
 | --- | --- | --- | --- |

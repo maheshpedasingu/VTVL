@@ -207,6 +207,7 @@ C++ tests are in `tests/unit/`, Python tests in `python/tests/`.
 | MIS-01 | Part 1 2.2 | event and reason tests | `test_phase18c_config.cpp` (`EveryTerminationReasonIsProduced`), `test_phase19_recovery.cpp` | 18c, 19 (partly) |
 | FSW-10 | Part 1 E6 | V-14 | V-14 ctest (`V14_fsw_isolation`) | hop only |
 | MV-01, MV-02, TWR-01, REC-01, MIS-02, TLM-10 | Parts 1 to 3 | MV-V1/V2, TWR-V1 to V3, REC-V1, MIS-V2, TLM-V10 | none | not done |
+| E4-A1 (integration of the 3-DoF analysis programs; a decision, traced here for its evidence) | Part 1 section 5; DECISIONS 2026-11-27 | Ascent: events located (L1), convergence (L5); orbit propagation: ORB-V6; recovery: indirect only | `test_phase18_ascent.cpp` (`PhasesEndExactlyOnTheirEvents`), `test_phase18c_config.cpp` (`ContactIsAnEventLocatedOnTheTerrain`, `Full_ResultsDoNotDependOnTheNumericalSettings`), `test_phase12_orbit.cpp`, `test_phase19_recovery.cpp` (`ShortDropMatchesTheFallTime`) | 12, 18c; recovery gaps G1 to G3 Proposed |
 
 ## 6. Verification and validation plan (deliverable 12)
 

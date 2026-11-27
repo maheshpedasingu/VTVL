@@ -1,8 +1,11 @@
-# Phase 22: the reproducible December 31 demonstration (specification)
+# Phase 22: the reproducible demonstration (specification)
 
-Status: **Proposed** (2026-11-27). Written under the approved, amended E8 and the Post-Phase 21
-Engineering Work Execution Directive. Nothing is built until the owner approves this document.
-Decisions P22-01 to P22-07 (section 9) are Proposed.
+Status: **Proposed, amended 2026-11-27 after the owner's review; awaiting approval of the amended
+specification.** Written under the approved, amended E8 and the Post-Phase 21 Engineering Work
+Execution Directive. Decisions (section 9): P22-01, P22-02, P22-05, P22-06, P22-07 approved;
+P22-03 approved amended; P22-04 approved conditionally. Nothing is built until the owner approves
+this amended document. The 31 December date is no longer mandatory (owner, 2026-11-27): no
+step here is shortened to meet a date. Unresolved items: section 10.
 
 ## 1. Purpose and scope
 
@@ -82,13 +85,15 @@ New files (all under version control except the outputs):
 | Item | Specification |
 | --- | --- |
 | Executable | `vtvl_orbit propagate j2 <rtol> <atol> <D2 insertion r, v> 0 <sample times>` and `vtvl_orbit elements` on the insertion state |
-| Inputs | D2's live insertion state; span and tolerances from `demo.toml` (P22-03) |
+| Integration method (P22-03) | The orbital module's DOP853 (Dormand-Prince 8(5,3), embedded error control, F1; MATHEMATICAL_MODEL 27). Requested rtol 1e-12; atol 1e-9 (m and m/s, the error scale atol + max(\|y\|, \|y_new\|) rtol per component), the settings of the verified cross-check `test_cpp_matches_scipy_dop853_step_for_step`. The program takes them as arguments and does not echo them, so the report records them, with the step, rejected-step and evaluation counts the program prints |
+| Span and sampling | 10 periods of the insertion orbit (from its semi-major axis), a sample every 60 s, plus the final time |
+| Inputs | D2's live insertion state; method, span and tolerances from `demo.toml` |
 | Outputs | The propagated states and elements as JSON, and a CSV of the samples |
-| Checks | (a) periapsis and apoapsis heights of the insertion orbit (from `elements`) equal D2's reported insertion orbit; (b) specific energy and the polar angular momentum component (conserved under J2) drift below the ORB-V2 bound; (c) mean nodal regression and apsidal rotation over the span within 1 % of the first-order J2 formulas (ORB-V3, L4); (d) independent check: the Python reference (SciPy DOP853, `orbit.py`) propagates the same state and agrees within the ORB-V10 tolerance (L3) |
-| Acceptance | All of (a) to (d) |
+| Checks | (a) periapsis and apoapsis heights of the insertion orbit (from `elements`) equal D2's reported insertion orbit; (b) conservation: the J2 energy integral and the polar angular momentum component (both conserved by the J2 model in inertial axes) reported at every sample as relative errors, the largest within ORB-V2's bound, 1e-10 relative (the bound of `test_phase12_orbit.cpp`; not relaxed without a decision); (c) mean nodal regression over the span within 1 % of the first-order J2 formula (ORB-V3, L4); apsidal rotation is reported but not checked, because the insertion orbit is near circular and its argument of periapsis is ill-defined; (d) independent check (L3): the Python reference (SciPy DOP853, `orbit.py`) propagates the same state with the same settings and agrees within the cross-check's tolerances, 1e-3 m and 1e-6 m/s, at every sample; (e) numerical convergence (L5): the same propagation at rtol 1e-10 and 1e-11 (atol unchanged); the final-state differences from the 1e-12 run are reported and must shrink as the tolerance tightens (1e-11 closer than 1e-10). The size of the difference is reported, not judged against an invented limit |
+| Acceptance | All of (a) to (e) |
 | Failure behaviour | D3 FAIL with the failing quantity; D4 still runs (it depends on D2, not D3) |
 | Reproducibility | Deterministic adaptive integration; tolerances stated in the report |
-| Limitations | G1 (point-mass Earth + J2): no drag above the insertion height, no Moon or Sun, no higher harmonics; the orbit's lifetime is not predicted |
+| Limitations | G1 (point-mass Earth + J2): no drag above the insertion height, no Moon or Sun, no higher harmonics; the orbit's lifetime is not predicted. **The tolerance and convergence checks bound the integration error of this model only; they are not evidence of physical accuracy** (the report says so beside the results) |
 | Run time | To be measured at build |
 
 ### D4: the recovery finding
@@ -99,7 +104,7 @@ New files (all under version control except the outputs):
 | Inputs | D2's live booster separation state (`recovery.separation_state` from the live D2 result) and the two configuration files, unchanged |
 | Cases (nominal mode) | R1 return to the launch site (Phase 19); R2 downrange, natural-impact site (Phase 20); R3 downrange, burned-trajectory site (P21-01) |
 | Outputs | Each case's JSON result and command CSV, kept as written |
-| Checks per case | (a) the program exits as it does for an infeasible case and prints its JSON; (b) the outcome classification equals the closure report's: R1 boostback runs dry, separation gate abort, ABORT_FAILED; R2 reserve reached, abort, ABORT_IN_ZONE with LIMITS EXCEEDED; R3 reserve reached, abort with the q limit exceeded; (c) the key numbers (reserve, predicted q and miss at the reserve, flown peak q, site position) agree with the closure report's values within the P22-04 tolerance; (d) independent check: the Python replay of the case's command CSV agrees with the C++ trajectory within the Phase 19 replay tolerance (L3) |
+| Checks per case | (a) the program exits as it does for an infeasible case and prints its JSON; (b) the outcome classification equals the closure report's: R1 boostback runs dry, separation gate abort, ABORT_FAILED; R2 reserve reached, abort, ABORT_IN_ZONE with LIMITS EXCEEDED; R3 reserve reached, abort with the q limit exceeded; (c) the key numbers (reserve, predicted q and miss at the reserve, flown peak q, site position) compared with the closure report's values: reported with their differences, and judged against the P22-04 tolerance only once it is approved (until then the check reports UNRESOLVED, never PASS); (d) independent check: the Python replay of the case's command CSV agrees with the C++ trajectory within the Phase 19 replay tolerance (L3) |
 | Archive check (with `--archive`) | The archive's SHA-256 equals the value in the closure report and `demo.toml`; every file listed in its SHA256SUMS hashes correctly. Without `--archive`: reported **SKIPPED**, never as passed |
 | Full-studies mode (`--full-studies`) | Also re-runs the P20 sensitivity cases, both 100-case dispersion campaigns (seed 20261126) and the P21 propellant grid by the existing scripts, and checks their summaries against the closure report (0 of 100 at the gate; 100 of 100 over the q limit; no feasible grid point). Minutes, not seconds; run time measured at build |
 | Acceptance | All checks of R1 to R3 (and of the studies, when run) agree with the recorded finding |
@@ -160,8 +165,11 @@ SKIPPED alone (no archive) does not change the exit code but is printed in the s
 - [ ] D1 PASS; D2 PASS; D3 PASS; D4 PASS with the finding text verbatim
 - [ ] With `--archive`: the archive check PASS on both platforms
 - [ ] `--full-studies` run once on each platform and its summaries agree with the closure report
-- [ ] The two platforms' reports compared: the numbers agree within P22-04, and the differences are
-      recorded
+- [ ] D3's convergence (e) and conservation (b) results recorded on both platforms
+- [ ] P22-04: identical deterministic D4 cases run on Windows and Linux; the actual differences
+      recorded; a tolerance proposed from them with its justification, and approved by the owner
+- [ ] With the approved P22-04 tolerance: D4's numbers agree on both platforms; outcome classes
+      identical (exact)
 - [ ] `test_demo.py` passes, with the mutation checks recorded
 - [ ] ctest fast and full, and `pytest --full`, pass on both platforms after the change
 - [ ] `docs/DEMONSTRATION.md` written: how to run, what each component shows, what is UNRESOLVED,
@@ -174,19 +182,33 @@ SKIPPED alone (no archive) does not change the exit code but is printed in the s
 
 | Risk | Handling |
 | --- | --- |
-| Cross-platform differences in the adaptive integrations move a D4 number beyond the tolerance | P22-04 tolerances set from measured Windows and Linux differences, recorded; outcome classes compared exactly |
+| Cross-platform differences in the adaptive integrations move a D4 number | P22-04: the tolerance is set only from measured Windows and Linux differences, recorded and justified; outcome classes compared exactly, never relaxed for numerical variation |
 | The archive is not available on a machine | SKIPPED, stated; the live re-flight still runs |
 | Run time of `--full-studies` | Optional mode; `--jobs` as in the existing scripts |
 | A reader takes the report as a mission success | Every component states its claim level and limitations; D4 leads with the infeasible finding |
 
-## 9. Decisions to approve
+## 9. Decisions (owner's answers, 2026-11-27)
 
-| ID | Decision | Recommended | Alternatives |
-| --- | --- | --- | --- |
-| P22-01 | The driver | A Python module (`vtvl.demo`) calling the existing C++ programs and Python functions; runs the same on Windows and Linux | A CMake target; a shell or PowerShell script per platform |
-| P22-02 | The hop scenario | `guided_landing.toml` (hop and landing, realistic sensors) with the flight software in its own process (SIL) | `guided_hop.toml` (no landing); in-process only |
-| P22-03 | D3 span and tolerances | 10 orbital periods of the insertion orbit, a sample every 60 s, rtol 1e-12 and atol 1e-6 (F1's default for coast) | One day; the ascent's rtol 1e-10 |
-| P22-04 | D4 tolerances against the closure report | Outcome classes compared exactly; numbers within a tolerance **UNRESOLVED until measured**: set from the Windows and Linux differences at build, then approved | A fixed relative tolerance chosen now (would be an invented value) |
-| P22-05 | SIL equality in D1 | The touchdown block of the SIL run equals the in-process run (the project's existing SIL equality) | No SIL run in the demonstration |
-| P22-06 | Exit codes | 0 all PASS; 1 any FAIL or NOT RUN; 2 usage or missing program; SKIPPED does not fail | Non-zero on SKIPPED too |
-| P22-07 | Re-flight of D4 from the live D2 state | Yes (no stored separation state); the closure report's values are the expected results | Re-fly from the stored separation state of the closure report |
+| ID | Decision | Status |
+| --- | --- | --- |
+| P22-01 | The driver: a Python module (`vtvl.demo`) calling the existing C++ programs and Python functions; the same on Windows and Linux | **Approved** |
+| P22-02 | The hop: `guided_landing.toml` (hop and landing, realistic sensors) with the flight software in its own process (SIL) | **Approved** |
+| P22-03 | D3: 10 orbital periods, a sample every 60 s, requested rtol 1e-12. Amended: the method (DOP853) and the absolute tolerance (1e-9) documented explicitly; numerical convergence checked (rtol 1e-10, 1e-11 against 1e-12) and conservation errors reported; solver tolerance never presented as proof of physical accuracy (D3 rows above) | **Approved, amended** |
+| P22-04 | D4 against the closure report: outcome classifications agree **exactly**, never weakened for numerical variation; the numerical tolerance stays **UNRESOLVED** until identical deterministic cases are measured on Windows and Linux; the measured differences are recorded and the tolerance justified from them, then approved | **Approved conditionally** (tolerance UNRESOLVED) |
+| P22-05 | SIL equality in D1: the SIL run's touchdown block equals the in-process run's | **Approved** |
+| P22-06 | Exit codes: 0 when every component is PASS; 1 when any component is FAIL or NOT RUN; 2 usage error or missing program; SKIPPED alone does not change the exit code and is printed | **Approved** |
+| P22-07 | D4 re-flown from the live D2 separation state; the closure report's values are the expected results | **Approved** |
+
+## 10. Dependencies and unresolved items
+
+| Item | Depends on / state |
+| --- | --- |
+| Approval of this amended specification | The owner; nothing is built before it |
+| Build (tracker #19) | That approval |
+| P22-04 numerical tolerance | **UNRESOLVED**: measured on Windows (MSVC Release) and Linux (GCC, Clang) during the build, then a separate approval |
+| D3 convergence result | Measured during the build; the "shrinks as the tolerance tightens" check could fail, and would then be reported, not tuned |
+| D3 conservation at rtol 1e-12 over 10 periods | The 1e-10 bound comes from a shorter test; if not met it is reported FAIL and brought to the owner |
+| D4 archive check | Needs `VTVL_recovery_outputs_P19_P21.zip` on the machine; otherwise SKIPPED |
+| D4 under the E4 amendment | The recovery JSON does not record its solver settings, its event location (bisection to 1e-9 s) has no dedicated accuracy test, and no recovery convergence study exists (DECISIONS 2026-11-27, E4-A1 findings). The demonstration reports these as limitations; it does not fix them |
+| P22-06A (new, Proposed) | P22-06 does not say what a component whose check is UNRESOLVED (for example D4 (c) before P22-04 is approved) reports, or which exit code follows. Recommended: the component reports UNRESOLVED, which is not PASS, so the exit code is 1. Needs the owner's decision |
+| Final validation (tracker #21) | Build and demonstration document done; ctest fast and full and `pytest --full` on both platforms |
