@@ -189,6 +189,6 @@ this vehicle, without changing the ascent baseline. To be specified and approved
 | H8 requirements and V&V sections as the expansion's requirements | Proposed | none |
 | P19-01 to P19-10 (recovery guidance constants) | Proposed, implemented | recovery closed: no action needed now |
 | P20-I6 guidance sees the true atmosphere | Proposed, flagged | a navigation/estimator phase |
-| CI (GitHub Actions) | never run; 22 local commits not pushed (before this closure) | your decision to push |
+| CI (GitHub Actions) | ran and passed up to the Phase 9 push (first green run `dfe806f`); **not run on the 22 unpushed commits** (corrected 2026-11-27: an earlier version said "never run") | your decision to push |
 
 Recommendation for the next phase: see the accompanying message (it is a proposal, not a decision).

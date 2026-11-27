@@ -1017,3 +1017,17 @@ approved entry-burn-only guidance and this vehicle, no studied combination recov
   are kept; no historical result was changed; the ascent baseline is unchanged.
 - **Proposed (not approved, no work started):** 6-DoF booster recovery research (report section 9),
   to be specified and approved separately before any implementation.
+
+## 2026-11-27 - Expansion decisions E6, E7, E8 and H8 (APPROVED)
+
+**Approved by:** Mahesh Pedasingu, 2026-11-27 (AskUserQuestion, on the briefing in
+docs/reports/AUDIT_AND_BRIEFING_2026-11-27.md section 4). **Recorded by:** Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| E6 | **Approved, with a note** | One flight-software program per vehicle, each behind the Phase 9 interface; no shared software state. **Note:** no booster or spacecraft flight software exists yet; the Phase 18 to 21 ascent and recovery guidance runs inside `vtvl_orbit` on the true state and atmosphere (truth-fed analysis), so FSW-10 is not met for the expansion vehicles |
+| E7 | **Approved, with a note** | Expansion documents in `docs/expansion/` (Markdown, versioned with the code), copies in the claude.ai project. **Note:** the repository is authoritative; project copies are refreshed when a document changes. The "13 documents" are the 13 deliverables inside the three Part files |
+| E8 | **Approved, amended** | By 31 December 2026: the expansion documents updated for Phases 12 to 21 and reviewed; the orbital module (exists, verified); the sizing tool (exists); one reproducible demonstration of **four components: the hop, the ascent to orbit, orbit propagation, and the Phase 19 to 21 recovery finding**. No new capability. Not before 2027: as in Part 1 section 4 |
+| H8 | **Approved, amended** | Part 3 sections 4 to 6 adopted as the expansion's requirements, traceability matrix and V&V plan, with six amendments made in the document update (tracker #15): one verification-level scheme; actual phase numbers; ascent and sizing requirements added; numerical acceptance criteria traced to the phase specs; a status column per requirement; traceability to test files |
+
+Still Proposed from the expansion set: F6 to F9, H3 to H5.
