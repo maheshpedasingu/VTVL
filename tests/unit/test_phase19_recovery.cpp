@@ -345,7 +345,7 @@ TEST(Phase19Config, LibraryDefaultsEqualTheScenarioFile) {
         {"entry_steering.tilt_max_deg", g.entry_tilt_max_deg}, {"entry_steering.miss_tolerance_m", g.entry_miss_tolerance},
         {"entry_steering.reserve_update_s", g.reserve_update}, {"environment.density_scale", o.env.density_scale},
         {"environment.wind_east_mps", o.env.wind_east}, {"environment.wind_north_mps", o.env.wind_north},
-        {"environment.wind_ceiling_m", o.env.wind_ceiling}, {"downrange.uprange_m", 0.0}, {"numerics.rtol", o.rtol},
+        {"environment.wind_ceiling_m", o.env.wind_ceiling}, {"downrange.uprange_m", 0.0}, {"downrange.burned_site", 0.0}, {"numerics.rtol", o.rtol},
         {"numerics.atol", o.atol}, {"numerics.max_steps_per_second", o.max_steps_per_second}};
     EXPECT_TRUE(c.size() == lib.size());
     for (const auto& [k, v] : lib) {

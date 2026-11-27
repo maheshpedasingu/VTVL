@@ -200,7 +200,8 @@ SCHEMA = {
                        "reserve_update_s": _P},
     "environment": {"density_scale": _P, "wind_east_mps": _ANY, "wind_north_mps": _ANY,
                     "wind_ceiling_m": (lambda x: x >= 0, ">= 0")},
-    "downrange": {"uprange_m": (lambda x: x >= 0, ">= 0 (0: launch-site mode)")},
+    "downrange": {"uprange_m": (lambda x: x >= 0, ">= 0 (0: launch-site mode)"),
+                  "burned_site": (lambda x: x in (0, 1), "0 (P20-01 natural impact) or 1 (P21-01 burned trajectory)")},
     "numerics": {"rtol": _P, "atol": _P, "max_steps_per_second": (lambda x: x >= 1, ">= 1")},
 }
 DOWNRANGE_FILE = ROOT / "config" / "recovery" / "expansion_downrange.toml"
@@ -478,7 +479,8 @@ def cpp_args(b: Booster, site: Site, tol: GateTolerance, t0: float, y0, config: 
     if site.downrange:  # a given site (the dispersion cases fly to the NOMINAL site)
         args += ["--downrange-site", repr(site.site_lat_deg), repr(site.site_lon_deg), repr(site.zone_e), repr(site.zone_n)]
     elif c["downrange"]["uprange_m"] > 0:
-        args += ["--downrange", repr(c["downrange"]["uprange_m"])]
+        flag = "--downrange-burned" if c["downrange"]["burned_site"] else "--downrange"
+        args += [flag, repr(c["downrange"]["uprange_m"])]
     if commands is not None:
         args += ["--commands", str(commands)]
     if no_abort:
@@ -550,6 +552,34 @@ def downrange_site(b: Booster, base: Site, uprange: float, t: float, y) -> Downr
                    zone_e=float(-uprange * we / wh), zone_n=float(-uprange * wn / wh))
     enu = pad_enu(make_frames(base), r_ecef)
     return DownrangeSite(site, float(ti), r_ecef, float(enu[0]), float(enu[1]), math.degrees(math.atan2(we, wn)))
+
+
+def cpp_site(exe: Path, b: Booster, base: Site, tol: GateTolerance, t0: float, y0, config: Path = DOWNRANGE_FILE,
+             commands: Path | None = None) -> tuple[Site, dict]:
+    """The site as the C++ computes it from the config's definition (P20-01 natural or P21-01
+    burned), without flying the return (`--site-only`). Returns (Site, the JSON downrange block)."""
+    args = cpp_args(b, base, tol, t0, y0, config=config, commands=commands) + ["--site-only"]
+    r = subprocess.run([str(exe), *args], capture_output=True, text=True)
+    if not r.stdout.strip():
+        raise RuntimeError(f"vtvl_orbit recover --site-only printed nothing (exit {r.returncode}): {r.stderr.strip()}")
+    d = json.loads(r.stdout)["recovery"]
+    if "downrange" not in d:
+        raise RuntimeError(f"no site: {d.get('reason')}")
+    dr = d["downrange"]
+    site = replace(base, site_lat_deg=dr["site_lat_deg"], site_lon_deg=dr["site_lon_deg"], zone_e=dr["zone_site_e"],
+                   zone_n=dr["zone_site_n"])
+    return site, dr
+
+
+def check_burned_site(b: Booster, site: Site, t0: float, y0, commands: list[dict]) -> float:
+    """Independent check of a P21-01 site: replay the C++ segments of the nominal burned flight with
+    this module's dynamics, then predict the fall with this module's predictor. Returns the distance
+    [m] from that impact to the site (horizontal, in the site's plane)."""
+    t, y = replay(b, t0, y0, commands)
+    imp = predict_impact(b, site, t, y)
+    if not imp.found:
+        raise ValueError("no impact after the replayed entry burn")
+    return imp.tower_distance
 
 
 # --- Hypothetical test states ------------------------------------------------------------------

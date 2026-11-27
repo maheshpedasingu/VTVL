@@ -85,13 +85,13 @@ def sample(cfg: dict, cases: int | None = None) -> list[Case]:
 
 
 def nominal_site(exe: Path, t0: float, y0) -> tuple[rc.Site, dict]:
-    """The NOMINAL site from the C++ (and the same from the Python reference, checked)."""
+    """The NOMINAL site, computed ONCE from the declared nominal reference (the nominal separation
+    state, the downrange scenario, the nominal atmosphere), by the C++ per the scenario's site
+    definition (P21-01 burned trajectory, or P20-01 natural impact). Every dispersed case targets it."""
     cfg = rc.DOWNRANGE_FILE
-    b, base = rc.booster_from_files(cfg), rc.site_from_file(cfg)
-    up = rc.load_config(cfg)["downrange"]["uprange_m"]
-    py = rc.downrange_site(b, base, up, t0, y0)
-    return py.site, {"site_lat_deg": py.site.site_lat_deg, "site_lon_deg": py.site.site_lon_deg,
-                     "zone_e": py.site.zone_e, "zone_n": py.site.zone_n, "pad_e": py.pad_e, "pad_n": py.pad_n}
+    b, base, tol = rc.booster_from_files(cfg), rc.site_from_file(cfg), rc.tolerance_from_file(cfg)
+    site, dr = rc.cpp_site(exe, b, base, tol, t0, y0, config=cfg)
+    return site, dr
 
 
 def fly_case(exe: Path, site: rc.Site, t0: float, y0, case: Case, atm_ceiling: float) -> dict:

@@ -64,8 +64,9 @@ wind_east_mps = 0.0
 wind_north_mps = 0.0
 wind_ceiling_m = 20000.0
 
-[downrange]                         # P20-01/P20-03: the site is the computed natural impact;
+[downrange]                         # P21-01/P20-03: the site is computed (never stored);
 uprange_m = 5000.0                  # the abort zone centre is this far uprange of it
+burned_site = 1                     # P21-01 (approved): 1 the nominal burned-trajectory impact; 0 the P20-01 natural impact
 
 [numerics]
 rtol = 1e-9

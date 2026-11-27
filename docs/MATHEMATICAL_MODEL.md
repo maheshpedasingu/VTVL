@@ -3590,3 +3590,36 @@ no-burn natural impact)**, not the propellant or the q limit: every entry burn t
 dynamic pressure moves the impact tens of kilometres uprange of that site. A site at the impact of
 the nominal *burned* trajectory (where a real recovery vessel would be placed) has not been studied:
 proposed as P21-01.
+
+### 40b. P21-01: the nominal burned-trajectory site (approved 2026-11-26)
+
+Site (computed once from the nominal reference; regression reference only): 843.9 km E, 36.6 km N of
+the pad, **30.6 km uprange** of the natural impact (azimuth -87.7 deg from it, i.e. west). The
+nominal retrograde burn that defines it **runs dry** (99.3 t) with the predicted peak q still 74 kPa
+(limits_met = false). Independent check: the C++ burn replayed by the Python dynamics, then the
+Python predictor, falls 4.5 mm from the site.
+
+- **Nominal flight:** at the entry interface the steered burn is predicted to reach the 21.3 t landing
+  reserve with peak q 136 kPa and a 524 m miss: abort; ABORT_IN_ZONE (423 m from the centre, never
+  within 4.5 km of the site) through **281 kPa** in flight (LIMITS EXCEEDED). Not a safe abort.
+- **Dispersions** (100 cases, seed 20261126): 0 reached the gate; 100 ABORT_IN_ZONE (4.50 to 4.63 km
+  from the site); **100 exceeded the q limit in flight** (237 to 369 kPa, median 277 kPa); none
+  exceeded the heating limit. 83 were predicted to reach the reserve first, 17 to run dry.
+- **P21 grid against the burned site: still no feasible case** (96 flights). The failure modes:
+
+| Propellant at separation | What fails | Predicted at the end of the entry burn |
+| --- | --- | --- |
+| 99.3 t | landing reserve reached | q 136 kPa, miss 0.5 km |
+| 150 t | landing reserve reached | q 64 kPa, miss 1.1 km (the closest case: miss binding for every q limit >= 64 kPa) |
+| 200 to 400 t (30 %) | the burn turns the velocity upward (P20-05) | q 28 to 38 kPa, miss 4 to 16 km |
+| 400 t, 100 kPa, 30 % | entry COMPLETE (q 96 kPa, miss 50 m), then **no landing ignition reaches the gate** with 159 t still aboard | |
+| 500 t (30 %) | the booster reaches the ground during the entry burn | |
+| 50 % and 70 % | identical to each other (the 4 g cap); miss 13 to 16 km from 200 t | |
+
+- T2 (slower separations): all run dry; the miss grows from 6.5 km (-100 m/s) to 147 km (-500 m/s).
+
+**Finding:** moving the site to the burned trajectory removes the large misses at the reserve and at
+150 t, but the entry burn then reaches the landing reserve before meeting the q limit and the
+50 m miss together; heavier boosters burn so long that the retrograde burn reverses the descent;
+and a heavy booster that does complete its entry cannot land on the 10 % landing thrust. With the
+approved entry-burn-only guidance and this vehicle, **no studied combination recovers the booster.**

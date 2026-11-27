@@ -983,3 +983,27 @@ site being the no-burn natural impact; the q limit binds only at the 99.3 t rese
 | ID | Proposed |
 | --- | --- |
 | P21-01 | Redefine the downrange site (superseding P20-01's no-burn natural impact) as the impact of the nominal guided trajectory: a retrograde entry burn that stops when the predicted peaks are within the limits, then the descent, all computed (never stored); then re-run the Phase 20 nominal case, the dispersions and the P21 grid |
+
+## 2026-11-26 - P21-01 approved (supersedes P20-01's site definition)
+
+**P21-01 Approved:** the downrange recovery-site reference is the impact of the nominal burned
+trajectory, computed once from the declared nominal reference (the nominal separation state from the
+ascent, the downrange scenario file, the nominal atmosphere), never stored as configuration. The
+P20-01 natural impact is kept as the comparison baseline; the distance and direction between them
+are reported. Every dispersed and trade case targets that same nominal site. P20-02, P20-03 and
+P20-04 are unchanged. The site is a computed reference, NOT a validated safe landing location.
+Scenario key `downrange.burned_site` (1: P21-01, the default; 0: P20-01 for comparison).
+
+**Interpretation (Proposed, for review):**
+
+| ID | Proposed |
+| --- | --- |
+| P21-I1 | The nominal burned trajectory is: coast from separation, the P19-02 retrograde entry burn (no steering, no landing reserve) until the predicted peaks are within the limits or the propellant runs out, then ballistic to the ground. The landing burn is not part of it (the landing burn targets the site). If the burn cannot meet the limits, the site is still computed and labelled limits_met = false |
+
+## 2026-11-27 - P21-01 results
+
+MATHEMATICAL_MODEL section 40b. The burned-trajectory site is 30.6 km uprange of the natural impact;
+the nominal burn defining it runs dry (limits_met false). Nominal flight: infeasible, abort through
+281 kPa. Dispersions: 0/100 reach the gate, 100/100 exceed the q limit in flight. P21 grid: no
+feasible case; the closest is 150 t (q 64 kPa, miss 1.1 km at the landing reserve). With the
+approved entry-burn-only guidance and this vehicle, no studied combination recovers the booster.

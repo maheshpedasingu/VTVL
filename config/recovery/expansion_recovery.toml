@@ -65,6 +65,7 @@ wind_ceiling_m = 20000.0
 
 [downrange]                         # P20-01/P20-03: 0 = return to the launch site (this file)
 uprange_m = 0.0
+burned_site = 0                     # P21-01: unused here (launch-site mode)
 
 [numerics]
 rtol = 1e-9

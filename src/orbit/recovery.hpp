@@ -187,6 +187,15 @@ struct Impact {
     static constexpr double kInfDist = std::numeric_limits<double>::infinity();
 };
 
+struct Command {   // one integrated segment, for replay by the independent Python reference
+    double t{0.0};
+    double t_end{0.0};
+    Phase phase{Phase::Flip};
+    core::Vec3 u;          // ECI unit thrust direction (also the attitude when coasting)
+    double fraction{0.0};  // engine subset, 0 = coasting
+    double accel_cmd{0.0}; // commanded thrust acceleration [m/s^2] (throttle from it)
+};
+
 // P20-01: the downrange recovery site from a separation state. The natural (no-burn) impact of
 // (t, y) with the nominal atmosphere becomes the site; the abort zone centre is `uprange` metres
 // from it, opposite the horizontal ground velocity at the impact (P20-03). Every other value of
@@ -195,9 +204,29 @@ struct DownrangeSite {
     Site site;
     Impact natural;                 // with pad-ENU e, n of the impact
     double track_azimuth_deg{0.0};  // of the ground velocity at impact, from north toward east
+    // P21-01 (burned site): what the nominal retrograde entry burn did, and where the site lies
+    // from the natural impact (kept as the comparison baseline).
+    bool burned{false};
+    std::string entry_status;       // COMPLETE: the limits met; DEPLETED / GROUND / ...: they were not
+    double entry_propellant{0.0};   // kg
+    double entry_peak_q{0.0};       // predicted at the end of the burn [Pa]
+    double entry_peak_heat{0.0};    // [W/m^2]
+    double from_natural_m{0.0};     // horizontal distance natural impact -> site (natural's local ENU)
+    double from_natural_azimuth_deg{0.0};
+    Impact natural_impact;          // the natural impact (comparison baseline)
+    double entry_t_end{0.0};        // end of the nominal entry burn
+    std::vector<Command> commands;  // the segments from (t, y) to the end of the entry burn (for replay)
 };
 [[nodiscard]] DownrangeSite downrange_site(const Booster& b, const Site& base, double uprange, const Options& o, double t,
                                          const Y& y);
+
+// P21-01 (approved): the site is the impact of the NOMINAL burned trajectory from (t, y): the coast,
+// the P19-02 retrograde entry burn (no steering, no landing reserve) until the predicted peaks are
+// within `lim`, then ballistic to the ground; nominal atmosphere. The landing burn is not part of
+// it (the landing targets the site). The zone is `uprange` metres opposite the ground velocity at
+// that impact. The natural impact is reported for comparison.
+[[nodiscard]] DownrangeSite burned_site(const Booster& b, const Site& base, double uprange, const Limits& lim,
+                                       const Guidance& g, const Options& o, double t, const Y& y);
 
 // Ballistic prediction (no thrust) from (t, y) to the ground, with the flight's dynamics.
 [[nodiscard]] Impact predict_impact(const Booster& b, const Site& site, const Options& o, double t, const Y& y);
@@ -208,15 +237,6 @@ struct Burn {
     double t_end{0.0};
     double propellant{0.0};    // kg
     double ideal_dv{0.0};      // m/s
-};
-
-struct Command {   // one integrated segment, for replay by the independent Python reference
-    double t{0.0};
-    double t_end{0.0};
-    Phase phase{Phase::Flip};
-    core::Vec3 u;          // ECI unit thrust direction (also the attitude when coasting)
-    double fraction{0.0};  // engine subset, 0 = coasting
-    double accel_cmd{0.0}; // commanded thrust acceleration [m/s^2] (throttle from it)
 };
 
 // The guided return (no abort) predicted from a phase gate (P19-01): what the booster was
@@ -251,6 +271,7 @@ struct EntryReport {
     double propellant_used{0.0};        // kg
     double reserve_end{0.0};            // landing reserve at the end [kg] (NaN: landing infeasible)
     bool landing_feasible_end{false};
+    Y y_end{};                          // the state at the end of the entry burn (P21-01)
 };
 
 struct Result {

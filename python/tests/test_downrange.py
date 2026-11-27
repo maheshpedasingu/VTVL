@@ -45,7 +45,7 @@ def synthetic(b, site, ve=800.0, vu=-400.0, prop=30000.0):
 
 def test_downrange_scenario_holds_the_approved_values():
     c = rc.load_config(CFG)
-    assert c["downrange"]["uprange_m"] == 5000.0
+    assert c["downrange"]["uprange_m"] == 5000.0 and c["downrange"]["burned_site"] == 1  # P21-01
     assert (c["entry_steering"]["tilt_max_deg"], c["entry_steering"]["miss_tolerance_m"],
             c["entry_steering"]["reserve_update_s"]) == (15.0, 50.0, 1.0)
     assert (c["site"]["zone_radius_m"], c["site"]["keepout_radius_m"]) == (1000.0, 2000.0)
@@ -132,9 +132,11 @@ def test_wind_carries_the_fall(parts):
 # --- C++/Python cross-checks -------------------------------------------------------------------
 
 def test_cpp_site_matches_python(exe, parts):
+    # The P20-01 natural-impact definition (kept as the comparison baseline), against the Python site.
     b, base, tol = parts
     y = synthetic(b, base)
-    out = rc.run_cpp(exe, b, base, tol, 0.0, y, config=CFG, start_phase="descent", no_abort=True)
+    out = rc.run_cpp(exe, b, base, tol, 0.0, y, config=CFG, start_phase="descent", no_abort=True,
+                     overrides={("downrange", "burned_site"): 0})
     d = out["downrange"]
     py = rc.downrange_site(b, base, 5000.0, 0.0, y)
     assert d["label"].startswith("HYPOTHETICAL")
@@ -143,6 +145,21 @@ def test_cpp_site_matches_python(exe, parts):
     assert d["zone_site_e"] == pytest.approx(py.site.zone_e, abs=1e-3)
     assert d["zone_site_n"] == pytest.approx(py.site.zone_n, abs=1e-3)
     assert d["track_azimuth_deg"] == pytest.approx(py.track_azimuth_deg, abs=1e-6)
+
+
+def test_burned_site_is_where_the_replayed_burn_falls(exe, parts, tmp_path):
+    # P21-01: the C++ nominal burned flight replayed with the Python dynamics, then the Python
+    # predictor: it falls on the C++ site.
+    b, base, tol = parts
+    y = synthetic(b, base, prop=60000.0)
+    site, dr = rc.cpp_site(exe, b, base, tol, 0.0, y, config=CFG, commands=tmp_path / "c.csv")
+    assert dr["definition"].startswith("P21-01") and "NOT a validated safe landing location" in dr["definition"]
+    bs = dr["burned"]
+    assert bs["entry_status"] in ("COMPLETE", "DEPLETED", "NOT_NEEDED", "INFEASIBLE", "GROUND")
+    assert bs["limits_met"] == (bs["entry_status"] in ("COMPLETE", "NOT_NEEDED"))
+    assert bs["from_natural_m"] > 0
+    cmds = rc.read_commands(tmp_path / "c.csv")
+    assert rc.check_burned_site(b, site, 0.0, y, cmds) < 0.1
 
 
 def test_dispersed_atmosphere_replays(exe, tmp_path):
@@ -175,10 +192,14 @@ def test_full_nominal_downrange_never_uses_the_landing_reserve(exe, parts, separ
     t0, y0 = separation
     out = rc.run_cpp(exe, b, base, tol, t0, y0, config=CFG, no_abort=True)
     d = out["downrange"]
-    # Regression reference only (not a stored coordinate): about 874 km E, 38 km N of the pad.
-    assert d["site_pad_e"] == pytest.approx(874e3, abs=2e3) and d["site_pad_n"] == pytest.approx(37.6e3, abs=2e3)
+    bs = d["burned"]
+    # Regression references only (not stored coordinates): the natural impact about 874 km E, 38 km N;
+    # the P21-01 burned site about 844 km E, 37 km N (30.6 km uprange); the nominal burn runs dry.
+    assert bs["natural_pad_e"] == pytest.approx(874e3, abs=2e3) and bs["natural_pad_n"] == pytest.approx(37.6e3, abs=2e3)
+    assert d["site_pad_e"] == pytest.approx(844e3, abs=3e3) and bs["from_natural_m"] == pytest.approx(30.6e3, abs=2e3)
+    assert bs["entry_status"] == "DEPLETED" and not bs["limits_met"]
     py = rc.downrange_site(b, base, 5000.0, t0, y0)
-    assert d["site_lat_deg"] == pytest.approx(py.site.site_lat_deg, abs=1e-7)
+    assert bs["natural_pad_e"] == pytest.approx(py.pad_e, abs=1.0)
     e = out["entry"]
     assert out["outcome"] != "GATE_REACHED"
     assert e["status"] == "INFEASIBLE" and "landing reserve" in e["reason"]

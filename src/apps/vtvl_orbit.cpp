@@ -555,6 +555,8 @@ int run_recover(const std::vector<std::string>& a) {
     bool start_given = false;
     double uprange = 0.0;  // > 0: downrange recovery (P20-01), the site computed from --state
     bool given_site = false;
+    bool burned = false;     // P21-01
+    bool site_only = false;  // print the computed site and stop (no flight)
     try {
         using Set = std::function<void(const std::vector<double>&)>;
         const std::map<std::string, std::pair<std::size_t, Set>> opts{
@@ -602,6 +604,13 @@ int run_recover(const std::vector<std::string>& a) {
                 if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --downrange");
                 uprange = num(a[++k].c_str());
                 if (!(uprange > 0.0) || !std::isfinite(uprange)) throw std::invalid_argument("--downrange: the uprange distance must be > 0");
+            } else if (x == "--downrange-burned") {  // P21-01: the site is the nominal burned impact of --state
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --downrange-burned");
+                uprange = num(a[++k].c_str());
+                if (!(uprange > 0.0) || !std::isfinite(uprange)) throw std::invalid_argument("--downrange-burned: the uprange distance must be > 0");
+                burned = true;
+            } else if (x == "--site-only") {
+                site_only = true;
             } else if (x == "--downrange-site") {  // a given site (dispersions: the NOMINAL site)
                 if (k + 4 >= a.size()) throw std::invalid_argument("missing values after --downrange-site");
                 s.site_lat_deg = num(a[k + 1].c_str());
@@ -665,15 +674,21 @@ int run_recover(const std::vector<std::string>& a) {
     rc::DownrangeSite dr;
     try {
         if (uprange > 0.0) {
-            dr = rc::downrange_site(b, s, uprange, o, t0, y0);
+            dr = burned ? rc::burned_site(b, s, uprange, lim, g, o, t0, y0) : rc::downrange_site(b, s, uprange, o, t0, y0);
             s = dr.site;
         }
-        r = rc::fly_return(b, s, tol, lim, g, o, t0, y0, !commands_file.empty(), start);
+        if (site_only) {
+            if (!(uprange > 0.0)) throw std::invalid_argument("--site-only needs --downrange or --downrange-burned");
+            r.t_end = t0;
+            r.y_end = y0;
+        }
+        if (!site_only) r = rc::fly_return(b, s, tol, lim, g, o, t0, y0, !commands_file.empty(), start);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "vtvl_orbit recover: %s\n", e.what());
         std::printf("{\"recovery\": {\"ok\": false, \"outcome\": \"INTEGRATION_FAILED\", \"reason\": \"%s\"}}\n", json_escape(e.what()).c_str());
         return 2;
     }
+    if (!commands_file.empty() && site_only) r.commands = dr.commands;  // the nominal burned-site flight
     if (!commands_file.empty()) {
         std::ofstream f(commands_file);
         f << "t,t_end,phase,ux,uy,uz,fraction,accel_cmd\n";
@@ -778,13 +793,25 @@ int run_recover(const std::vector<std::string>& a) {
             // Distance from the natural impact to where the flight ended (the gate, or an impact).
             const auto end_ecef = rc::eci_to_ecef({r.y_end[0], r.y_end[1], r.y_end[2]}, r.t_end);
             const auto dn = end_ecef - f.tower;
-            const double end_from_site = std::hypot(dot(dn, f.te), dot(dn, f.tn));
-            std::printf(",\n \"downrange\": {\"label\": \"HYPOTHETICAL simulation target at the natural impact - not a real-world site\", "
+            const double end_from_site = site_only ? std::numeric_limits<double>::quiet_NaN() : std::hypot(dot(dn, f.te), dot(dn, f.tn));
+            std::printf(",\n \"downrange\": {\"label\": \"HYPOTHETICAL computed simulation target - not a real-world or validated landing site\", "
                         "\"site_lat_deg\": %.17g, \"site_lon_deg\": %.17g, \"site_pad_e\": %.17g, \"site_pad_n\": %.17g, "
                         "\"natural_impact_t\": %s, \"track_azimuth_deg\": %.17g, \"uprange_m\": %.17g, \"zone_pad_e\": %.17g, "
-                        "\"zone_pad_n\": %.17g, \"zone_site_e\": %.17g, \"zone_site_n\": %.17g, \"end_from_site_m\": %.17g}",
+                        "\"zone_pad_n\": %.17g, \"zone_site_e\": %.17g, \"zone_site_n\": %.17g, \"end_from_site_m\": %s, "
+                        "\"definition\": \"%s\"",
                         s.site_lat_deg, s.site_lon_deg, si.x, si.y, num_or_null(dr.natural.t).c_str(), dr.track_azimuth_deg, uprange, z.x, z.y, s.zone_e,
-                        s.zone_n, end_from_site);
+                        s.zone_n, num_or_null(end_from_site).c_str(), dr.burned ? "P21-01 nominal burned-trajectory impact (computed reference; NOT a validated safe landing location)"
+                                                           : given_site ? "given site" : "P20-01 natural (no-burn) impact");
+            if (dr.burned) {
+                const auto nat = rc::pad_enu(rc::make_frames(rc::Site{}), dr.natural_impact.ecef);
+                std::printf(", \"burned\": {\"entry_status\": \"%s\", \"entry_propellant_kg\": %.17g, \"entry_peak_q_end\": %.17g, "
+                            "\"entry_peak_heat_end\": %.17g, \"limits_met\": %s, \"natural_pad_e\": %.17g, \"natural_pad_n\": %.17g, "
+                            "\"from_natural_m\": %.17g, \"from_natural_azimuth_deg\": %.17g, \"site_impact_t\": %.17g}",
+                            dr.entry_status.c_str(), dr.entry_propellant, dr.entry_peak_q, dr.entry_peak_heat,
+                            dr.entry_status == "COMPLETE" || dr.entry_status == "NOT_NEEDED" ? "true" : "false", nat.x, nat.y,
+                            dr.from_natural_m, dr.from_natural_azimuth_deg, dr.natural.t);
+            }
+            std::printf("}");
         }
     }
     std::printf("}}\n");

@@ -984,6 +984,7 @@ Result fly(Ctx& c, double t0, const Y& y0, const Vec3& u0, Phase start, bool all
             er.peak_q_end = pr.peak_q;
             er.peak_heat_end = pr.peak_heat;
             er.propellant_used = m_start - fl.y[6];
+            er.y_end = fl.y;
         };
         if (objectives_met(pr)) {
             close_report("NOT_NEEDED", "");
@@ -1192,6 +1193,83 @@ DownrangeSite downrange_site(const Booster& b, const Site& base, double uprange,
     d.zone_n = -uprange * wn / wh;
     d.validate();
     out.site = d;
+    return out;
+}
+
+DownrangeSite burned_site(const Booster& b, const Site& base, double uprange, const Limits& lim, const Guidance& g,
+                          const Options& o, double t, const Y& y) {
+    DownrangeSite nat = downrange_site(b, base, uprange, o, t, y);  // validates; the comparison baseline
+    Options nominal = o;
+    nominal.env = Environment{};
+    nominal.abort_enabled = false;
+    Guidance retro = g;
+    retro.entry_tilt_max_deg = 0.0;  // the P19-02 retrograde burn: no steering, no reserve
+    // Any site will do for this flight (the retrograde burn does not use it): the natural one.
+    const GateTolerance tol;
+    Ctx c{b, nat.site, tol, lim, retro, nominal, make_frames(nat.site), 0};
+    const Vec3 u0 = normalized(v_air(nominal.env, y) * -1.0);
+    const Result r = fly(c, t, y, u0, Phase::Coast, false, true);
+    const EntryReport& e = r.entry;
+    if (e.status == "NOT_FLOWN") throw std::runtime_error("recovery: the burned-site flight did not reach the entry burn (" + r.reason + ")");
+    // Ballistic from the end of the entry burn (or from the entry interface when none was needed).
+    double ti = 0.0;
+    Y yi{};
+    {
+        const Cmd coast{};
+        double tt = e.t_end;
+        Y yy = e.y_end;
+        bool hit = false;
+        while (tt < e.t_end + 2000.0) {
+            const Advance a = advance(c, coast, tt, yy, tt + 0.5);
+            tt = a.t;
+            yy = a.y;
+            if (a.ground) {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit) throw std::runtime_error("recovery: no impact after the nominal entry burn");
+        ti = tt;
+        yi = yy;
+    }
+    const auto gi = ecef_to_geodetic(ecef_of(yi, ti));
+    const Vec3 up{std::cos(gi.lat) * std::cos(gi.lon), std::cos(gi.lat) * std::sin(gi.lon), std::sin(gi.lat)};
+    const Vec3 east{-std::sin(gi.lon), std::cos(gi.lon), 0.0};
+    const Vec3 north = cross(up, east);
+    const Vec3 w = ground_vel_ecef(yi, ti);
+    const double we = dot(w, east);
+    const double wn = dot(w, north);
+    const double wh = std::hypot(we, wn);
+    if (wh < 1e-6) throw std::runtime_error("recovery: no horizontal ground velocity at the burned impact (uprange undefined)");
+    DownrangeSite out;
+    out.burned = true;
+    out.natural_impact = nat.natural;
+    out.track_azimuth_deg = std::atan2(we, wn) / kDeg;
+    Site d = base;
+    d.site_lat_deg = gi.lat / kDeg;
+    d.site_lon_deg = gi.lon / kDeg;
+    d.zone_e = -uprange * we / wh;
+    d.zone_n = -uprange * wn / wh;
+    d.validate();
+    out.site = d;
+    out.natural.found = true;
+    out.natural.t = ti;
+    out.natural.ecef = ecef_of(yi, ti);
+    out.entry_status = e.status;
+    out.entry_propellant = e.propellant_used;
+    out.entry_peak_q = e.peak_q_end;
+    out.entry_peak_heat = e.peak_heat_end;
+    out.entry_t_end = e.t_end;
+    for (const auto& cmd : r.commands) {
+        if (cmd.t_end <= e.t_end + 1e-12) out.commands.push_back(cmd);
+    }
+    // Natural impact -> burned site, in the natural impact's local ENU.
+    const Frames fn = make_frames(nat.site);
+    const Vec3 dn = out.natural.ecef - fn.tower;
+    const double de = dot(dn, fn.te);
+    const double dnn = dot(dn, fn.tn);
+    out.from_natural_m = std::hypot(de, dnn);
+    out.from_natural_azimuth_deg = std::atan2(de, dnn) / kDeg;
     return out;
 }
 
