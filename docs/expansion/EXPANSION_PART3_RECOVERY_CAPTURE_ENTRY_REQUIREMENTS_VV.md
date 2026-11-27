@@ -1,10 +1,22 @@
 # VTVL expansion, Part 3: booster recovery, tower capture, entry, requirements, traceability, V&V
 
-Status: **Proposed** (2026-11-23). Addendum deliverables 3, 8, 9, 10, 11 and 12. Builds on Parts 1
-and 2 (decisions E1 to E8 and F1 to F10). Decisions H1 to H8 (section 7) need the owner's review.
-With this part all 13 addendum deliverables exist. Nothing in the code changes with this document.
+Status: written 2026-11-23 as Proposed; **revised 2026-11-27** for the results of Phases 12 to 21
+and the H8 amendments (sections 4 to 6 rewritten; status notes added to sections 1 to 3 and 7).
+Addendum deliverables 3, 8, 9, 10, 11 and 12. Builds on Parts 1 and 2. The earlier text is in the
+Git history. Status words follow section 6.4; nothing here makes a hypothetical value a verified one.
 
 ## 1. Booster recovery architecture (deliverable 3)
+
+> **Status 2026-11-27: investigated and CLOSED, infeasible for the current vehicle configuration
+> and entry-burn-only guidance** (docs/reports/RECOVERY_CLOSURE_P19_P21.md). What was built differs
+> from this plan: H1 was approved as **3-DoF only** (point mass; no grid fins, no attitude dynamics,
+> no gimbal, no capture); B2b aerodynamic descent was therefore not modelled. Implemented, unit-
+> and integration-tested, verified against closed forms where they exist, and independently
+> cross-checked against a Python reference: B1a flip (rate-limited turn), B1b boostback
+> (predictor-corrector, horizontal / minimum-norm / upward-only loft), B1c coast, B2a entry burn
+> (retrograde, later steered with a protected landing reserve), B2c ZEM/ZEV landing burn to an
+> approach gate (not B3 capture), the phase-gate aborts of 1.3, and a downrange variant (Phase 20,
+> P21-01). No case reached the approach gate within the limits. The plan below is kept as written.
 
 ### 1.1 Return profile
 
@@ -36,6 +48,9 @@ a designated safe zone away from the tower (a ground or sea impact area), logged
 its reason. Never into the tower.
 
 ## 2. Tower capture engineering specification (deliverable 8)
+
+> **Status 2026-11-27: Proposed only; not implemented.** H3 to H5 stay Proposed and are blocked: no
+> booster reached the approach gate (section 1), so capture has nothing to start from.
 
 A **hypothetical** mechanical catching system, inspired by the published concept of catching a
 booster with tower arms. Its success is decided by simulated relative motion and contact forces,
@@ -94,6 +109,14 @@ spacecraft recovery is landing on legs (section 3).
 
 ## 3. Atmospheric entry and recovery specification (deliverable 9)
 
+> **Status 2026-11-27:** 3.1 and 3.3 **implemented, tested and verified** in Phases 15 and 16 for a
+> 3-DoF point mass at constant trim (not the belly-first attitude, flaps or flip of the plan): the
+> entry corridor (ENT-01) and bank-angle predictor-corrector guidance (ENT-02, ENT-V2 campaign).
+> 3.2: Sutton-Graves heating and its integral and g-load are implemented; the atmosphere above
+> 86 km is a vacuum or an isothermal placeholder, **not** the 1000 km table (ENV-12 not met);
+> aerodynamic tables are constant placeholders. 3.4 terminal descent and landing for the spacecraft:
+> **not implemented** (REC-01).
+
 ### 3.1 Spacecraft entry from low Earth orbit and from the Moon
 
 | Item | LEO return | Lunar return |
@@ -127,72 +150,82 @@ with the existing contact model and touchdown criteria (P7-03 family, per vehicl
 
 ## 4. System requirements additions (deliverable 10)
 
-New requirement families, added to the existing specification (which keeps every current
-requirement for VTVL-H1). "Shall" statements in short form; each is verified by the IDs in section 6.
+Revised 2026-11-27 under H8 (amended): a numerical acceptance criterion and its source for each
+requirement, a status, and the requirements for the ascent and the sizing (ASC, SZ) added. The
+hop's requirements are unchanged. "Met (analysis)" means met by an implemented and tested model
+whose guidance or inputs are truth-fed or placeholder values: a property of the model, not of a
+vehicle. Status words: section 6.4.
 
-| ID | Requirement |
-| --- | --- |
-| ENV-10 | The simulation shall model a round, rotating Earth (WGS 84) with J2 for expansion missions |
-| ENV-11 | The simulation shall model the Moon's gravity and position at fidelity G2 or higher in cislunar phases |
-| ENV-12 | The atmosphere shall extend to at least 1000 km altitude for entry |
-| ORB-01 | The simulation shall propagate orbits with an adaptive integrator in coast phases and report its error control |
-| ORB-02 | The simulation shall compute and log orbital elements, periapsis, apoapsis, period, energy and angular momentum |
-| ORB-03 | Transfer and manoeuvre design shall be computed by algorithms (patched conics, Lambert, differential correction), never hand-entered trajectories |
-| MV-01 | The executive shall run several vehicles on one mission clock, each with its own state, sensors, flight computer and telemetry |
-| MV-02 | Results shall not depend on the order in which vehicles are stepped |
-| SEP-01 | Stage separation shall conserve mass and momentum (internal forces only) and shall be checked for recontact |
-| BST-01 | The booster shall return autonomously from separation to the tower approach gate or a safe abort zone |
-| BST-02 | The booster shall abort to a safe zone whenever its predicted state leaves a gate corridor |
-| TWR-01 | Capture shall be decided by the criteria CAP-1 to CAP-8 from simulated relative motion and contact forces |
-| SC-01 | The spacecraft shall reach a configurable Earth orbit under its own guidance after separation |
-| SC-02 | The spacecraft shall execute TLI, midcourse corrections, and (P4) LOI and TEI computed in flight |
-| SC-03 | A lunar flyby shall be classified by the spacecraft's energy relative to the Moon; a bound orbit shall only be reported after LOI with negative lunar energy |
-| ENT-01 | A return trajectory shall be accepted only if its predicted entry flight-path angle lies inside the computed corridor |
-| ENT-02 | Entry guidance shall respect stated g-load and heating-indicator limits and report them |
-| REC-01 | The spacecraft shall land on legs with touchdown criteria of the P7-03 family; tower capture of the spacecraft is a separate, labelled concept |
-| MIS-01 | Every mission phase transition shall be an event from a guidance algorithm or physical condition, logged with its reason |
-| MIS-02 | Assumptions that stand in for unsimulated operations (for example propellant loaded in orbit, E2) shall be explicit events and shown wherever results are shown |
-| TLM-10 | Telemetry and replay shall carry several vehicles and celestial bodies (schema versions 2) |
-| FSW-10 | Each vehicle's flight software shall use only its own sensors and messages; no ground truth outside the flagged test mode |
+| ID | Requirement | Acceptance criterion (source) | Status 2026-11-27 |
+| --- | --- | --- | --- |
+| ENV-10 | Round, rotating Earth (WGS 84) with J2 for expansion missions | Frames round trip and J2 secular drift within the stated tolerances (MATHEMATICAL_MODEL 27; ORB-V3, ORB-V5) | **Met (analysis)**: implemented, unit-tested, verified (L4), cross-checked (L3). The hop keeps its flat Earth (E1) |
+| ENV-11 | Moon gravity and position at G2 or higher in cislunar phases | G2 analytic Moon within its stated bound of JPL Horizons; G3 from DE441 tables (MATHEMATICAL_MODEL 29, 31; GRAV-V1 to V4) | **Met (analysis)**: G2 and G3 implemented and verified |
+| ENV-12 | Atmosphere to at least 1000 km for entry | The sourced US76 table to 1000 km reproduced (ATM-V1) | **Not met**: vacuum or isothermal placeholder above 86 km (P15-03) |
+| ORB-01 | Adaptive integration in coast phases, error control reported | DOP853 with rtol/atol stated per run; energy and momentum conservation and Kepler agreement (MATHEMATICAL_MODEL 27; ORB-V1, V2, V6) | **Met (analysis)** |
+| ORB-02 | Orbital elements, periapsis, apoapsis, period, energy, angular momentum computed and logged | Round trip incl. singular cases (ORB-V4) | **Met (analysis)** |
+| ORB-03 | Transfers computed by algorithms, never hand-entered | Hohmann vs vis-viva, Lambert recovers the arc, free return closes on its targets (ORB-V7, V8, TRF-V1) | **Met (analysis)** |
+| MV-01 | Several vehicles on one mission clock, each with its own sensors, flight computer, telemetry | MV-V1 | **Not implemented** (2027; E6, F9) |
+| MV-02 | Results independent of vehicle stepping order | MV-V2 | **Not implemented** (2027) |
+| SEP-01 | Separation conserves mass and momentum; recontact checked | Momentum conserved to rounding; ignition clearance >= 2 m (Phase 18 spec) | **Partly met (analysis)**: impulsive separation conserving momentum, a clearance condition; no stroke (F8), no full recontact check |
+| ASC-01 | The two-stage vehicle reaches the target orbit under its ascent guidance, with measured exit gates | AV-1 insertion errors (radius 0.1 m, flight-path angle 1e-6 deg, speed 1e-4 m/s, inclination 1e-6 deg, x tolerance_scale), AV-2 constraints C1 to C8, AV-3 loss identity (docs/specs P18; MATHEMATICAL_MODEL 35 to 37) | **Met (analysis)**: implemented, tested, verified (L4, L5 convergence), cross-checked (L3). Guidance truth-fed; vehicle values hypothetical |
+| SZ-01 | The vehicle is sized by a tool from stated assumptions, never from a real vehicle's numbers | Closed-form sizing reproduced by tests; every assumption labelled (S-01 to S-04; MATHEMATICAL_MODEL 34) | **Met (analysis)** |
+| SZ-02 | The P3 and P4 propellant needs are computed | The P3/P4 table of Part 1 section 3.2 recomputed by the tool (Phase 17) | **Met (analysis)** |
+| BST-01 | The booster returns autonomously from separation to the tower approach gate or a safe abort zone | Gate: horizontal <= 5 m, vertical +-5 m, horizontal speed <= 2 m/s, vertical speed 0 +- 5 m/s (S-08); every margin reported | **Not met**: implemented and tested; no case reached the gate within the limits (closure report) |
+| BST-02 | Abort to a safe zone whenever the predicted state leaves a gate corridor | Predicted AND actual impact in the zone; predicted and flown abort trajectories outside the keep-out (P19-07, P20-03) | **Logic met, outcome not safe**: aborts executed and evaluated as specified; every abort that reached the zone exceeded the q limit in flight |
+| TWR-01 | Capture decided by CAP-1 to CAP-8 | TWR-V1 to V3 | **Not implemented** (blocked, section 2) |
+| SC-01 | The spacecraft reaches a configurable Earth orbit under its own guidance | AV-1 (as ASC-01) | **Met (analysis)** through ASC-01; guidance truth-fed, not flight software |
+| SC-02 | TLI, midcourse corrections and (P4) LOI and TEI computed in flight | TRF-V1, TRF-V2 | **Partly**: TLI designed by differential correction (impulsive, on the ground, Phase 13); no midcourse, LOI, TEI; nothing computed in flight |
+| SC-03 | A flyby classified by lunar energy; a bound orbit only after LOI | LUN-V1 | **Partly**: lunar energy computed and the P3 flyby classified (MATHEMATICAL_MODEL 30); no LOI |
+| ENT-01 | A return accepted only inside the computed corridor | ENT-V1: corridor edges reproduce skip-out and the limit | **Met (analysis)** (Phase 15) |
+| ENT-02 | Entry guidance respects stated g-load and heating limits and reports them | ENT-V2 campaign within the acceptance (Phase 16) | **Met (analysis)**: guidance uses an onboard density estimate, not the true atmosphere |
+| REC-01 | The spacecraft lands on legs (P7-03 family) | REC-V1 | **Not implemented** |
+| MIS-01 | Every phase transition is an event with a logged reason | MIS-V1 | **Partly**: ascent and recovery phases end on located events with logged reasons; no mission executive |
+| MIS-02 | Assumptions standing in for unsimulated operations are explicit events | MIS-V2 | **Not implemented** (P4 not flown) |
+| TLM-10 | Telemetry and replay carry several vehicles and bodies (schema v2) | TLM-V10 | **Not implemented** |
+| FSW-10 | Each vehicle's flight software uses only its own sensors; no truth outside the test mode | V-14 per vehicle | **Not met for the expansion vehicles**: their guidance runs in `vtvl_orbit` on true states (E6 note); met for the hop (V-14) |
 
 ## 5. Traceability matrix (deliverable 11)
 
-| Requirement | Design (where) | Verification | Phase |
-| --- | --- | --- | --- |
-| ENV-10 | Part 2 section 1.1 frames; 2.1 G1 | ORB-V3, ORB-V5, GRAV-V1 | 12, 14 |
-| ENV-11 | Part 2 section 2.1 G2/G3 | GRAV-V2, GRAV-V3, GRAV-V4 | 19 |
-| ENV-12 | Part 3 section 3.2 | ATM-V1 (US76 table to 1000 km) | 21 |
-| ORB-01 | Part 2 section 1.2 | ORB-V1, ORB-V2, ORB-V6, ORB-V10 | 12 |
-| ORB-02 | Part 2 section 1.1 | ORB-V4 | 12 |
-| ORB-03 | Part 2 section 3.2 | ORB-V7, ORB-V8, TRF-V1 (free return closes on target) | 12, 19 |
-| MV-01 | Part 2 section 4.4 | MV-V1 (two vehicles, independent FSW processes, SIL equality per vehicle) | 14 |
-| MV-02 | Part 2 section 4.4 | MV-V2 (permuted stepping order, identical output) | 14 |
-| SEP-01 | Part 2 sections 4.2, 4.3 | SEP-V1 to SEP-V4 | 15 |
-| BST-01 | Part 3 section 1.1 | BST-V1 (campaign: reaches the gate within corridor) | 16 |
-| BST-02 | Part 3 section 1.3 | BST-V2 (dispersed and faulted runs abort to the safe zone, never the tower) | 16 |
-| TWR-01 | Part 3 section 2 | TWR-V1 (contact model by hand), TWR-V2 (capture campaign vs CAP-1 to 8), TWR-V3 (failed captures detected) | 17 |
-| SC-01 | Part 2 section 3.3 | SC-V1 (insertion accuracy campaign) | 18 |
-| SC-02 | Part 2 section 3.2 | TRF-V1, TRF-V2 (midcourse correction convergence) | 19, 20 |
-| SC-03 | Part 2 section 3.1 | LUN-V1 (flyby energy positive, LOI energy negative, logged correctly) | 20 |
-| ENT-01 | Part 3 section 3.1 | ENT-V1 (corridor edges reproduce skip-out and limit violation) | 21 |
-| ENT-02 | Part 3 section 3.3 | ENT-V2 (guided entry campaign within limits) | 21 |
-| REC-01 | Part 3 section 3.4 | REC-V1 (landing campaign, criteria) | 21 |
-| MIS-01 | Part 1 section 2.2 | MIS-V1 (every transition has a logged guard; inspection + test) | 14 onward |
-| MIS-02 | Part 1 section 3.2 | MIS-V2 (assumption events present in run.json and viewer) | 20 |
-| TLM-10 | Part 2 section 4.4 | TLM-V10 (schema v2 round trip, replay equals stream) | 14 |
-| FSW-10 | Part 1 E6 | V-14 extended per vehicle | 14 |
+Revised 2026-11-27 (H8): the phases are the ones that actually did the work; test files added.
+C++ tests are in `tests/unit/`, Python tests in `python/tests/`.
+
+| Requirement | Design (where) | Verification | Test files | Phase (actual) |
+| --- | --- | --- | --- | --- |
+| ENV-10 | Part 2 1.1; MATHEMATICAL_MODEL 27 | ORB-V3, ORB-V5 | `test_phase12_orbit.cpp`, `test_orbit.py` | 12 |
+| ENV-11 | Part 2 2.1; MATHEMATICAL_MODEL 29, 31 | GRAV-V1 to V4 | `test_phase12c_moon_time.cpp`, `test_phase14_ephemeris.cpp`, `test_orbit.py` | 12c, 14 |
+| ENV-12 | Part 3 3.2 | ATM-V1 (not yet possible) | `test_phase15_entry.cpp` (the placeholder only) | 15 (placeholder) |
+| ORB-01, ORB-02 | Part 2 1.1, 1.2 | ORB-V1, V2, V4, V6 | `test_phase12_orbit.cpp`, `test_integrators.py`, `test_orbit.py` | 12 |
+| ORB-03 | Part 2 3.2 | ORB-V7, V8, TRF-V1 | `test_phase12b_transfer.cpp`, `test_phase13_freereturn.cpp`, `test_orbit.py` | 12b, 13 |
+| SEP-01 | Part 2 4.2 | Phase 18 separation test | `test_phase18_ascent.cpp` (`SeparationConservesMomentumAndPartsTheStages`) | 18 |
+| ASC-01 | docs/specs (P18); MATHEMATICAL_MODEL 35 to 37 | AV-1 to AV-3, L5 convergence | `test_phase18_ascent.cpp`, `test_phase18c_config.cpp`, `test_ascent.py`, `test_ascent_config.py` | 18, 18b, 18c |
+| SZ-01, SZ-02 | MATHEMATICAL_MODEL 34 | sizing tests | `test_sizing.py` | 17 |
+| BST-01, BST-02 | Part 3 1; MATHEMATICAL_MODEL 38 to 40 | gate and abort checks, cross-checks, campaigns | `test_phase19_recovery.cpp`, `test_phase20_downrange.cpp`, `test_recovery.py`, `test_downrange.py`, `test_recovery_trade.py` | 19, 20, 21 |
+| SC-01 | as ASC-01 | AV-1 | as ASC-01 | 18 |
+| SC-02, SC-03 | Part 2 3.1, 3.2; MATHEMATICAL_MODEL 30 | TRF-V1 (TLI only); lunar energy | `test_phase13_freereturn.cpp`, `test_orbit.py` | 13 |
+| ENT-01 | Part 3 3.1; MATHEMATICAL_MODEL 32 | ENT-V1 | `test_phase15_entry.cpp`, `test_orbit.py` | 15 |
+| ENT-02 | Part 3 3.3; MATHEMATICAL_MODEL 33 | ENT-V2 | `test_phase16_entry_guidance.cpp`, `test_orbit.py` | 16 |
+| MIS-01 | Part 1 2.2 | event and reason tests | `test_phase18c_config.cpp` (`EveryTerminationReasonIsProduced`), `test_phase19_recovery.cpp` | 18c, 19 (partly) |
+| FSW-10 | Part 1 E6 | V-14 | V-14 ctest (`V14_fsw_isolation`) | hop only |
+| MV-01, MV-02, TWR-01, REC-01, MIS-02, TLM-10 | Parts 1 to 3 | MV-V1/V2, TWR-V1 to V3, REC-V1, MIS-V2, TLM-V10 | none | not done |
 
 ## 6. Verification and validation plan (deliverable 12)
 
-### 6.1 Levels
+### 6.1 Levels (one scheme, H8 amendment 1)
 
-| Level | What | Examples |
+The project's levels, as used since Phase 18 (they replace the five levels first written here):
+
+| Level | What | Example |
 | --- | --- | --- |
-| L1 Unit | One function against a known answer | Elements conversion, Kepler solver, contact force by hand |
-| L2 Model verification | A model against an analytic solution, a published value or an independent implementation | ORB-V1 to V10, GRAV-V1 to V4, SEP-V1 to V4 |
-| L3 Integration | Several models and the flight software together, in-process and SIL | MV-V1, BST-V1, SC-V1 |
-| L4 Mission campaigns | Monte Carlo over dispersions and faults, per profile | P1 to P4 campaigns with success rates and margins |
-| L5 Validation | Comparison with published flight data or authoritative analyses where they exist | Apollo-era free-return and entry values; published ascent and entry profiles; always labelled as comparison of a hypothetical vehicle |
+| L1 Unit | One function against a known answer | Kepler solver, contact force by hand |
+| L2 Integration | Several models (and the flight software where it exists) together | ascent with staging; recovery phases in sequence; SIL |
+| L3 Independent implementation | The same quantity from an independent implementation | the Python references (replay of the C++ segments, re-flown designs) |
+| L4 Analytical | Against a closed form or a published value | J2 secular drift, Allen-Eggers, sqrt(2h/g) |
+| L5 Convergence | Results unchanged under tighter numerical settings | ascent margin vs rtol 1e-8 to 1e-12 |
+| L6 Platform | The same results on Windows (MSVC) and Linux (GCC, Clang), and in CI | ctest and pytest on both |
+| Campaign | Monte Carlo over dispersions and faults, with every case reported | ENT-V2, the 100-case recovery dispersions |
+| External validation | Against published flight data or authoritative analyses, labelled as a comparison of a hypothetical vehicle | **none done yet** (R-01, P4-08, is the first planned) |
+
+None of L1 to L6 or a campaign is physical validation.
 
 ### 6.2 Rules carried over from the baseline
 
@@ -206,9 +239,27 @@ viewer is never a verification method.
 
 A phase is accepted when its requirements' verification tests pass on both platforms, its campaign
 results and limitations are documented in MATHEMATICAL_MODEL.md, and the owner approves its
-decisions (as for Phases 1 to 10).
+decisions (as for Phases 1 to 10). A requirement may be "Not met" at acceptance when the finding is
+the result (as BST-01): acceptance is of the evidence, not of a success.
+
+### 6.4 Status words (used in Parts 1 to 3 from 2026-11-27)
+
+| Word | Meaning |
+| --- | --- |
+| Proposed | Written for the owner's decision; nothing built |
+| Researched | Studied and written up (methods, sources); nothing built |
+| Specified | A specification approved; nothing built |
+| Implemented | Code exists |
+| Unit-tested | L1 tests pass |
+| Integration-tested | L2 tests pass |
+| Verified | L4 and, where applicable, L5 and L6 pass |
+| Independently validated | L3: agrees with an independent implementation. **Not** physical validation |
+| Met / Partly met / Not met | Against the acceptance criterion of section 4 |
 
 ## 7. Decisions to approve
+
+Status 2026-11-27: H1 approved (amended to 3-DoF), H2, H6, H7 and H8 (amended) approved; H3 to H5
+still Proposed (blocked). See DECISIONS.md.
 
 | ID | Decision | Recommended | Alternatives |
 | --- | --- | --- | --- |

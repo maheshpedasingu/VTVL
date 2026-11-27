@@ -1,14 +1,22 @@
 # VTVL expansion, Part 2: orbital mechanics, Earth–Moon gravity, spacecraft mission, stage separation
 
-Status: **Proposed** (2026-11-23). Addendum deliverables 5, 6, 4 and 7, in that order (the
-mission architecture builds on the first two). Builds on Part 1 and decisions E1 to E8. Decisions
-F1 to F10 (section 5) need the owner's review. Nothing in the code changes with this document.
+Status: written 2026-11-23 as Proposed; **revised 2026-11-27** with status notes for the results of
+Phases 12 to 21 (sections 1 to 5; the plan text is kept as written, the earlier version is in the
+Git history). Addendum deliverables 5, 6, 4 and 7. Status words follow Part 3 section 6.4.
 
 Physical constants below are the published values the implementation will use; each is re-checked
 against its source document when the code is written (Phase 12), and recorded with that source in
 the vehicle and environment files.
 
 ## 1. Orbital mechanics research plan (deliverable 5)
+
+> **Status 2026-11-27: implemented, unit-tested, verified and independently cross-checked**
+> (Phases 12, 12b, 12c; MATHEMATICAL_MODEL 27 to 29): ECI/ECEF/geodetic frames, two-body and J2,
+> DOP853 adaptive integration with error control, orbital elements, Hohmann, Lambert, the CR3BP,
+> time scales with the leap-second table. Each C++ routine has a NumPy/SciPy reference (F10).
+> Deviation from F1: the default relative tolerance is set per use and stated in every result
+> (1e-10 in the ascent, 1e-9 in the recovery), not a single 1e-12; in the ascent's L5 study, 1e-8 to 1e-12
+> change the margin by under 1 kg (no such study was made for the recovery).
 
 ### 1.1 What must be computed
 
@@ -53,6 +61,10 @@ the vehicle and environment files.
 
 ## 2. Earth–Moon gravitational model plan (deliverable 6)
 
+> **Status 2026-11-27:** G1 (J2), G2 (analytic Moon) and G3 (JPL DE441 Moon and Sun tables,
+> 2026-11-01 to 2028-01-01, vendored with SHA-256) **implemented and verified** (Phases 12c, 14;
+> GRAV-V1 to V4). G4 not implemented.
+
 ### 2.1 Fidelity ladder
 
 | Level | Model | Use |
@@ -83,6 +95,12 @@ Horizons for a published spacecraft trajectory segment where data are public. GR
 (circular Moon, no Sun, no J2) reproduces the CR3BP integrator.
 
 ## 3. Spacecraft Earth–Moon mission architecture (deliverable 4)
+
+> **Status 2026-11-27:** the P3 free-return **design** is implemented and verified (Phase 13, at G2
+> and G3: one impulsive TLI from a 200 km parking orbit closing on perilune and entry angle,
+> re-flown by SciPy, accepted inside the entry corridor). Entry (3.4) is in Part 3 section 3.
+> **Not implemented:** spacecraft flight software and navigation (3.3, F6), midcourse corrections,
+> P4 (LOI, TEI, the refuelling assumption). Everything is analysis on true states.
 
 ### 3.1 Profiles (from Part 1)
 
@@ -124,6 +142,12 @@ model in Part 3; the return trajectory is only accepted if its predicted flight-
 that corridor (addendum: return toward Earth does not guarantee a successful entry).
 
 ## 4. Stage separation and multi-vehicle dynamics (deliverable 7)
+
+> **Status 2026-11-27:** the Phase 18 ascent has a separation **impulse** that conserves momentum,
+> with ignition conditions (clearance, dynamic pressure, wait), implemented and tested. That is
+> F8's *alternative* (instant impulse), not the recommended stroke, which stays Proposed. The mated
+> stack (4.1, F7), the full recontact check (4.3) and the multi-vehicle executive (4.4, F9) are
+> **not implemented** (2027 under E8).
 
 ### 4.1 Mated stack
 
@@ -169,6 +193,8 @@ limits.
   stepped in within a step (tested by permuting the order).
 
 ## 5. Decisions to approve
+
+Status 2026-11-27: F1 to F5 and F10 approved; F6 to F9 still Proposed (2027). See DECISIONS.md.
 
 | ID | Decision | Recommended | Alternatives |
 | --- | --- | --- | --- |

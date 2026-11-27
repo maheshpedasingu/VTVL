@@ -1,8 +1,10 @@
 # VTVL expansion, Part 1: audit, concept of operations, two-stage architecture, roadmap
 
-Status: **Proposed** (2026-11-23). Answers section 7 of the Mission Expansion Addendum
-(`docs/directives/MISSION_EXPANSION_ADDENDUM.md`). Decisions E1 to E8 (section 6) need the owner's
-review. Nothing in the code changes with this document.
+Status: written 2026-11-23 as Proposed; **revised 2026-11-27** for the results of Phases 12 to 21
+(status notes in sections 1 and 3; section 4 replaced by the approved, amended E8 scope; section 5
+gains the actual phases; section 6 gains a status line). The earlier text is in the Git history.
+Answers section 7 of the Mission Expansion Addendum (`docs/directives/MISSION_EXPANSION_ADDENDUM.md`).
+Status words follow Part 3 section 6.4.
 
 The addendum asks for 13 deliverables. They are delivered in three parts, each reviewed before the
 next is written, because later ones depend on decisions made here:
@@ -18,6 +20,13 @@ reusable super-heavy booster and spacecraft, never a reproduction of a real vehi
 specifications, software or performance.
 
 ## 1. Architecture audit: what the existing VTVL supports
+
+> **Status 2026-11-27:** the table below is the audit of 23 November (Phases 1 to 10). Since then a
+> separate library and program, `vtvl_orbit`, provide the round rotating Earth, J2, the Moon (G2,
+> G3), transfers, the free return, entry, the ascent to orbit and the recovery analysis. **The hop
+> (VTVL-H1) and its executive, flight software and tests are unchanged (E1).** The expansion work
+> does not yet use the Phase 9 flight-software interface: its guidance runs inside `vtvl_orbit` on
+> true states (E6 note; FSW-10 not met for the expansion vehicles).
 
 | Area | Today (Phases 1 to 10) | Needed for the expansion | Reuse |
 | --- | --- | --- | --- |
@@ -88,6 +97,13 @@ its reason (as the hop's state machine does today), never by a timer in the visu
 
 ## 3. Two-stage vehicle architecture
 
+> **Status 2026-11-27:** sized by the Phase 17 tool (E3; assumptions S-01 to S-04, all
+> hypothetical): liftoff mass 2888.7 t for a 100 t payload (`config/vehicles/expansion_sized.toml`).
+> The Phase 18 ascent flies it to a 200 km, 28.5 deg orbit with a 9.27 t propellant margin; its exit
+> gates AV-1 to AV-3 pass (analysis, truth-fed guidance). The booster's 99.3 t return reserve does
+> not allow any studied recovery (Part 3 section 1). The P3/P4 table below was recomputed by the
+> tool (the 2026-11-24 correction).
+
 ### 3.1 Configuration
 
 - **Booster (working name VTVL-B1).** Cylindrical tank stack, engine cluster with central gimballed
@@ -136,16 +152,25 @@ shown.
 
 ## 4. What can honestly be ready by 31 December 2026
 
-38 days remain. The addendum's own priority list asks for a credible architecture and an initial
-orbital module "if the baseline milestones permit it". The baseline (hop, model, physics, landing
-controller, fault management, SIL, viewer) is complete, so:
+**Revised 2026-11-27 to the approved, amended E8.** The scope first written here (documents,
+orbital module, sizing tool, a demonstration of "hop + orbit propagation") is superseded; the
+original text is in the Git history.
 
-| By 31 Dec 2026 | Not before 2027 |
+| By 31 Dec 2026 (E8 amended) | State on 2026-11-27 |
 | --- | --- |
-| All 13 expansion documents, reviewed (Parts 1 to 3) | Two-vehicle 6-DoF ascent and separation |
-| Orbital mechanics module: ECI/ECEF frames, two-body and J2 propagation, adaptive integrator, orbital elements, verified (energy, angular momentum, Kepler problem, J2 nodal regression) | Booster recovery and tower capture |
-| Python sizing tool for the two-stage vehicle, with the P3/P4 propellant analysis | Earth–Moon transfer, lunar operations, return and entry |
-| A reproducible demonstration: hop + orbit propagation, with documentation | Visualization of orbital and lunar scenes |
+| Expansion documents (Parts 1 to 3) updated for Phases 12 to 21 and reviewed by the owner | Updated (this revision); review pending |
+| Orbital mechanics module: frames, two-body and J2, adaptive integration, elements, verified | **Implemented and verified** (Phases 12 to 12c), extended by Phases 13 to 16 |
+| Python sizing tool with the P3/P4 propellant analysis | **Implemented and tested** (Phase 17) |
+| One reproducible demonstration of four components: the hop, the ascent to orbit, orbit propagation, the Phase 19 to 21 recovery finding (infeasible) | **Not built**: Phase 22 specification to be approved first |
+
+| Not before 2027 |
+| --- |
+| Multi-vehicle 6-DoF ascent and separation (MV-01, F7 to F9); flight software for the booster and spacecraft (E6) |
+| 6-DoF booster recovery (closure report section 9) and tower capture (H3 to H5) |
+| Earth-Moon operations beyond the P3 design: midcourse, LOI, TEI, P4 (SC-02, SC-03) |
+| Spacecraft landing (REC-01); orbital and lunar visualization |
+
+No new capability is added for the demonstration: it packages what is implemented and tested.
 
 ## 5. Roadmap
 
@@ -167,7 +192,34 @@ controller, fault management, SIL, viewer) is complete, so:
 Each phase keeps the project's exit gates: decisions recorded, verification by analysis and
 tests, mutation checks, Windows and Linux passing, the owner's approval.
 
+**The phases actually done (2026-11-27).** The numbering above was the plan; the work took a
+different order, as analysis in `vtvl_orbit` rather than in the 6-DoF executive:
+
+| Phase | Content | Status |
+| --- | --- | --- |
+| 11 | Expansion documents Parts 1 to 3 | Written 2026-11-23; revised 2026-11-27 |
+| 12, 12b, 12c | Orbital module; transfers and CR3BP; time, analytic Moon, G2 | Implemented, verified |
+| 13 | P3 free-return design | Implemented, verified |
+| 14 | JPL ephemeris, G3 | Implemented, verified |
+| 15, 16 | Entry corridor; entry guidance (3-DoF) | Implemented, verified |
+| 17 | Vehicle sizing | Implemented, tested |
+| 18, 18b, 18c | Ascent to orbit (3-DoF point mass), exit gates, provenance | Implemented, verified (analysis) |
+| 19, 20, 21 | Booster recovery: return to launch site, downrange, trade study (3-DoF) | Implemented, tested; **closed, infeasible** |
+| 22 | The reproducible December demonstration (E8) | Specification next |
+
+**Deviation found in the 2026-11-27 revision (for the owner's decision):** E4 (approved) says
+fixed-step RK4 for powered, separation and contact phases. The Phase 18 to 21 powered flight is
+integrated with adaptive DOP853 (rtol 1e-10 ascent, 1e-9 recovery) with events located, and no
+decision records the change. The results are not in question (in the ascent's L5 study, rtol 1e-8 to
+1e-12 change the margin by under 1 kg and the losses by under 0.01 m/s, and the Python references
+agree; no such study was made for the recovery flights), but the record and the code
+disagree. The hop still uses fixed-step RK4. Options: amend E4 for the 3-DoF analysis programs, or
+record a deviation.
+
 ## 6. Decisions to approve
+
+Status 2026-11-27: E1 to E5 approved; E6 and E7 approved with notes, E8 approved amended
+(2026-11-27). E4: see the deviation in section 5. See DECISIONS.md.
 
 | ID | Decision | Recommended | Alternatives |
 | --- | --- | --- | --- |

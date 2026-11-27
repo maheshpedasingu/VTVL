@@ -1031,3 +1031,13 @@ docs/reports/AUDIT_AND_BRIEFING_2026-11-27.md section 4). **Recorded by:** Claud
 | H8 | **Approved, amended** | Part 3 sections 4 to 6 adopted as the expansion's requirements, traceability matrix and V&V plan, with six amendments made in the document update (tracker #15): one verification-level scheme; actual phase numbers; ascent and sizing requirements added; numerical acceptance criteria traced to the phase specs; a status column per requirement; traceability to test files |
 
 Still Proposed from the expansion set: F6 to F9, H3 to H5.
+
+## 2026-11-27 - Expansion documents revised (tracker #15); E4 deviation found (Proposed)
+
+Parts 1 to 3 revised for Phases 12 to 21 with the six H8 amendments (Part 3 sections 4 to 6), under
+E7 and E8 (amended). The documents now carry a status per requirement; their review by the owner is
+tracker #16. No approved value or baseline was changed.
+
+| ID | Proposed |
+| --- | --- |
+| E4-D1 | **Deviation found:** E4 (approved 2026-11-23) prescribes fixed-step RK4 for powered, separation and contact phases; Phases 18 to 21 integrate powered flight with adaptive DOP853 and located events, and no decision recorded the change. The hop still uses RK4. To decide: amend E4 for the 3-DoF analysis programs (`vtvl_orbit`), or record the deviation as is. Nothing is changed until then |
