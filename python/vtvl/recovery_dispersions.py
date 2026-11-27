@@ -84,14 +84,21 @@ def sample(cfg: dict, cases: int | None = None) -> list[Case]:
     return out
 
 
-def nominal_site(exe: Path, t0: float, y0) -> tuple[rc.Site, dict]:
+SITES = ("burned", "natural")
+
+
+def nominal_site(exe: Path, t0: float, y0, site: str = "burned") -> tuple[rc.Site, dict]:
     """The NOMINAL site, computed ONCE from the declared nominal reference (the nominal separation
-    state, the downrange scenario, the nominal atmosphere), by the C++ per the scenario's site
-    definition (P21-01 burned trajectory, or P20-01 natural impact). Every dispersed case targets it."""
+    state, the downrange scenario, the nominal atmosphere), by the C++. `site` (P22-08): "burned" is
+    the scenario file's definition (P21-01 burned trajectory, today's default); "natural" is the
+    P20-01 natural impact (burned_site 0), for the Phase 20 campaign. Every dispersed case targets it."""
+    if site not in SITES:
+        raise ValueError(f"site must be one of {SITES}, not {site!r}")
     cfg = rc.DOWNRANGE_FILE
     b, base, tol = rc.booster_from_files(cfg), rc.site_from_file(cfg), rc.tolerance_from_file(cfg)
-    site, dr = rc.cpp_site(exe, b, base, tol, t0, y0, config=cfg)
-    return site, dr
+    ov = {("downrange", "burned_site"): 0} if site == "natural" else None
+    site_obj, dr = rc.cpp_site(exe, b, base, tol, t0, y0, config=cfg, overrides=ov)
+    return site_obj, dict(dr, site_option=site)
 
 
 def fly_case(exe: Path, site: rc.Site, t0: float, y0, case: Case, atm_ceiling: float) -> dict:
@@ -143,6 +150,8 @@ def main(argv=None) -> int:
     ap.add_argument("--separation", type=Path, default=None, help="JSON with t_separation, y_booster_separation (else: run the ascent)")
     ap.add_argument("--cases", type=int, default=None)
     ap.add_argument("--jobs", type=int, default=2)
+    ap.add_argument("--site", choices=SITES, default="burned",
+                    help="burned: P21-01 (the scenario file, default); natural: P20-01 natural impact (P22-08)")
     a = ap.parse_args(argv)
     cfg = load()
     if a.separation:
@@ -150,7 +159,7 @@ def main(argv=None) -> int:
         t0, y0 = s["t_separation"], np.array(s["y_booster_separation"][:7])
     else:
         t0, y0 = rc.separation_state(a.exe)
-    site, site_info = nominal_site(a.exe, t0, y0)
+    site, site_info = nominal_site(a.exe, t0, y0, a.site)
     cases = sample(cfg, a.cases)
     ceiling = cfg["atmosphere"]["wind_ceiling_m"]
     with ThreadPoolExecutor(a.jobs) as pool:

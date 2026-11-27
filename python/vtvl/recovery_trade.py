@@ -123,6 +123,8 @@ def main(argv=None) -> int:
     ap.add_argument("--exe", type=Path, required=True)
     ap.add_argument("--separation", type=Path, default=None)
     ap.add_argument("--jobs", type=int, default=2)
+    ap.add_argument("--site", choices=rd.SITES, default="burned",
+                    help="burned: P21-01 (the scenario file, default); natural: P20-01 natural impact (P22-08)")
     a = ap.parse_args(argv)
     if a.separation:
         s = json.loads(a.separation.read_text())
@@ -131,7 +133,7 @@ def main(argv=None) -> int:
         t0, y0 = rc.separation_state(a.exe)
     cfg = rc.DOWNRANGE_FILE
     b0, tol = rc.booster_from_files(cfg), rc.tolerance_from_file(cfg)
-    site, site_info = rd.nominal_site(a.exe, t0, y0)
+    site, site_info = rd.nominal_site(a.exe, t0, y0, a.site)
     reserve = float(y0[6] - b0.dry)
 
     def run(prop: float, q: float, frac: float, dv: float = 0.0) -> dict:

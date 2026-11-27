@@ -161,3 +161,73 @@ def test_full_end_to_end(tmp_path):
     assert comps["D4"]["status"] == demo.PASS and code == 0 and rep["overall"] == demo.PASS
     text = (out / "DEMO_REPORT.md").read_text()
     assert "INFEASIBLE FOR THE CURRENT VEHICLE CONFIGURATION AND ENTRY-BURN-ONLY GUIDANCE" in text
+
+
+# --- --full-studies (P22-08) ---------------------------------------------------------------------
+
+STUDIES = demo.load_demo()["d4_studies"]
+
+
+def _studies(gate=0, feasible=0, q_min=353.9516101125199, aborts=8):
+    """Summaries shaped like the archived campaign outputs (closure report values)."""
+    def summary(lo, hi, gates=0):
+        return {"cases": 100, "gate_reached": gates, "abort_in_zone": 100 - gates, "flown_q_limit_exceeded": 100 - gates,
+                "flown_peak_q_pa": {"min": lo * 1e3, "max": hi * 1e3}}
+
+    def trade(f1=0):
+        rows = [{"required_kg": None, "points": [{}] * 8} for _ in range(12)]
+        if f1:
+            rows[0]["required_kg"] = 150e3
+        return {"t1": rows, "t2": [{"feasible": False} for _ in range(5)]}
+
+    return {"sensitivity_natural": [{"outcome": "ABORT_IN_ZONE"}] * aborts + [{"outcome": "GATE_REACHED"}] * (8 - aborts),
+            "dispersions_natural": summary(q_min, 553.78449504821, gate),
+            "dispersions_burned": summary(236.6912909008971, 368.7584911749044),
+            "trade_natural": trade(), "trade_burned": trade(feasible)}
+
+
+def test_recorded_studies_pass():
+    checks = demo.studies_checks(STUDIES, _studies(), TOL)
+    assert [c["id"] for c in checks] == ["S1", "S2a", "S2b", "S3a", "S3b", "S4", "S5"]
+    assert all(c["status"] == demo.PASS for c in checks)
+
+
+@pytest.mark.parametrize("kw, failing", [({"aborts": 7}, "S1"), ({"gate": 1}, "S2a"), ({"feasible": 1}, "S5")])
+def test_a_study_reaching_the_gate_is_a_changed_finding(kw, failing):
+    c = {c["id"]: c for c in demo.studies_checks(STUDIES, _studies(**kw), TOL)}[failing]
+    assert c["status"] == demo.FAIL and c["finding"] == "FINDING CHANGED: investigate before any claim"
+
+
+def test_study_numbers_use_the_two_part_check():
+    by = {c["id"]: c for c in demo.studies_checks(STUDIES, _studies(q_min=353.9516101125199 * (1 + 1e-5)), TOL)}
+    assert by["S2b"]["status"] == demo.FAIL                        # (ii): 1e-5 from the reference
+    assert {c["id"]: c for c in demo.studies_checks(STUDIES, _studies(), None)}["S2b"]["status"] == demo.UNRESOLVED
+
+
+def test_full_studies_runs_the_scripts_with_both_sites(tmp_path, monkeypatch):
+    """The plumbing: the live separation state goes to every study; both sites are used; the
+    scripts' own outputs are what is checked."""
+    from vtvl import recovery_dispersions as rd
+    from vtvl import recovery_sweeps as rs
+    from vtvl import recovery_trade as rt
+    fake, seen = _studies(), {"nominal_site": [], "rd": [], "rt": []}
+    monkeypatch.setattr(rd, "nominal_site", lambda exe, t, y, site="burned": (seen["nominal_site"].append((t, site)), ("SITE", {}))[1])
+    monkeypatch.setattr(rs, "downrange_cases", lambda: [1] * 8)
+    monkeypatch.setattr(rs, "run_downrange", lambda exe, t, y, site, c: {"outcome": "ABORT_IN_ZONE", "site": site})
+
+    def fake_main(kind, folder, data):
+        def main(argv):
+            a = dict(zip(argv[::2], argv[1::2]))
+            seen[kind].append((a["--site"], json.loads(open(a["--separation"]).read())["t_separation"]))
+            out = tmp_path / "out" / "d4_studies" / f"{folder}_{a['--site']}"
+            out.mkdir(parents=True)
+            (out / f"{'dispersions' if kind == 'rd' else 'trade'}.json").write_text(json.dumps(data(a["--site"])))
+            return 0
+        return main
+    monkeypatch.setattr(rd, "main", fake_main("rd", "dispersions", lambda k: {"summary": fake[f"dispersions_{k}"]}))
+    monkeypatch.setattr(rt, "main", fake_main("rt", "trade", lambda k: fake[f"trade_{k}"]))
+    asc = {"t_separation": 157.25, "y_booster_separation": [1.0] * 8}
+    r = demo.d4_studies(demo.load_demo(), tmp_path, tmp_path / "out", asc, 3)
+    assert seen["nominal_site"] == [(157.25, "natural")]
+    assert sorted(seen["rd"]) == sorted(seen["rt"]) == [("burned", 157.25), ("natural", 157.25)]
+    assert all(c["status"] == demo.PASS for c in r["checks"])

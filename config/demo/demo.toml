@@ -110,3 +110,53 @@ numbers = [
   { key = "predicted_miss_m", value = 524.0, printed = 1.0, reference = 524.0, report = "524 m" },
   { key = "flown_peak_q_kpa", value = 281.0, printed = 1.0, reference = 281.1043552474306, report = "281 kPa" },
 ]
+
+# --full-studies (spec section 3, D4; P22-08). Expected results from the closure report, with the
+# full-precision references from the archived outputs (VTVL_recovery_outputs_P19_P21.zip) where the
+# report prints a number; numbers judged by the P22-04 two-part check.
+[d4_studies]
+source = "closure report sections 3.2, 3.3, 4; archive folders drs/, disp100/, disp_b/, trade2/, trade_b/"
+
+[d4_studies.sensitivity_natural]
+title = "P20 sensitivity cases, natural-impact site"
+source = "closure report section 3.2 (eight sensitivity cases: all aborts); archive drs/"
+cases = 8
+gate_reached = 0
+
+[d4_studies.dispersions_natural]
+title = "100-case dispersions, natural-impact site (seed 20261126)"
+source = "closure report section 3.2; archive disp100/dispersions.json"
+cases = 100
+gate_reached = 0
+abort_in_zone = 100
+flown_q_limit_exceeded = 100
+numbers = [
+  { key = "flown_peak_q_min_kpa", value = 354.0, printed = 1.0, reference = 353.9516101125199, report = "354 kPa" },
+  { key = "flown_peak_q_max_kpa", value = 554.0, printed = 1.0, reference = 553.78449504821, report = "554 kPa" },
+]
+
+[d4_studies.dispersions_burned]
+title = "100-case dispersions, burned-trajectory site (seed 20261126)"
+source = "closure report section 3.3; archive disp_b/dispersions.json"
+cases = 100
+gate_reached = 0
+abort_in_zone = 100
+flown_q_limit_exceeded = 100
+numbers = [
+  { key = "flown_peak_q_min_kpa", value = 237.0, printed = 1.0, reference = 236.6912909008971, report = "237 kPa" },
+  { key = "flown_peak_q_max_kpa", value = 369.0, printed = 1.0, reference = 368.7584911749044, report = "369 kPa" },
+]
+
+[d4_studies.trade_natural]
+title = "P21 trade grid, natural-impact site"
+source = "closure report section 4 (no feasible case at either site, 2 x 96 flights); archive trade2/"
+grid_flights = 96
+feasible_t1 = 0
+feasible_t2 = 0
+
+[d4_studies.trade_burned]
+title = "P21 trade grid, burned-trajectory site"
+source = "closure report section 4; archive trade_b/"
+grid_flights = 96
+feasible_t1 = 0
+feasible_t2 = 0

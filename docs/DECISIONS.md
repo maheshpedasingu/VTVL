@@ -1187,3 +1187,22 @@ applied to them; one check was serving two purposes.
 
 With it, the demonstration passes on Linux GCC and Clang (all components PASS, exit 0); Windows to be
 re-run with the change.
+
+## 2026-11-27 - Phase 22 step 3: --full-studies built (P22-08 implemented)
+
+**Recorded by:** Claude (AI assistant). No decision; implementation of P22-08 and the spec's
+`--full-studies` mode.
+
+- `recovery_dispersions` and `recovery_trade` take `--site natural|burned` (default `burned`, the
+  former behaviour; every existing caller unchanged). `nominal_site` records the option in its output.
+- `python -m vtvl.demo ... --full-studies [--jobs N]` adds component D4S: from the live D2 separation
+  state, the eight P20 sensitivity cases (natural site), both 100-case dispersion campaigns and both
+  P21 trade grids, run by the existing scripts and functions; checked against the closure report
+  (counts exactly; the printed peak-q ranges by the P22-04 two-part check, references from the
+  archive). A study reaching the gate FAILS as a changed finding.
+- Evidence: the check logic applied to the archived outputs (archive `drs/`, `disp100/`, `disp_b/`,
+  `trade2/`, `trade_b/`) gives PASS on all seven checks; a live two-case natural-site run gives the
+  R2 site exactly and matches the archive's first two cases to about 1e-9; 7 new tests; 4 mutation
+  checks caught; fast suite 260 passed.
+- Run time: about 50 s per flight on a 2-core machine (several hundred flights: hours); the full
+  run is part of final validation (tracker #21), once per platform.

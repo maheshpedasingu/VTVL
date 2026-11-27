@@ -1,7 +1,7 @@
 """Phase 22: the reproducible demonstration (docs/specs/P22_DEMONSTRATION.md, approved 2026-11-27).
 
     python -m vtvl.demo --build-dir <dir with vtvl_sim, vtvl_fsw, vtvl_orbit> --out <new empty dir>
-                        [--archive <VTVL_recovery_outputs_P19_P21.zip>]
+                        [--archive <VTVL_recovery_outputs_P19_P21.zip>] [--full-studies [--jobs N]]
 
 One command runs four components with their checks and writes one report:
 
@@ -461,6 +461,100 @@ def archive_check(path: Path, want: str) -> dict:
                  "closure report section 8")
 
 
+# --- D4 full studies (--full-studies; P22-08) --------------------------------------------------
+
+def studies_checks(exp: dict, results: dict, numeric_tol: float | None) -> list[dict]:
+    """The campaign summaries against the closure report: counts exactly; the printed peak-q range by
+    the P22-04 two-part check. A campaign that reaches the gate is a changed finding."""
+    out = []
+    s = results.get("sensitivity_natural")
+    if s is not None:
+        e = exp["sensitivity_natural"]
+        gates = sum(1 for r in s if r["outcome"] == "GATE_REACHED")
+        aborts = sum(1 for r in s if r["outcome"].startswith("ABORT"))
+        ok = len(s) == e["cases"] and gates == e["gate_reached"] and aborts == len(s)
+        ch = check("S1", e["title"] + ": every case aborts, none reaches the gate", passed(ok),
+                   {"cases": len(s), "gate_reached": gates, "aborts": aborts, "outcomes": [r["outcome"] for r in s]},
+                   {"cases": e["cases"], "gate_reached": e["gate_reached"], "aborts": e["cases"]}, e["source"])
+        if gates:
+            ch["finding"] = "FINDING CHANGED: investigate before any claim"
+        out.append(ch)
+    for i, kind in enumerate(("natural", "burned")):
+        key = f"dispersions_{kind}"
+        if key not in results:
+            continue
+        e, sm = exp[key], results[key]
+        counts = {k: sm[k] for k in ("cases", "gate_reached", "abort_in_zone", "flown_q_limit_exceeded")}
+        want = {k: e[k] for k in counts}
+        ch = check(f"S{2 + i}a", e["title"] + ": outcome counts equal the closure report's, exactly",
+                   passed(counts == want and sm["gate_reached"] == 0), counts, want, e["source"])
+        if sm["gate_reached"]:
+            ch["finding"] = "FINDING CHANGED: investigate before any claim"
+        out.append(ch)
+        nums = {"flown_peak_q_min_kpa": sm["flown_peak_q_pa"]["min"] / 1e3,
+                "flown_peak_q_max_kpa": sm["flown_peak_q_pa"]["max"] / 1e3}
+        nc = numbers_check(f"S{2 + i}", e, nums, numeric_tol)
+        nc["id"], nc["check"] = f"S{2 + i}b", e["title"] + ": flown peak q range: " + nc["check"].split(": ", 1)[1]
+        out.append(nc)
+    for i, kind in enumerate(("natural", "burned")):
+        key = f"trade_{kind}"
+        if key not in results:
+            continue
+        e, t = exp[key], results[key]
+        flights = sum(len(r["points"]) for r in t["t1"])
+        f1 = sum(1 for r in t["t1"] if r["required_kg"] is not None)
+        f2 = sum(1 for r in t["t2"] if r["feasible"])
+        ok = flights == e["grid_flights"] and f1 == e["feasible_t1"] and f2 == e["feasible_t2"]
+        ch = check(f"S{4 + i}", e["title"] + ": no feasible point; grid size as recorded", passed(ok),
+                   {"grid_flights": flights, "feasible_t1": f1, "feasible_t2": f2},
+                   {k: e[k] for k in ("grid_flights", "feasible_t1", "feasible_t2")}, e["source"])
+        if f1 or f2:
+            ch["finding"] = "FINDING CHANGED: investigate before any claim"
+        out.append(ch)
+    return out
+
+
+def d4_studies(cfg: dict, build: Path, out: Path, ascent_result: dict, jobs: int) -> dict:
+    """Re-runs the closure report's campaigns with the existing scripts and functions, from the live
+    D2 separation state: the P20 sensitivity cases (natural site), both 100-case dispersion campaigns
+    and both P21 trade grids (`--site natural|burned`, P22-08)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from vtvl import recovery_dispersions as rd
+    from vtvl import recovery_sweeps as rs
+    from vtvl import recovery_trade as rt
+    exe = build / f"vtvl_orbit{EXE}"
+    d = out / "d4_studies"
+    d.mkdir(parents=True)
+    sep = d / "separation.json"
+    t_sep = ascent_result["t_separation"]
+    y_sep = np.array(ascent_result["y_booster_separation"][:7], float)
+    sep.write_text(json.dumps({"t_separation": t_sep, "y_booster_separation": list(y_sep), "from": "D2 live result"}),
+                   encoding="utf-8")
+    results, times = {}, {}
+    t0 = time.perf_counter()
+    site_nat, _ = rd.nominal_site(exe, t_sep, y_sep, "natural")
+    with ThreadPoolExecutor(jobs) as pool:
+        rows = list(pool.map(lambda c: rs.run_downrange(exe, t_sep, y_sep, site_nat, c), rs.downrange_cases()))
+    (d / "sensitivity_natural.json").write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
+    results["sensitivity_natural"] = rows
+    times["sensitivity_natural"] = time.perf_counter() - t0
+    for kind in ("natural", "burned"):
+        t0 = time.perf_counter()
+        rd.main(["--out", str(d / f"dispersions_{kind}"), "--exe", str(exe), "--separation", str(sep),
+                 "--jobs", str(jobs), "--site", kind])
+        results[f"dispersions_{kind}"] = json.loads((d / f"dispersions_{kind}" / "dispersions.json").read_text())["summary"]
+        times[f"dispersions_{kind}"] = time.perf_counter() - t0
+    for kind in ("natural", "burned"):
+        t0 = time.perf_counter()
+        rt.main(["--out", str(d / f"trade_{kind}"), "--exe", str(exe), "--separation", str(sep),
+                 "--jobs", str(jobs), "--site", kind])
+        results[f"trade_{kind}"] = json.loads((d / f"trade_{kind}" / "trade.json").read_text())
+        times[f"trade_{kind}"] = time.perf_counter() - t0
+    checks = studies_checks(cfg["d4_studies"], results, cfg["d4_recovery"].get("numeric_relative"))
+    return {"checks": checks, "runtimes_s": times}
+
+
 # --- the report ------------------------------------------------------------------------------
 
 CLAIMS = {
@@ -475,6 +569,9 @@ CLAIMS = {
            ["Gravity level G1 (point-mass Earth + J2): no drag, Moon, Sun or higher harmonics",
             "Lifetime not predicted", "Tolerance and convergence bound integration error only; not evidence "
             "of physical accuracy"]),
+    "D4S": ("The recovery studies (--full-studies)", "The closure report's campaigns reproduced: the same "
+            "INFEASIBLE finding across the sensitivity cases, both 100-case dispersion campaigns and both trade grids",
+            ["As D4", "100 cases are a study, not a statistical safety certification"]),
     "D4": ("The recovery finding", "INFEASIBLE FOR THE CURRENT VEHICLE CONFIGURATION AND ENTRY-BURN-ONLY GUIDANCE",
            ["3-DoF point mass; no grid fins or attitude dynamics", "Truth-fed guidance; P20-I6 (true atmosphere)",
             "No recovery convergence study (E4-A1-G3) and no event-location accuracy test (E4-A1-G2): deferred "
@@ -541,6 +638,9 @@ def main(argv=None) -> int:
     ap.add_argument("--build-dir", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--archive", type=Path, default=None)
+    ap.add_argument("--full-studies", action="store_true",
+                    help="also re-run the closure report's campaigns (several hundred flights; long)")
+    ap.add_argument("--jobs", type=int, default=2, help="parallel flights for --full-studies")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -549,6 +649,9 @@ def main(argv=None) -> int:
     missing = [n for n in ("vtvl_sim", "vtvl_fsw", "vtvl_orbit") if not (build / f"{n}{EXE}").is_file()]
     if missing:
         print(f"vtvl.demo: missing program(s) in {build}: {', '.join(missing)}", file=sys.stderr)
+        return 2
+    if a.jobs < 1:
+        print("vtvl.demo: --jobs must be at least 1", file=sys.stderr)
         return 2
     if a.archive is not None and not a.archive.is_file():
         print(f"vtvl.demo: archive not found: {a.archive}", file=sys.stderr)
@@ -579,8 +682,10 @@ def main(argv=None) -> int:
     if d2["status"] == PASS:
         attempt("D3", d3_orbit, cfg, build, out, d2["result"])
         attempt("D4", d4_recovery, cfg, build, out, d2["result"], a.archive)
+        if a.full_studies:
+            attempt("D4S", d4_studies, cfg, build, out, d2["result"], max(1, a.jobs))
     else:
-        for cid in ("D3", "D4"):
+        for cid in ("D3", "D4") + (("D4S",) if a.full_studies else ()):
             comps[cid] = {"status": NOT_RUN, "checks": [], "reason": "D2 did not PASS, so there is no live initial state"}
             print(f"{cid} {CLAIMS[cid][0]}: NOT RUN (D2 did not PASS)", flush=True)
     comps["D4"].setdefault("finding", cfg["d4_recovery"]["finding"])
