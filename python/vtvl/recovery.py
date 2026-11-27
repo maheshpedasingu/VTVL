@@ -555,10 +555,11 @@ def downrange_site(b: Booster, base: Site, uprange: float, t: float, y) -> Downr
 
 
 def cpp_site(exe: Path, b: Booster, base: Site, tol: GateTolerance, t0: float, y0, config: Path = DOWNRANGE_FILE,
-             commands: Path | None = None) -> tuple[Site, dict]:
+             commands: Path | None = None, overrides: dict | None = None) -> tuple[Site, dict]:
     """The site as the C++ computes it from the config's definition (P20-01 natural or P21-01
-    burned), without flying the return (`--site-only`). Returns (Site, the JSON downrange block)."""
-    args = cpp_args(b, base, tol, t0, y0, config=config, commands=commands) + ["--site-only"]
+    burned), without flying the return (`--site-only`). Returns (Site, the JSON downrange block).
+    `overrides` as in cpp_args (Phase 22: {("downrange", "burned_site"): 0} for the P20-01 site)."""
+    args = cpp_args(b, base, tol, t0, y0, config=config, commands=commands, overrides=overrides) + ["--site-only"]
     r = subprocess.run([str(exe), *args], capture_output=True, text=True)
     if not r.stdout.strip():
         raise RuntimeError(f"vtvl_orbit recover --site-only printed nothing (exit {r.returncode}): {r.stderr.strip()}")

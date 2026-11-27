@@ -1127,3 +1127,63 @@ Claude (AI assistant).
 
 Still open within Phase 22: the P22-04 numerical tolerance (UNRESOLVED until measured on Windows and
 Linux, then a separate approval).
+
+## 2026-11-27 - Phase 22 build: P22-08; findings of the first demonstration runs
+
+**Decided by:** Mahesh Pedasingu (owner), through AskUserQuestion on 2026-11-27 (P22-08).
+**Recorded by:** Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| P22-08 | **Approved** | `--full-studies` must re-run both 100-case dispersion campaigns, but `recovery_dispersions` and `recovery_trade` only target the site of `expansion_downrange.toml` (now the P21-01 burned site). They gain a `--site natural|burned` option (default `burned`, today's behaviour); no physics change. Both campaigns and grids are then re-run and checked against the closure report |
+
+**Findings (no decision changed by them):**
+
+| Finding | Handling |
+| --- | --- |
+| The closure report section 3.1 quoted "386.5 km from the zone" and "flown peak q 153 kPa" for the launch-site return: values of the first Phase 19 version (archive `sweeps/`, commit 5ba1819). The approved Phase 19c configuration (archive `sweeps3/`) gives 392.7 km and 157.7 kPa, and the current code reproduces them exactly | Correction note added to the closure report, original text kept; `config/demo/demo.toml` expects the corrected values and cites the note. Outcome and finding unchanged |
+| The C++ prints the entry-burn prediction at the reserve (peak q, miss) only in its reason text; `predicted.peak_q` is a different quantity | The demonstration reads them from the text with a strict pattern and fails if the text changes, rather than guessing |
+| Linux GCC and Clang give bit-identical D4 numbers and identical classes (first P22-04 measurement) | The P22-04 tolerance needs the Windows MSVC run before it can be proposed |
+| Until P22-04 is approved, the demonstration exits 1 with D4 UNRESOLVED (P22-06A), even though the finding is reproduced | Expected; `test_full_end_to_end` asserts that state and changes when the tolerance is approved |
+
+## 2026-11-27 - P22-04 approved: two-part number check, 1e-6 (measured Windows/Linux differences)
+
+**Decided by:** Mahesh Pedasingu (owner), through AskUserQuestion on 2026-11-27. **Recorded by:**
+Claude (AI assistant).
+
+**Measurement (identical deterministic cases):** the Phase 22 demonstration on Linux GCC 13 Release
+(reference), Linux Clang Release and Windows MSVC Release, from the live ascent state. Outcome
+classes identical on all three. Clang: every number bit-identical to GCC. Windows against GCC:
+
+| Case | Quantity | Linux GCC | Windows MSVC | Relative difference |
+| --- | --- | --- | --- | --- |
+| R1 | propellant_used_kg | 99255.13251516008 | 99255.13251515932 | 7.6e-15 |
+| R1 | burn_duration_s | 46.83809036165212 | 46.83809036165215 | 6.1e-16 |
+| R1 | burn_ideal_dv_mps | 1837.2990353803814 | 1837.2990353803782 | 1.7e-15 |
+| R1 | predicted_impact_tower_km | 397.7 | 397.7 | 0.0e+00 |
+| R1 | impact_zone_distance_km | 392.69090726082266 | 392.6909072608552 | 8.3e-14 |
+| R1 | flown_peak_q_kpa | 157.7437433437253 | 157.74374334368437 | 2.6e-13 |
+| R2 | site_pad_e_km | 874.232800288632 | 874.2328002886507 | 2.1e-14 |
+| R2 | site_pad_n_km | 37.63069636610146 | 37.63069636611613 | 3.9e-13 |
+| R2 | reserve_t | 19.686541154153993 | 19.686541116178763 | 1.9e-09 |
+| R2 | predicted_peak_q_kpa | 114.685 | 114.685 | 0.0e+00 |
+| R2 | predicted_miss_m | 904.0 | 904.0 | 0.0e+00 |
+| R2 | flown_peak_q_kpa | 424.15221127130894 | 424.1522112709266 | 9.0e-13 |
+| R3 | site_pad_e_km | 843.9031399515856 | 843.9031399516148 | 3.5e-14 |
+| R3 | reserve_t | 21.282301825609903 | 21.282301820126857 | 2.6e-10 |
+| R3 | predicted_peak_q_kpa | 136.227 | 136.227 | 0.0e+00 |
+| R3 | predicted_miss_m | 524.0 | 524.0 | 0.0e+00 |
+| R3 | flown_peak_q_kpa | 281.1043552474306 | 281.1043552474403 | 3.5e-14 |
+
+Largest: 1.9e-9 (R2 reserve, 0.04 g of 19.7 t); six values identical.
+
+**Root cause found while measuring:** the closure report prints rounded figures (for example "99.3 t"
+against 99,255 kg, 4.5e-4), so a tolerance justified from cross-platform differences cannot be
+applied to them; one check was serving two purposes.
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| P22-04 | **Approved** (was conditional) | Check (c) has two parts: (i) each number agrees with the closure report to the digits it prints; (ii) each agrees with its full-precision reference (the Linux GCC values above, stored in `config/demo/demo.toml`) within **1e-6 relative**, 500 times the measured 1.9e-9, a margin for other compilers and library versions. Outcome classes stay exact. A number without a reference, or no approved tolerance, makes (c) UNRESOLVED |
+
+With it, the demonstration passes on Linux GCC and Clang (all components PASS, exit 0); Windows to be
+re-run with the change.

@@ -3,7 +3,7 @@
 Status: **Approved, as amended, by the owner on 2026-11-27** (tracker #18; DECISIONS 2026-11-27).
 Amended 2026-11-27 after the owner's review. Written under the approved, amended E8 and the Post-Phase 21 Engineering Work
 Execution Directive. Decisions (section 9): P22-01, P22-02, P22-05, P22-06, P22-07 approved;
-P22-03 approved amended; P22-04 approved conditionally. P22-06A approved. P22-04's numerical tolerance stays UNRESOLVED until measured. Amended again 2026-11-27: E4-A1-G1 is an exit gate of this phase,
+P22-03 approved amended; P22-04 approved conditionally. P22-06A approved. P22-04 approved after measurement (two-part check, 1e-6). Amended again 2026-11-27: E4-A1-G1 is an exit gate of this phase,
 E4-A1-G2 and G3 are deferred to Phase 25 (section 10). The 31 December date is no longer mandatory (owner, 2026-11-27): no
 step here is shortened to meet a date. Unresolved items: section 10.
 
@@ -203,7 +203,7 @@ SKIPPED alone (no archive) does not change the exit code but is printed in the s
 | P22-01 | The driver: a Python module (`vtvl.demo`) calling the existing C++ programs and Python functions; the same on Windows and Linux | **Approved** |
 | P22-02 | The hop: `guided_landing.toml` (hop and landing, realistic sensors) with the flight software in its own process (SIL) | **Approved** |
 | P22-03 | D3: 10 orbital periods, a sample every 60 s, requested rtol 1e-12. Amended: the method (DOP853) and the absolute tolerance (1e-9) documented explicitly; numerical convergence checked (rtol 1e-10, 1e-11 against 1e-12) and conservation errors reported; solver tolerance never presented as proof of physical accuracy (D3 rows above) | **Approved, amended** |
-| P22-04 | D4 against the closure report: outcome classifications agree **exactly**, never weakened for numerical variation; the numerical tolerance stays **UNRESOLVED** until identical deterministic cases are measured on Windows and Linux; the measured differences are recorded and the tolerance justified from them, then approved | **Approved conditionally** (tolerance UNRESOLVED) |
+| P22-04 | D4 against the closure report: outcome classifications agree **exactly**, never weakened for numerical variation. Numbers (approved 2026-11-27 after measurement): (i) the closure report to its printed digits; (ii) full-precision references (Linux GCC, 2026-11-27) within 1e-6 relative, 500 x the measured Windows/Linux difference of 1.9e-9 (DECISIONS 2026-11-27) | **Approved** |
 | P22-05 | SIL equality in D1: the SIL run's touchdown block equals the in-process run's | **Approved** |
 | P22-06 | Exit codes: 0 when every component is PASS; 1 when any component is FAIL or NOT RUN; 2 usage error or missing program; SKIPPED alone does not change the exit code and is printed | **Approved** |
 | P22-07 | D4 re-flown from the live D2 separation state; the closure report's values are the expected results | **Approved** |
@@ -214,10 +214,12 @@ SKIPPED alone (no archive) does not change the exit code but is printed in the s
 | --- | --- |
 | Approval of this amended specification | **Approved** 2026-11-27 |
 | Build (tracker #19) | That approval |
-| P22-04 numerical tolerance | **UNRESOLVED**: measured on Windows (MSVC Release) and Linux (GCC, Clang) during the build, then a separate approval |
+| P22-04 numerical tolerance | **Approved** 2026-11-27: two-part check, 1e-6 relative to references (measured: Windows 1.9e-9, Clang 0) |
 | D3 convergence result | Measured during the build; the "shrinks as the tolerance tightens" check could fail, and would then be reported, not tuned |
 | D3 conservation at rtol 1e-12 over 10 periods | The 1e-10 bound comes from a shorter test; if not met it is reported FAIL and brought to the owner |
 | D4 archive check | Needs `VTVL_recovery_outputs_P19_P21.zip` on the machine; otherwise SKIPPED |
 | D4 under the E4 amendment | E4-A1-G1 (solver settings in the recovery output) is an **exit gate of this phase** (owner, 2026-11-27). E4-A1-G2 (no dedicated event-location accuracy test; bisection to 1e-9 s) and E4-A1-G3 (no recovery convergence study) are **formally deferred** to the 6-DoF recovery specification (Phase 25): the demonstration reports them as limitations of D4 and does not fix them |
 | P22-06A (**Approved** 2026-11-27) | A component with an UNRESOLVED check (for example D4 (c) before P22-04's tolerance is approved) reports UNRESOLVED, which is not PASS; the exit code is 1 |
+| P22-08 (**Approved** 2026-11-27) | `--full-studies`: `recovery_dispersions` and `recovery_trade` gain `--site natural\|burned` (default burned) so both 100-case campaigns can be re-run; no physics change |
+| Implementation notes (2026-11-27) | Until P22-04 is approved the command exits 1 with D4 UNRESOLVED (P22-06A), the finding reproduced; the closure report's R1 figures were corrected (DECISIONS 2026-11-27); `recovery.cpp_site` gained an optional `overrides` argument (the P20-01 natural site for R2) |
 | Final validation (tracker #21) | Build and demonstration document done; ctest fast and full and `pytest --full` on both platforms |

@@ -1,0 +1,112 @@
+# Phase 22 demonstration (docs/specs/P22_DEMONSTRATION.md, approved 2026-11-27).
+# References and expectations only: no physics, no model values. Every expected value names its
+# source; every tolerance names where it comes from. A value without a source makes its check
+# UNRESOLVED, never PASS (spec section 4).
+
+[d1_hop]
+scenario = "config/scenarios/guided_landing.toml"            # P22-02
+# Guidance chain the hop must log, each transition with its guard (MATHEMATICAL_MODEL, guidance
+# state machine; the hop's run.json "events").
+guidance_chain = ["PadHold", "Ignition", "VerticalRise", "PitchOver", "Coast", "Descent",
+                  "LandingBurn", "TerminalDescent", "Landed"]
+
+[d2_ascent]
+scenario = "config/ascent/expansion_ascent.toml"
+vehicle = "config/vehicles/expansion_sized.toml"
+# Python re-flight of the C++ steering: the tolerances of
+# python/tests/test_ascent.py::test_cpp_and_python_fly_the_same_trajectory (Phase 18).
+reflight_position_m = 1.0
+reflight_velocity_mps = 1e-3
+reflight_margin_kg = 1.0
+
+[d3_orbit]
+# P22-03 (approved, amended): DOP853, requested rtol 1e-12, atol 1e-9 (m, m/s), 10 periods,
+# a sample every 60 s.
+integrator = "DOP853"
+rtol = 1e-12
+atol = 1e-9
+periods = 10
+sample_s = 60.0
+convergence_rtols = [1e-10, 1e-11]                            # P22-03: compared with rtol
+# Insertion orbit from `elements` against the ascent's reported orbit: both come from the same
+# element routine on the same state, so they differ by round-off only. 0.01 m is a round-off
+# allowance (double precision on a 6.6e6 m radius is about 1e-9 m per operation), not a physical
+# tolerance.
+insertion_roundoff_m = 0.01
+# ORB-V2 bound (tests/unit/test_phase12_orbit.cpp: J2 energy integral, relative). Not relaxed
+# without a decision (spec section 10).
+conservation_relative = 1e-10
+# ORB-V3 acceptance: within 1 % of the first-order J2 nodal rate (Part 2 section 1.3).
+nodal_rate_relative = 0.01
+# C++/SciPy cross-check tolerances of
+# python/tests/test_orbit.py::test_cpp_matches_scipy_dop853_step_for_step (ORB-V10).
+crosscheck_position_m = 1e-3
+crosscheck_velocity_mps = 1e-6
+
+[d4_recovery]
+recovery_config = "config/recovery/expansion_recovery.toml"
+downrange_config = "config/recovery/expansion_downrange.toml"
+finding = "INFEASIBLE FOR THE CURRENT VEHICLE CONFIGURATION AND ENTRY-BURN-ONLY GUIDANCE"
+# Python replay of each case's command record: the final-position tolerance of
+# python/tests/test_recovery.py::test_full_mission_return_is_reported_honestly.
+replay_position_m = 1e-2
+# E4-A1-G1: the event-location tolerance the recovery documents (MATHEMATICAL_MODEL 38).
+event_location_tolerance_s = 1e-9
+# P22-04 (approved 2026-11-27, DECISIONS): check (c) has two parts. (i) Each number agrees with the
+# closure report to the digits it prints ("printed"). (ii) Each number agrees with its full-precision
+# "reference" within numeric_relative. The references are the Linux GCC values of 2026-11-27; Windows
+# MSVC (Release) differed from them by at most 1.9e-9 relative (R2 reserve), Linux Clang by 0. The
+# tolerance is 500 times that measured difference, a margin for other compilers and library versions.
+numeric_relative = 1e-6
+reference_source = "Phase 22 measurement 2026-11-27: Linux GCC 13 Release; Windows MSVC Release within 1.9e-9 relative; Linux Clang identical"
+archive_sha256 = "4e30d8c8184202c9cf5550c6427944b8098c4ead017c46623a781dcf07c87800"
+
+# Expected results: the closure report (docs/reports/RECOVERY_CLOSURE_P19_P21.md), as printed.
+# "printed" gives the precision the report prints, so the driver can say whether a live value is
+# consistent with the printed figure (informational; the verdict on numbers is P22-04).
+[d4_recovery.R1]
+title = "Return to the launch site (Phase 19c configuration)"
+source = "closure report section 3.1, with its correction note of 2026-11-27 (archive sweeps3/)"
+outcome = "ABORT_FAILED"
+predicted_outcome = "PROPELLANT_DEPLETED"
+abort_phase = "flip"
+limits_exceeded = true
+numbers = [
+  { key = "propellant_used_kg", value = 99300.0, printed = 100.0, reference = 99255.13251516008, report = "99.3 t" },
+  { key = "burn_duration_s", value = 46.8, printed = 0.1, reference = 46.83809036165212, report = "46.8 s" },
+  { key = "burn_ideal_dv_mps", value = 1837.0, printed = 1.0, reference = 1837.2990353803814, report = "1837 m/s" },
+  { key = "predicted_impact_tower_km", value = 397.7, printed = 0.1, reference = 397.7, report = "397.7 km" },
+  { key = "impact_zone_distance_km", value = 392.7, printed = 0.1, reference = 392.69090726082266, report = "392.7 km (corrected)" },
+  { key = "flown_peak_q_kpa", value = 157.7, printed = 0.1, reference = 157.7437433437253, report = "157.7 kPa (corrected)" },
+]
+
+[d4_recovery.R2]
+title = "Downrange, natural-impact site (Phase 20)"
+source = "closure report section 3.2"
+outcome = "ABORT_IN_ZONE"
+predicted_outcome = "GATE_MISSED"
+abort_phase = "entry-burn"
+limits_exceeded = true
+numbers = [
+  { key = "site_pad_e_km", value = 874.2, printed = 0.1, reference = 874.232800288632, report = "874.2 km E" },
+  { key = "site_pad_n_km", value = 37.6, printed = 0.1, reference = 37.63069636610146, report = "37.6 km N" },
+  { key = "reserve_t", value = 19.7, printed = 0.1, reference = 19.686541154153993, report = "19.7 t" },
+  { key = "predicted_peak_q_kpa", value = 114.7, printed = 0.1, reference = 114.685, report = "114.7 kPa" },
+  { key = "predicted_miss_m", value = 904.0, printed = 1.0, reference = 904.0, report = "904 m" },
+  { key = "flown_peak_q_kpa", value = 424.0, printed = 1.0, reference = 424.15221127130894, report = "424 kPa" },
+]
+
+[d4_recovery.R3]
+title = "Downrange, burned-trajectory site (P21-01)"
+source = "closure report section 3.3"
+outcome = "ABORT_IN_ZONE"
+predicted_outcome = "GATE_MISSED"
+abort_phase = "entry-burn"
+limits_exceeded = true
+numbers = [
+  { key = "site_pad_e_km", value = 843.9, printed = 0.1, reference = 843.9031399515856, report = "843.9 km E" },
+  { key = "reserve_t", value = 21.3, printed = 0.1, reference = 21.282301825609903, report = "21.3 t" },
+  { key = "predicted_peak_q_kpa", value = 136.0, printed = 1.0, reference = 136.227, report = "136 kPa" },
+  { key = "predicted_miss_m", value = 524.0, printed = 1.0, reference = 524.0, report = "524 m" },
+  { key = "flown_peak_q_kpa", value = 281.0, printed = 1.0, reference = 281.1043552474306, report = "281 kPa" },
+]

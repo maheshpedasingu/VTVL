@@ -64,6 +64,15 @@ landing 10 % (P19-13; was 3 %), of the computed liftoff-rated thrust 39.66 MN; t
   downward) and flies into the ground with +300 t; upward-only loft (P19-14) saves 18 to 37 t but
   never engages with the reserve. No case returned.
 
+*Correction 2026-11-27 (found in Phase 22; the text above is kept as written).* "386.5 km from the
+zone" and "flown peak q 153 kPa" are the values of the first Phase 19 version (archive `sweeps/`,
+commit 5ba1819, horizontal-only boostback on the pad axes). The final, approved configuration
+(Phase 19c, P19-14 upward-only loft; archive `sweeps3/`, commit cc5598a) gives **392.7 km** from the
+zone and a flown peak q of **157.7 kPa**; the current code reproduces those values (Phase 22 D4,
+Linux GCC: 392.69 km, 157.74 kPa). The outcome (ABORT_FAILED), the burn (46.8 s, 99.3 t, 1837 m/s)
+and the predicted impact on the local axes (397.7 km) are the same in both, and the finding is
+unchanged.
+
 ### 3.2 Downrange, natural-impact site (Phase 20)
 
 Site 874.2 km E, 37.6 km N of the pad (the no-burn impact). Entry-burn-only steering (15 deg tilt,
