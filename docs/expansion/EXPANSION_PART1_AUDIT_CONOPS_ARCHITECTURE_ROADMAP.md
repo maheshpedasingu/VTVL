@@ -131,6 +131,8 @@ hypothetical vacuum Isp of 375 s:
 | P3 free-return flyby | 3.3 km/s | 2.45 | 87 t | 145 t | 218 t |
 | P4 lunar orbit and return | 5.0 km/s | 3.89 | 174 t | 289 t | 434 t |
 
+*Caveat (2026-11-27): the table assumes zero lunar payload and no cryogenic boil-off.*
+
 *Correction 2026-11-24 (Phase 17): the P4 row first read 3.92 / 175 t / 292 t / 437 t. The exact
 values are exp(5000 / (375 x 9.80665)) = 3.8947 and 173.7 / 289.5 / 434.2 t; the sizing tool's
 test (`python/tests/test_sizing.py`) found the difference. The conclusions are unchanged.*
@@ -164,7 +166,7 @@ original text is in the Git history.
 | Python sizing tool with the P3/P4 propellant analysis | **Implemented and tested** (Phase 17) |
 | One reproducible demonstration of four components: the hop, the ascent to orbit, orbit propagation, the Phase 19 to 21 recovery finding (infeasible) | **Not built**: Phase 22 specification to be approved first |
 
-| Not before 2027 |
+| Not before 2027 (Phases 23 to 31, section 5) |
 | --- |
 | Multi-vehicle 6-DoF ascent and separation (MV-01, F7 to F9); flight software for the booster and spacecraft (E6) |
 | 6-DoF booster recovery (closure report section 9) and tower capture (H3 to H5) |
@@ -174,6 +176,10 @@ original text is in the Git history.
 No new capability is added for the demonstration: it packages what is implemented and tested.
 
 ## 5. Roadmap
+
+**Original plan (2026-11-23), superseded.** Kept as written. Its phase numbers are **not** the
+phases done: those are in the second table below, and the work still to do is renumbered from
+Phase 23 in the third table, so that no number means two things.
 
 | Phase | Content | Depends on | Target |
 | --- | --- | --- | --- |
@@ -206,7 +212,24 @@ different order, as analysis in `vtvl_orbit` rather than in the 6-DoF executive:
 | 17 | Vehicle sizing | Implemented, tested |
 | 18, 18b, 18c | Ascent to orbit (3-DoF point mass), exit gates, provenance | Implemented, verified (analysis) |
 | 19, 20, 21 | Booster recovery: return to launch site, downrange, trade study (3-DoF) | Implemented, tested; **closed, infeasible** |
-| 22 | The reproducible December demonstration (E8) | Specification next |
+| 22 | The reproducible demonstration (E8 amended; the 31 December date no longer mandatory) | Specification approved in part, amended 2026-11-27, awaiting approval of the amended text; **not built** |
+
+**Remaining roadmap (renumbered 2026-11-27; replaces Phases 14 to 22 of the original plan).** Six
+degrees of freedom and flight software, as the original plan intended; the 3-DoF analysis already
+done is a reference for each, not a substitute. Targets are the original plan's, indicative only:
+none is a commitment, and none starts before its specification is approved.
+
+| Phase | Content | Original plan phase | Done so far (3-DoF analysis, truth-fed) | Depends on | Indicative target |
+| --- | --- | --- | --- | --- | --- |
+| 23 | Round rotating Earth in the 6-DoF executive; multi-vehicle executive (one flight-software program per vehicle, E6); telemetry and replay schema v2 | 14 | Frames and gravity in `vtvl_orbit` (12 to 12c) | 22 | Q1 2027 |
+| 24 | Two-stage 6-DoF ascent and stage separation with the stroke (Mission A; F7, F8) | 15 | Ascent to orbit, separation impulse (18 to 18c) | 23 | Q1 2027 |
+| 25 | 6-DoF booster return, entry and landing burn (Mission B without capture), only after its own specification is approved (closure report section 9) | 16 | Recovery closed as infeasible (19 to 21) | 24; that approval | Q2 2027 |
+| 26 | Tower and capture mechanics (Mission B complete; H3 to H5, CAP-1 to CAP-8) | 17 | None | 25 with a feasible recovery | Q2 2027 |
+| 27 | Spacecraft orbit insertion and orbital navigation as flight software (Mission C; F6) | 18 | Insertion on true states (18) | 24 | Q2 2027 |
+| 28 | Earth–Moon transfer flown with navigation and midcourse corrections (Mission D) | 19 | P3 free-return design at G2 and G3 (12b, 12c, 13, 14) | 27 | Q3 2027 |
+| 29 | Lunar flyby and lunar orbit operations (Mission E; P4 LOI and TEI) | 20 | None | 28 | Q3 2027 |
+| 30 | Return, entry and spacecraft landing (Missions F and G; REC-01, ENV-12) | 21 | Entry corridor and guidance (15, 16) | 29; 25 (entry methods) | Q4 2027 |
+| 31 | Visualization expansion, scene by scene (Phase 10 expansion directive) | 22 | None | 23 onward | Continuous from Q1 2027 |
 
 **E4 amended (E4-A1, approved 2026-11-27).** The deviation found in this revision (Phase 18 to 21
 powered flight integrated with adaptive DOP853, rtol 1e-10 ascent and 1e-9 recovery, events
@@ -216,7 +239,13 @@ tolerances and event-location settings; future 6-DoF simulation keeps RK4 unless
 changes it. Evidence (DECISIONS 2026-11-27): the ascent records its solver settings, locates its
 events to 1e-10 s with tests, and has an L5 convergence study (rtol 1e-8 to 1e-12 change the margin
 by under 1 kg and the losses by under 0.01 m/s). The recovery does not record its solver settings,
-has no dedicated event-location test and no convergence study: Proposed actions E4-A1-G1 to G3.
+has no dedicated event-location test and no convergence study (E4-A1-G1 to G3). **Disposition
+(owner, 2026-11-27):** E4-A1-G1, the recovery output recording its effective solver settings (rtol, atol,
+step limit, event-location tolerance), is an **exit gate of Phase 22**; E4-A1-G2, a dedicated
+event-location accuracy test, and E4-A1-G3, a recovery convergence study, are **formally deferred** to the
+6-DoF recovery specification (Phase 25), because recovery is closed as infeasible, Phase 22 only
+reproduces that finding, and every studied case misses its limits by wide margins, not at a
+numerical boundary. Until then the recovery results carry these two gaps as stated limitations.
 Tolerances bound integration error only; they are not evidence of physical accuracy.
 
 ## 6. Decisions to approve

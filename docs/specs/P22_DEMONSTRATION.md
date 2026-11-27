@@ -4,7 +4,8 @@ Status: **Proposed, amended 2026-11-27 after the owner's review; awaiting approv
 specification.** Written under the approved, amended E8 and the Post-Phase 21 Engineering Work
 Execution Directive. Decisions (section 9): P22-01, P22-02, P22-05, P22-06, P22-07 approved;
 P22-03 approved amended; P22-04 approved conditionally. Nothing is built until the owner approves
-this amended document. The 31 December date is no longer mandatory (owner, 2026-11-27): no
+this amended document. Amended again 2026-11-27: E4-A1-G1 is an exit gate of this phase,
+E4-A1-G2 and G3 are deferred to Phase 25 (section 10). The 31 December date is no longer mandatory (owner, 2026-11-27): no
 step here is shortened to meet a date. Unresolved items: section 10.
 
 ## 1. Purpose and scope
@@ -22,6 +23,11 @@ writes one report:
 What it is not: no new capability, no new physics, no model change, no visualization physics, no
 prerecorded trajectory, no hardcoded result. It does **not** replace the test suites: ctest (fast
 and full) and `pytest --full` stay the acceptance evidence (section 7), and the report says so.
+
+One program change belongs to this phase, by the owner's decision of 2026-11-27 (E4-A1-G1, an
+exit gate): `vtvl_orbit recover` adds its effective solver settings (rtol, atol, maximum steps per
+second, event-location tolerance) to its JSON output, with a test. It is output only: no model,
+guidance or numerical setting changes, and the recovery results must stay identical (checked).
 
 Out of scope (deferred, unchanged): 6-DoF recovery, multi-vehicle work, cislunar navigation, the
 separation stroke, tower capture, orbital and lunar visualization.
@@ -93,7 +99,7 @@ New files (all under version control except the outputs):
 | Acceptance | All of (a) to (e) |
 | Failure behaviour | D3 FAIL with the failing quantity; D4 still runs (it depends on D2, not D3) |
 | Reproducibility | Deterministic adaptive integration; tolerances stated in the report |
-| Limitations | G1 (point-mass Earth + J2): no drag above the insertion height, no Moon or Sun, no higher harmonics; the orbit's lifetime is not predicted. **The tolerance and convergence checks bound the integration error of this model only; they are not evidence of physical accuracy** (the report says so beside the results) |
+| Limitations | Gravity level G1 (Part 2 section 2.1; point-mass Earth + J2): no drag above the insertion height, no Moon or Sun, no higher harmonics; the orbit's lifetime is not predicted. **The tolerance and convergence checks bound the integration error of this model only; they are not evidence of physical accuracy** (the report says so beside the results) |
 | Run time | To be measured at build |
 
 ### D4: the recovery finding
@@ -104,7 +110,7 @@ New files (all under version control except the outputs):
 | Inputs | D2's live booster separation state (`recovery.separation_state` from the live D2 result) and the two configuration files, unchanged |
 | Cases (nominal mode) | R1 return to the launch site (Phase 19); R2 downrange, natural-impact site (Phase 20); R3 downrange, burned-trajectory site (P21-01) |
 | Outputs | Each case's JSON result and command CSV, kept as written |
-| Checks per case | (a) the program exits as it does for an infeasible case and prints its JSON; (b) the outcome classification equals the closure report's: R1 boostback runs dry, separation gate abort, ABORT_FAILED; R2 reserve reached, abort, ABORT_IN_ZONE with LIMITS EXCEEDED; R3 reserve reached, abort with the q limit exceeded; (c) the key numbers (reserve, predicted q and miss at the reserve, flown peak q, site position) compared with the closure report's values: reported with their differences, and judged against the P22-04 tolerance only once it is approved (until then the check reports UNRESOLVED, never PASS); (d) independent check: the Python replay of the case's command CSV agrees with the C++ trajectory within the Phase 19 replay tolerance (L3) |
+| Checks per case | (a) the program exits as it does for an infeasible case and prints its JSON; (b) the outcome classification equals the closure report's: R1 boostback runs dry, separation gate abort, ABORT_FAILED; R2 reserve reached, abort, ABORT_IN_ZONE with LIMITS EXCEEDED; R3 reserve reached, abort with the q limit exceeded; (c) the key numbers (reserve, predicted q and miss at the reserve, flown peak q, site position) compared with the closure report's values: reported with their differences, and judged against the P22-04 tolerance only once it is approved (until then the check reports UNRESOLVED, never PASS); (d) independent check: the Python replay of the case's command CSV agrees with the C++ trajectory within the Phase 19 replay tolerance (L3); (e) E4-A1-G1: the case's JSON carries its effective solver settings, and they equal the configuration file's |
 | Archive check (with `--archive`) | The archive's SHA-256 equals the value in the closure report and `demo.toml`; every file listed in its SHA256SUMS hashes correctly. Without `--archive`: reported **SKIPPED**, never as passed |
 | Full-studies mode (`--full-studies`) | Also re-runs the P20 sensitivity cases, both 100-case dispersion campaigns (seed 20261126) and the P21 propellant grid by the existing scripts, and checks their summaries against the closure report (0 of 100 at the gate; 100 of 100 over the q limit; no feasible grid point). Minutes, not seconds; run time measured at build |
 | Acceptance | All checks of R1 to R3 (and of the studies, when run) agree with the recorded finding |
@@ -158,8 +164,12 @@ SKIPPED alone (no archive) does not change the exit code but is printed in the s
 ## 7. Acceptance checklist (Phase 22)
 
 - [ ] Specification approved (this document, P22-01 to P22-07)
-- [ ] `demo.py`, `demo.toml` and `test_demo.py` implemented; no change to any model, program or
-      existing configuration (`git diff --stat` shows only the new files and the documents)
+- [ ] `demo.py`, `demo.toml` and `test_demo.py` implemented; no change to any model or existing
+      configuration; the only program change is E4-A1-G1 (`git diff --stat` shows the new files,
+      the documents, and the recovery output code and its test)
+- [ ] E4-A1-G1 (exit gate): `vtvl_orbit recover` reports its effective solver settings; a C++ test
+      and a Python test check them against the configuration; the recovery results (outcome,
+      numbers, command CSV) are identical before and after the change, on Windows and Linux
 - [ ] The command exits 0 on Windows (MSVC, Release) and on Linux (GCC and Clang, my environment;
       not CI)
 - [ ] D1 PASS; D2 PASS; D3 PASS; D4 PASS with the finding text verbatim
@@ -209,6 +219,6 @@ SKIPPED alone (no archive) does not change the exit code but is printed in the s
 | D3 convergence result | Measured during the build; the "shrinks as the tolerance tightens" check could fail, and would then be reported, not tuned |
 | D3 conservation at rtol 1e-12 over 10 periods | The 1e-10 bound comes from a shorter test; if not met it is reported FAIL and brought to the owner |
 | D4 archive check | Needs `VTVL_recovery_outputs_P19_P21.zip` on the machine; otherwise SKIPPED |
-| D4 under the E4 amendment | The recovery JSON does not record its solver settings, its event location (bisection to 1e-9 s) has no dedicated accuracy test, and no recovery convergence study exists (DECISIONS 2026-11-27, E4-A1 findings). The demonstration reports these as limitations; it does not fix them |
+| D4 under the E4 amendment | E4-A1-G1 (solver settings in the recovery output) is an **exit gate of this phase** (owner, 2026-11-27). E4-A1-G2 (no dedicated event-location accuracy test; bisection to 1e-9 s) and E4-A1-G3 (no recovery convergence study) are **formally deferred** to the 6-DoF recovery specification (Phase 25): the demonstration reports them as limitations of D4 and does not fix them |
 | P22-06A (new, Proposed) | P22-06 does not say what a component whose check is UNRESOLVED (for example D4 (c) before P22-04 is approved) reports, or which exit code follows. Recommended: the component reports UNRESOLVED, which is not PASS, so the exit code is 1. Needs the owner's decision |
 | Final validation (tracker #21) | Build and demonstration document done; ctest fast and full and `pytest --full` on both platforms |

@@ -14,13 +14,16 @@ the vehicle and environment files.
 > (Phases 12, 12b, 12c; MATHEMATICAL_MODEL 27 to 29): ECI/ECEF/geodetic frames, two-body and J2,
 > DOP853 adaptive integration with error control, orbital elements, Hohmann, Lambert, the CR3BP,
 > time scales with the leap-second table. Each C++ routine has a NumPy/SciPy reference (F10).
-> Deviation from F1: the default relative tolerance is set per use and stated in every result
-> (1e-10 in the ascent, 1e-9 in the recovery), not a single 1e-12; in the ascent's L5 study, 1e-8 to 1e-12
-> change the margin by under 1 kg (no such study was made for the recovery). Powered flight in
-> `vtvl_orbit` also uses DOP853, which 1.2 below did not foresee: E4 amended by E4-A1
-> (2026-11-27, Part 1 section 5); the hop and future 6-DoF keep fixed-step RK4.
+> F1 amended (F1-A1, approved 2026-11-27, section 5): the relative tolerance is set per use and
+> documented in each run's output or configuration (1e-10 in the ascent, 1e-9 in the recovery,
+> 1e-12 in the verification tests); 1e-12 stays the coast default. In the ascent's L5 study, 1e-8 to
+> 1e-12 change the margin by under 1 kg (no such study was made for the recovery: E4-A1-G3,
+> deferred). Powered flight in `vtvl_orbit` also uses DOP853, which 1.2 below did not foresee:
+> E4 amended by E4-A1 (2026-11-27, Part 1 section 5); the hop and future 6-DoF keep fixed-step RK4.
 
 ### 1.1 What must be computed
+
+*Note (2026-11-27): the "Needed from" column uses the original Part 1 roadmap numbering, superseded by Part 1 section 5 (phases done, and Phases 23 to 31 still to do).*
 
 | Quantity | Method | Needed from |
 | --- | --- | --- |
@@ -100,8 +103,7 @@ Horizons for a published spacecraft trajectory segment where data are public. GR
 
 > **Status 2026-11-27:** the P3 free-return **design** is implemented and verified (Phase 13, at G2
 > and G3: one impulsive TLI from a 200 km parking orbit closing on perilune and entry angle,
-> re-flown by SciPy, accepted inside the entry corridor). Entry (3.4) is in Part 3 section 3.
-> **Not implemented:** spacecraft flight software and navigation (3.3, F6), midcourse corrections,
+> re-flown by SciPy, accepted inside the entry corridor). Entry (3.4) is in Part 3 section 3. **Not implemented:** spacecraft flight software and navigation (3.3, F6), midcourse corrections,
 > P4 (LOI, TEI, the refuelling assumption). Everything is analysis on true states.
 
 ### 3.1 Profiles (from Part 1)
@@ -148,8 +150,8 @@ that corridor (addendum: return toward Earth does not guarantee a successful ent
 > **Status 2026-11-27:** the Phase 18 ascent has a separation **impulse** that conserves momentum,
 > with ignition conditions (clearance, dynamic pressure, wait), implemented and tested. That is
 > F8's *alternative* (instant impulse), not the recommended stroke, which stays Proposed. The mated
-> stack (4.1, F7), the full recontact check (4.3) and the multi-vehicle executive (4.4, F9) are
-> **not implemented** (2027 under E8).
+> stack (4.1, F7), the full recontact check (4.3) and the multi-vehicle executive (4.4, F9) are **not implemented**
+> (2027 under E8).
 
 ### 4.1 Mated stack
 
@@ -196,7 +198,10 @@ limits.
 
 ## 5. Decisions to approve
 
-Status 2026-11-27: F1 to F5 and F10 approved; F6 to F9 still Proposed (2027). See DECISIONS.md.
+Status 2026-11-27: F1 to F5 and F10 approved; F6 to F9 still Proposed (2027). **F1 amended by
+F1-A1** (approved 2026-11-27): a per-use relative tolerance is permitted when it is documented in
+each run's output or configuration; 1e-12 stays the coast default. The F1 row below is kept as
+approved on 2026-11-23. See DECISIONS.md.
 
 | ID | Decision | Recommended | Alternatives |
 | --- | --- | --- | --- |

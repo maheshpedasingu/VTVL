@@ -87,7 +87,7 @@ never by the booster reaching the tower (addendum section 2B).
 
 ### 2.4 Capture criteria (all must hold)
 
-| ID | Criterion | Placeholder limit (to be set by analysis in Phase 17) |
+| ID | Criterion | Placeholder limit (to be set by analysis in the tower-capture phase, Phase 26) |
 | --- | --- | --- |
 | CAP-1 | Hardpoint lateral position error at first contact, in T | 0.5 m |
 | CAP-2 | Vertical speed at first contact | 1.0 m/s |
@@ -114,8 +114,8 @@ spacecraft recovery is landing on legs (section 3).
 > entry corridor (ENT-01) and bank-angle predictor-corrector guidance (ENT-02, ENT-V2 campaign).
 > 3.2: Sutton-Graves heating and its integral and g-load are implemented; the atmosphere above
 > 86 km is a vacuum or an isothermal placeholder, **not** the 1000 km table (ENV-12 not met);
-> aerodynamic tables are constant placeholders. 3.4 terminal descent and landing for the spacecraft:
-> **not implemented** (REC-01).
+> aerodynamic tables are constant placeholders. 3.4 terminal descent and landing for the
+> spacecraft: **not implemented** (REC-01).
 
 ### 3.1 Spacecraft entry from low Earth orbit and from the Moon
 
@@ -171,7 +171,7 @@ vehicle. Status words: section 6.4.
 | SZ-01 | The vehicle is sized by a tool from stated assumptions, never from a real vehicle's numbers | Closed-form sizing reproduced by tests; every assumption labelled (S-01 to S-04; MATHEMATICAL_MODEL 34) | **Met (analysis)** |
 | SZ-02 | The P3 and P4 propellant needs are computed | The P3/P4 table of Part 1 section 3.2 recomputed by the tool (Phase 17) | **Met (analysis)** |
 | BST-01 | The booster returns autonomously from separation to the tower approach gate or a safe abort zone | Gate: horizontal <= 5 m, vertical +-5 m, horizontal speed <= 2 m/s, vertical speed 0 +- 5 m/s (S-08); every margin reported | **Not met**: implemented and tested; no case reached the gate within the limits (closure report) |
-| BST-02 | Abort to a safe zone whenever the predicted state leaves a gate corridor | Predicted AND actual impact in the zone; predicted and flown abort trajectories outside the keep-out (P19-07, P20-03) | **Logic met, outcome not safe**: aborts executed and evaluated as specified; every abort that reached the zone exceeded the q limit in flight |
+| BST-02 | Abort to a safe zone whenever the predicted state leaves a gate corridor | Predicted AND actual impact in the zone; predicted and flown abort trajectories outside the keep-out (P19-07, P20-03) | **Not met:** logic met, outcome not safe: aborts executed and evaluated as specified; every abort that reached the zone exceeded the q limit in flight |
 | TWR-01 | Capture decided by CAP-1 to CAP-8 | TWR-V1 to V3 | **Not implemented** (blocked, section 2) |
 | SC-01 | The spacecraft reaches a configurable Earth orbit under its own guidance | AV-1 (as ASC-01) | **Met (analysis)** through ASC-01; guidance truth-fed, not flight software |
 | SC-02 | TLI, midcourse corrections and (P4) LOI and TEI computed in flight | TRF-V1, TRF-V2 | **Partly**: TLI designed by differential correction (impulsive, on the ground, Phase 13); no midcourse, LOI, TEI; nothing computed in flight |
@@ -207,7 +207,7 @@ C++ tests are in `tests/unit/`, Python tests in `python/tests/`.
 | MIS-01 | Part 1 2.2 | event and reason tests | `test_phase18c_config.cpp` (`EveryTerminationReasonIsProduced`), `test_phase19_recovery.cpp` | 18c, 19 (partly) |
 | FSW-10 | Part 1 E6 | V-14 | V-14 ctest (`V14_fsw_isolation`) | hop only |
 | MV-01, MV-02, TWR-01, REC-01, MIS-02, TLM-10 | Parts 1 to 3 | MV-V1/V2, TWR-V1 to V3, REC-V1, MIS-V2, TLM-V10 | none | not done |
-| E4-A1 (integration of the 3-DoF analysis programs; a decision, traced here for its evidence) | Part 1 section 5; DECISIONS 2026-11-27 | Ascent: events located (L1), convergence (L5); orbit propagation: ORB-V6; recovery: indirect only | `test_phase18_ascent.cpp` (`PhasesEndExactlyOnTheirEvents`), `test_phase18c_config.cpp` (`ContactIsAnEventLocatedOnTheTerrain`, `Full_ResultsDoNotDependOnTheNumericalSettings`), `test_phase12_orbit.cpp`, `test_phase19_recovery.cpp` (`ShortDropMatchesTheFallTime`) | 12, 18c; recovery gaps G1 to G3 Proposed |
+| E4-A1 (integration of the 3-DoF analysis programs; a decision, traced here for its evidence) | Part 1 section 5; DECISIONS 2026-11-27 | Ascent: events located (L1), convergence (L5); orbit propagation: ORB-V6; recovery: indirect only (E4-A1-G1 a Phase 22 exit gate; E4-A1-G2, G3 deferred to Phase 25) | `test_phase18_ascent.cpp` (`PhasesEndExactlyOnTheirEvents`), `test_phase18c_config.cpp` (`ContactIsAnEventLocatedOnTheTerrain`, `Full_ResultsDoNotDependOnTheNumericalSettings`), `test_phase12_orbit.cpp`, `test_phase19_recovery.cpp` (`ShortDropMatchesTheFallTime`) | 12, 18c; E4-A1-G1 at 22; E4-A1-G2, G3 at 25 |
 
 ## 6. Verification and validation plan (deliverable 12)
 
@@ -254,13 +254,14 @@ the result (as BST-01): acceptance is of the evidence, not of a success.
 | Unit-tested | L1 tests pass |
 | Integration-tested | L2 tests pass |
 | Verified | L4 and, where applicable, L5 and L6 pass |
-| Independently validated | L3: agrees with an independent implementation. **Not** physical validation |
+| Independently cross-checked | L3: agrees with an independent implementation. **Not** physical validation. (Named "Independently validated" until 2026-11-27; MATHEMATICAL_MODEL.md and the recovery closure report keep that older name with this meaning) |
 | Met / Partly met / Not met | Against the acceptance criterion of section 4 |
 
 ## 7. Decisions to approve
 
 Status 2026-11-27: H1 approved (amended to 3-DoF), H2, H6, H7 and H8 (amended) approved; H3 to H5
-still Proposed (blocked). See DECISIONS.md.
+still Proposed (blocked). H5 and section 2.4 first read "Phase 17", a number of the superseded
+roadmap (actual Phase 17 was vehicle sizing); amended 2026-11-27. See DECISIONS.md.
 
 | ID | Decision | Recommended | Alternatives |
 | --- | --- | --- | --- |
@@ -268,7 +269,7 @@ still Proposed (blocked). See DECISIONS.md.
 | H2 | Booster heating | Sutton–Graves indicator with stated limits, no thermal model | Thermal model of the structure |
 | H3 | Capture sensing | Tower ranging (stated noise) + booster navigation; arm load sensing as a message to the booster | Vision-based relative navigation (later) |
 | H4 | Arm model | Rigid arms with vertical spring-damper compliance and actuated closing angle; penalty contact as for the legs | Flexible arms (later, if loads demand) |
-| H5 | Capture criteria | CAP-1 to CAP-8, placeholder limits set by analysis in Phase 17 | Fewer criteria |
+| H5 | Capture criteria | CAP-1 to CAP-8, placeholder limits set by analysis in the tower-capture phase (Phase 26) | Fewer criteria |
 | H6 | Entry guidance | Bank-angle modulation, predictor-corrector, g and heating constraints | Reference-trajectory tracking (Apollo style) |
 | H7 | Radiative heating | Not modelled in the first version, stated as a limitation for lunar return | Simple radiative correlation now |
 | H8 | Requirements and V&V | Sections 4 to 6 as the expansion's requirements, matrix and plan, added to the existing set | Separate specification |
@@ -280,4 +281,5 @@ still Proposed (blocked). See DECISIONS.md.
 - U.S. Standard Atmosphere, 1976 (NOAA/NASA/USAF), tables to 1000 km.
 - F. J. Regan and S. M. Anandakrishnan, *Dynamics of Atmospheric Re-Entry*, AIAA (entry corridor,
   guidance).
-- Apollo entry and free-return mission reports (NASA technical notes) for L5 comparisons.
+- Apollo entry and free-return mission reports (NASA technical notes) for external validation
+  comparisons (section 6.1; none made yet).

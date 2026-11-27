@@ -1084,3 +1084,32 @@ approval of the amended text; no build before it.
 The three recovery gaps (solver settings not recorded, no dedicated event-location test, no
 convergence study) are **Proposed actions** (E4-A1-G1 to G3, tracker), not done: closing them
 changes code and tests and needs the owner's approval.
+
+## 2026-11-27 - F1-A1; E4-A1-G1 to G3 disposition; expansion documents: review fixes
+
+**Decided by:** Mahesh Pedasingu (owner), through AskUserQuestion on 2026-11-27, after his review of
+Parts 1 to 3. **Recorded by:** Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| F1-A1 | **Approved** (scoped amendment of F1; F1 as approved on 2026-11-23 is kept as the historical decision) | A per-use relative tolerance is permitted when it is documented in each run's output or configuration (today: 1e-10 ascent, 1e-9 recovery, 1e-12 in the verification tests); 1e-12 stays the coast default. Resolves the F1 deviation noted in Part 2 section 1 |
+| E4-A1-G1 | **Approved: exit gate of Phase 22** | `vtvl_orbit recover` reports its effective solver settings (rtol, atol, maximum steps per second, event-location tolerance) in its JSON, with tests; output only, results identical before and after |
+| E4-A1-G2 | **Formally deferred** to the 6-DoF recovery specification (Phase 25) | A dedicated test of recovery event-location accuracy. Reason: recovery is closed as infeasible; Phase 22 only reproduces the finding, whose cases miss their limits by wide margins, not at a numerical boundary. Stated as a limitation of the recovery results until then |
+| E4-A1-G3 | **Formally deferred** to the 6-DoF recovery specification (Phase 25) | A recovery convergence study (also tracker #26). Same reason and same limitation statement |
+
+This entry supersedes the words "Proposed actions" for G1 to G3 in the E4-A1 entry above.
+
+**Document changes for the owner's review (no decision changed by them):**
+
+| Where | Change |
+| --- | --- |
+| Part 1 section 5 | The first roadmap table labelled "Original plan (2026-11-23), superseded", kept as written; the remaining 6-DoF and flight-software work renumbered as **Phases 23 to 31** (23 executive and multi-vehicle, 24 6-DoF ascent and separation, 25 6-DoF booster recovery, 26 tower capture, 27 spacecraft insertion and navigation, 28 Earth–Moon transfer flown, 29 lunar operations, 30 return, entry and landing, 31 visualization), each mapped to its original plan number; targets indicative only. The E4-A1 paragraph states the G1 to G3 disposition. Phase 22's row updated |
+| Part 1 sections 3.2, 4 | Caveat: the P3/P4 table assumes zero lunar payload and no cryogenic boil-off. "Not before 2027" points to Phases 23 to 31 |
+| Part 2 sections 1, 1.1, 5 | The F1 deviation note replaced by F1-A1; note that 1.1's "Needed from" column uses the superseded numbering; section 5 status line records F1-A1 (F1 row kept) |
+| Part 3 sections 2.4, 7 (H5) | "Phase 17" (a superseded-plan number; actual Phase 17 was vehicle sizing) replaced by "the tower-capture phase (Phase 26)". H5 is Proposed, so no approved text changed; the change is noted in section 7 |
+| Part 3 section 6.4 | Status word "Independently validated" renamed "Independently cross-checked" (L3; not physical validation), matching Parts 1 to 3. MATHEMATICAL_MODEL.md and the recovery closure report keep the older name with the same meaning |
+| Part 3 section 4 | BST-02 status now "Not met: logic met, outcome not safe", in the section 6.4 vocabulary |
+| Part 3 section 8 | The Apollo references are for external validation comparisons (section 6.1), not L5 (now Convergence) |
+| Part 3 section 5 | E4-A1 traceability row shows the G1 to G3 disposition |
+| Parts 2 and 3 | Four quoted status notes rewrapped so that no line starts with Markdown emphasis or code after a word (they rendered as "invtvl_orbit", "section 3.Not", "arenot", "spacecraft:not") |
+| docs/specs/P22_DEMONSTRATION.md | E4-A1-G1 added as an exit gate (section 1, D4 check (e), checklist); G2 and G3 deferred (section 10); "gravity level G1" spelled out where it could be confused with the gap G1 |
