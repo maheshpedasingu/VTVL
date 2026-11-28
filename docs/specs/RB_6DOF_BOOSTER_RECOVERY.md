@@ -1,6 +1,6 @@
 # Phase RB: 6-DoF booster recovery with aerodynamic steering (specification)
 
-**Status: PROPOSED (2026-11-28). Nothing is built until the owner approves this specification.**
+**Status: APPROVED as written (2026-11-28, Mahesh Pedasingu). Built in increments RB-a, RB-b, RB-c (RB-12).**
 Direction RA-D1 (approved 2026-11-28): "Re-size, then 6-DoF". Phase A closed (RA-C1) with the
 finding that re-sizing alone, within the entry-burn-only 3-DoF guidance, gives no robust recovery
 (`docs/reports/RA_RESIZE_RESTAGE.md`). This phase is the study proposed in section 9 of the P19–P21
@@ -26,18 +26,18 @@ Phase A near misses, or neither?
 
 | ID | Proposal | Status |
 | --- | --- | --- |
-| RB-01 | **Scope: the booster alone**, from a given separation state, to the approach gate. No capture (H3–H5 stay with roadmap Phase 26), no ship, no multi-vehicle executive. This lets RB run before roadmap Phases 23 and 24; the roadmap row 25 dependency on 24 is amended for the booster-alone study only. | Proposed |
-| RB-02 | **Rigid body**: 6-DoF quaternion dynamics, inertia and centre of mass varying with propellant, reusing the hop's rigid-body and mass-property models (`src/world`) where they apply; round rotating Earth, the same gravity and atmosphere as the 3-DoF recovery. | Proposed |
-| RB-03 | **Body aerodynamics**: axial and normal force and pitching moment against Mach and angle of attack, as tables, centre of pressure against the centre of mass. **All table values UNRESOLVED placeholders**, derived and labelled, with a sensitivity study on each (Part 3 §1.2). | Proposed |
-| RB-04 | **Grid fins**: four fins, normal force proportional to local angle of attack up to stall, Mach correction, hinge moment, deflection and rate limits, actuator lag. Size, limits and coefficients **UNRESOLVED placeholders** (Part 3 §1.2). | Proposed |
-| RB-05 | **Engine gimbal**: deflection and rate limits and actuator dynamics from the Phase 6 model; the engine fractions, throttle range and 4 g cap of P19 unchanged. | Proposed |
-| RB-06 | **Guidance**: the approved P19 flip and boostback and the P20 entry burn, ending earlier; then a new aerodynamic divert (angle-of-attack command from the existing impact predictor); then the approved ZEM/ZEV landing to the gate with gimbal. Truth-fed, as P19–P21 (navigation stays with a later phase; flagged). | Proposed |
-| RB-07 | **Control**: an attitude controller (fins in the atmosphere, gimbal when an engine is lit, cold-gas RCS outside the atmosphere with UNRESOLVED thrust); gains documented and tested. | Proposed |
-| RB-08 | **Verification**: (a) with fins fixed, angle of attack held at zero and attitude ideal, RB reproduces the 3-DoF recovery of the same case (tolerance to be measured and recorded, as P22-04); (b) an independent Python reference of the new forces and moments; (c) closed-form checks of the rigid-body motion; (d) a time-step convergence study (RK4). | Proposed |
-| RB-09 | **Cases**: the baseline vehicle and the Phase A near misses R1800_S750 (run 2), R1400_S1250 (run 2) and R2200_S500 (run 1, still a valid vehicle), to both sites; then the P21 grid of entry fraction and q limit, and 100-case dispersions of any feasible case. | Proposed |
-| RB-10 | **Outputs**: a report with every case, its outcome and reason, and the margin to each limit; the preview page shows the computed result, never a fabricated catch. | Proposed |
-| RB-11 | **Exit**: feasible and robust for a vehicle: proposed as the recovery baseline (separate approval), and Phase 26 (capture) may be specified. Not feasible: the report says why, and the remaining levers (lift, an optimised guidance, a different landing-engine arrangement, a different mission) are listed for the owner. | Proposed |
-| RB-12 | **Staging**: built in increments, each with its own tests and an owner check-in: RB-a rigid body and aerodynamics with RB-08(a) and (c); RB-b fins, gimbal and controller; RB-c the divert guidance and the cases. | Proposed |
+| RB-01 | **Scope: the booster alone**, from a given separation state, to the approach gate. No capture (H3–H5 stay with roadmap Phase 26), no ship, no multi-vehicle executive. This lets RB run before roadmap Phases 23 and 24; the roadmap row 25 dependency on 24 is amended for the booster-alone study only. | Approved |
+| RB-02 | **Rigid body**: 6-DoF quaternion dynamics, inertia and centre of mass varying with propellant, reusing the hop's rigid-body and mass-property models (`src/world`) where they apply; round rotating Earth, the same gravity and atmosphere as the 3-DoF recovery. | Approved |
+| RB-03 | **Body aerodynamics**: axial and normal force and pitching moment against Mach and angle of attack, as tables, centre of pressure against the centre of mass. **All table values UNRESOLVED placeholders**, derived and labelled, with a sensitivity study on each (Part 3 §1.2). | Approved |
+| RB-04 | **Grid fins**: four fins, normal force proportional to local angle of attack up to stall, Mach correction, hinge moment, deflection and rate limits, actuator lag. Size, limits and coefficients **UNRESOLVED placeholders** (Part 3 §1.2). | Approved |
+| RB-05 | **Engine gimbal**: deflection and rate limits and actuator dynamics from the Phase 6 model; the engine fractions, throttle range and 4 g cap of P19 unchanged. | Approved |
+| RB-06 | **Guidance**: the approved P19 flip and boostback and the P20 entry burn, ending earlier; then a new aerodynamic divert (angle-of-attack command from the existing impact predictor); then the approved ZEM/ZEV landing to the gate with gimbal. Truth-fed, as P19–P21 (navigation stays with a later phase; flagged). | Approved |
+| RB-07 | **Control**: an attitude controller (fins in the atmosphere, gimbal when an engine is lit, cold-gas RCS outside the atmosphere with UNRESOLVED thrust); gains documented and tested. | Approved |
+| RB-08 | **Verification**: (a) with fins fixed, angle of attack held at zero and attitude ideal, RB reproduces the 3-DoF recovery of the same case (tolerance to be measured and recorded, as P22-04); (b) an independent Python reference of the new forces and moments; (c) closed-form checks of the rigid-body motion; (d) a time-step convergence study (RK4). | Approved |
+| RB-09 | **Cases**: the baseline vehicle and the Phase A near misses R1800_S750 (run 2), R1400_S1250 (run 2) and R2200_S500 (run 1, still a valid vehicle), to both sites; then the P21 grid of entry fraction and q limit, and 100-case dispersions of any feasible case. | Approved |
+| RB-10 | **Outputs**: a report with every case, its outcome and reason, and the margin to each limit; the preview page shows the computed result, never a fabricated catch. | Approved |
+| RB-11 | **Exit**: feasible and robust for a vehicle: proposed as the recovery baseline (separate approval), and Phase 26 (capture) may be specified. Not feasible: the report says why, and the remaining levers (lift, an optimised guidance, a different landing-engine arrangement, a different mission) are listed for the owner. | Approved |
+| RB-12 | **Staging**: built in increments, each with its own tests and an owner check-in: RB-a rigid body and aerodynamics with RB-08(a) and (c); RB-b fins, gimbal and controller; RB-c the divert guidance and the cases. | Approved |
 
 ## 4. Unresolved items the owner should know about
 

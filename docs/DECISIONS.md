@@ -1291,3 +1291,28 @@ entry-burn-only 3-DoF guidance, re-sizing and re-staging give no robust booster 
 0 of 63; one fragile downrange success in run 1). No candidate is chosen and no baseline changes.
 Phase B specification: `docs/specs/RB_6DOF_BOOSTER_RECOVERY.md`, **Proposed**; no implementation
 before its approval.
+
+## 2026-11-28 — E3 amended for the preview's visuals only (E3-A1)
+
+**E3-A1 (Approved by the owner, 2026-11-28; scoped amendment of E3, which stays in force for every
+vehicle value):** the browser preview may draw an optional, credited visual stand-in model of a real
+vehicle. Applied to the owner-supplied "Spacex Starship Ship 24 & Booster 7 V4" by clarence365
+(Sketchfab), CC BY 4.0. Conditions: (1) visual only, nothing computed depends on it; every number on
+the page remains the hypothetical VTVL vehicle; (2) the page states on screen and in "About" that the
+numbers are not Starship's or SpaceX's and that the page is not affiliated with or endorsed by SpaceX
+or the author; (3) CC BY attribution on screen (title, author, licence link, source, "modified");
+(4) the "Logo" and "Serial_Number" materials are removed; (5) the .glb is not stored in the
+repository: `python -m vtvl.preview_earth_moon ... --glb FILE` converts it when the page is built
+(`python/vtvl/preview_model.py`: scaled to the 9 m diameter, simplified by vertex clustering at
+0.2 m, no textures). Without `--glb` the page draws the original models (V27-P1 update 2).
+
+**RB-01 to RB-12 (Approved as written by the owner, 2026-11-28):** the Phase B specification
+`docs/specs/RB_6DOF_BOOSTER_RECOVERY.md`, including the roadmap amendment in RB-01 (the booster-alone
+6-DoF study may run before roadmap Phases 23 and 24). Work starts with increment RB-a.
+
+**RB-a complete on Linux (2026-11-28):** the 6-DoF rigid-body booster model, ideal and free modes,
+`--replay6` on `vtvl_orbit recover`, the Python reference and the placeholder file
+`config/recovery/booster_6dof.toml` (all values UNRESOLVED). RB-08(a) to (d) pass: the ideal mode
+reproduces the 3-DoF flights (1.9e-8 m on the synthetic descent; 1.24 mm on the mission return at
+dt 0.05 s, fourth-order convergence ratio 15.3). Report: `docs/reports/RB_a_RIGID_BODY.md`.
+Windows build not yet run. RB-b waits for the owner's check-in (RB-12).

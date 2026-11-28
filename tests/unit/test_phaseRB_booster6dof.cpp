@@ -1,0 +1,112 @@
+// Phase RB, increment RB-a: the booster as a rigid body (docs/specs/RB_6DOF_BOOSTER_RECOVERY.md).
+//   - mass properties: dry shell and settled propellant (closed forms);
+//   - the aerodynamic load: zero angle of attack is the 3-DoF drag; tail-first flight is stable;
+//   - Euler's equations: torque-free axisymmetric precession (RB-08(c));
+//   - attitude_along and the table interpolation; invalid bodies are refused.
+// The 3-DoF reproduction (RB-08(a)) and the Python reference (RB-08(b)) are tested from Python
+// (python/tests/test_booster6dof.py). All body and aero values are UNRESOLVED placeholders.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <numbers>
+#include <stdexcept>
+
+#include "orbit/booster6dof.hpp"
+
+namespace {
+
+using namespace vtvl::orbit;
+using vtvl::core::Vec3;
+
+recovery::Booster booster() {
+    recovery::Booster b;
+    b.dry = 135031.770695;
+    b.isp_sl = 311.0;
+    b.isp_vac = 340.0;
+    b.liftoff_rated_thrust = 4.25e7;
+    return b;
+}
+
+TEST(PhaseRB_Booster6dof, MassPropertiesDryAndWithPropellant) {
+    const auto b = booster();
+    const recovery6::Body body;
+    const double R = 0.5 * b.diameter;
+    const auto dry = recovery6::mass_properties(b, body, b.dry);
+    EXPECT_NEAR(dry.x_cg, body.x_cg_dry, 0.0);
+    EXPECT_NEAR(dry.i_axial, b.dry * R * R, 1e-6 * dry.i_axial);
+    EXPECT_NEAR(dry.i_trans, b.dry * (0.5 * R * R + body.length * body.length / 12.0), 1e-9 * dry.i_trans);
+    const auto full = recovery6::mass_properties(b, body, b.dry + 100e3);
+    const double h = 100e3 / (body.propellant_density * std::numbers::pi * R * R);
+    EXPECT_NEAR(full.x_cg, (b.dry * body.x_cg_dry + 100e3 * 0.5 * h) / (b.dry + 100e3), 1e-9);
+    EXPECT_LT(full.x_cg, dry.x_cg);
+}
+
+TEST(PhaseRB_Booster6dof, ZeroAlphaIsDragAndTailFirstIsStable) {
+    const auto b = booster();
+    const recovery6::Body body;
+    const auto mp = recovery6::mass_properties(b, body, b.dry + 50e3);
+    const auto a0 = recovery6::aero_load(b, body, mp, {-300.0, 0.0, 0.0}, 0.5, 300.0);
+    EXPECT_NEAR(a0.alpha, 0.0, 0.0);
+    EXPECT_NEAR(a0.force_b.x, 0.5 * 0.5 * 300.0 * 300.0 * b.area() * 1.0, 1e-6);
+    EXPECT_NEAR(a0.moment_b.y, 0.0, 0.0);
+    const auto a1 = recovery6::aero_load(b, body, mp, {-300.0, 0.0, 10.0}, 0.4, 300.0);
+    EXPECT_GT(a1.alpha, 0.0);
+    EXPECT_GT(a1.moment_b.y, 0.0);   // restoring: the axis turns back into the flow
+}
+
+TEST(PhaseRB_Booster6dof, TorqueFreeAxisymmetricPrecession) {
+    const auto b = booster();
+    const recovery6::Body body;
+    const auto mp = recovery6::mass_properties(b, body, b.dry + 30e3);
+    Vec3 w{0.2, 0.05, 0.0};
+    const double lam = (mp.i_axial - mp.i_trans) / mp.i_trans * w.x;
+    const double h = 1e-3;
+    const int n = 7300;
+    for (int k = 0; k < n; ++k) {
+        auto f = [&](const Vec3& x) { return recovery6::omega_dot(mp, x, {0.0, 0.0, 0.0}); };
+        const Vec3 k1 = f(w);
+        const Vec3 k2 = f(w + (0.5 * h) * k1);
+        const Vec3 k3 = f(w + (0.5 * h) * k2);
+        const Vec3 k4 = f(w + h * k3);
+        w = w + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+    }
+    const double T = h * n;
+    EXPECT_NEAR(w.x, 0.2, 1e-12);
+    EXPECT_NEAR(w.y, 0.05 * std::cos(lam * T), 1e-9);
+    EXPECT_NEAR(w.z, 0.05 * std::sin(lam * T), 1e-9);
+}
+
+TEST(PhaseRB_Booster6dof, AttitudeAlongAndTables) {
+    const Vec3 u = normalized(Vec3{0.3, -0.4, 0.86});
+    const Vec3 x = vtvl::core::rotate(recovery6::attitude_along(u), {1.0, 0.0, 0.0});
+    EXPECT_NEAR(norm(x - u), 0.0, 1e-14);
+    const Vec3 back = vtvl::core::rotate(recovery6::attitude_along({-1.0, 0.0, 0.0}), {1.0, 0.0, 0.0});
+    EXPECT_NEAR(back.x, -1.0, 1e-14);
+    const recovery6::Table t{{0.5, 1.5}, {1.0, 3.0}};
+    EXPECT_NEAR(t.at(0.0), 1.0, 0.0);
+    EXPECT_NEAR(t.at(1.0), 2.0, 0.0);
+    EXPECT_NEAR(t.at(9.0), 3.0, 0.0);
+}
+
+bool throws(recovery6::Body body) {
+    try {
+        body.validate(4.5);
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+TEST(PhaseRB_Booster6dof, InvalidBodiesAreRefused) {
+    recovery6::Body body;
+    body.length = 5.0;
+    EXPECT_TRUE(throws(body));
+    body = {};
+    body.x_cp = {{0.0}, {80.0}};
+    EXPECT_TRUE(throws(body));
+    body = {};
+    body.ca = {{1.0, 0.5}, {1.0, 1.0}};
+    EXPECT_TRUE(throws(body));
+}
+
+}  // namespace

@@ -61,6 +61,7 @@
 #include "orbit/kepler.hpp"
 #include "orbit/moon.hpp"
 #include "orbit/propagator.hpp"
+#include "orbit/booster6dof.hpp"
 #include "orbit/recovery.hpp"
 #include "orbit/time.hpp"
 #include "orbit/transfer.hpp"
@@ -557,6 +558,11 @@ int run_recover(const std::vector<std::string>& a) {
     bool given_site = false;
     bool burned = false;     // P21-01
     bool site_only = false;  // print the computed site and stop (no flight)
+    double replay6_dt = 0.0;   // > 0: Phase RB-a, replay the command record with the 6-DoF model (RB-08(a))
+    std::string replay6_csv;
+    vtvl::orbit::recovery6::Mode replay6_mode = vtvl::orbit::recovery6::Mode::Ideal;
+    vtvl::orbit::recovery6::Body body6;
+    bool aero6_given = false;
     try {
         using Set = std::function<void(const std::vector<double>&)>;
         const std::map<std::string, std::pair<std::size_t, Set>> opts{
@@ -611,6 +617,31 @@ int run_recover(const std::vector<std::string>& a) {
                 burned = true;
             } else if (x == "--site-only") {
                 site_only = true;
+            } else if (x == "--replay6") {
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --replay6");
+                replay6_dt = num(a[++k].c_str());
+                if (!(replay6_dt > 0.0) || !std::isfinite(replay6_dt)) throw std::invalid_argument("--replay6: the step must be > 0");
+            } else if (x == "--replay6-mode") {
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --replay6-mode");
+                const std::string v = a[++k];
+                replay6_mode = v == "ideal" ? vtvl::orbit::recovery6::Mode::Ideal : v == "free" ? vtvl::orbit::recovery6::Mode::Free
+                               : throw std::invalid_argument("--replay6-mode: ideal|free");
+            } else if (x == "--replay6-csv") {
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --replay6-csv");
+                replay6_csv = a[++k];
+            } else if (x == "--body6") {   // LENGTH_M X_CG_DRY_M PROPELLANT_DENSITY (RB-02 placeholders)
+                if (k + 3 >= a.size()) throw std::invalid_argument("missing values after --body6");
+                body6.length = num(a[k + 1].c_str());
+                body6.x_cg_dry = num(a[k + 2].c_str());
+                body6.propellant_density = num(a[k + 3].c_str());
+                k += 3;
+            } else if (x == "--aero6") {   // CA CN_ALPHA X_CP (RB-03 placeholders, constant in Mach)
+                if (k + 3 >= a.size()) throw std::invalid_argument("missing values after --aero6");
+                body6.ca = {{0.0}, {num(a[k + 1].c_str())}};
+                body6.cn_alpha = {{0.0}, {num(a[k + 2].c_str())}};
+                body6.x_cp = {{0.0}, {num(a[k + 3].c_str())}};
+                k += 3;
+                aero6_given = true;
             } else if (x == "--downrange-site") {  // a given site (dispersions: the NOMINAL site)
                 if (k + 4 >= a.size()) throw std::invalid_argument("missing values after --downrange-site");
                 s.site_lat_deg = num(a[k + 1].c_str());
@@ -662,6 +693,8 @@ int run_recover(const std::vector<std::string>& a) {
             throw std::invalid_argument("--environment: need density scale > 0 and ceiling >= 0");
         }
         b.validate();
+        if (!aero6_given) body6.ca = {{0.0}, {b.cd}};   // RB-08(a): the 3-DoF drag coefficient
+        if (replay6_dt > 0.0) body6.validate(0.5 * b.diameter);
         if (uprange > 0.0 && given_site) throw std::invalid_argument("give --downrange or --downrange-site, not both");
         if (uprange > 0.0 || given_site) {
             if (!start_given) start = rc::Phase::Coast;  // no boostback downrange (P20-02)
@@ -682,7 +715,7 @@ int run_recover(const std::vector<std::string>& a) {
             r.t_end = t0;
             r.y_end = y0;
         }
-        if (!site_only) r = rc::fly_return(b, s, tol, lim, g, o, t0, y0, !commands_file.empty(), start);
+        if (!site_only) r = rc::fly_return(b, s, tol, lim, g, o, t0, y0, !commands_file.empty() || replay6_dt > 0.0, start);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "vtvl_orbit recover: %s\n", e.what());
         std::printf("{\"recovery\": {\"ok\": false, \"outcome\": \"INTEGRATION_FAILED\", \"reason\": \"%s\", "
@@ -820,6 +853,40 @@ int run_recover(const std::vector<std::string>& a) {
                             dr.from_natural_m, dr.from_natural_azimuth_deg, dr.natural.t);
             }
             std::printf("}");
+        }
+    }
+    if (replay6_dt > 0.0 && !site_only) {   // Phase RB-a, RB-08(a): the 6-DoF model replays the command record
+        namespace r6 = vtvl::orbit::recovery6;
+        try {
+            const auto rp = r6::replay(b, body6, o.env, r.commands, t0, y0, replay6_dt, replay6_mode);
+            const auto& xe = rp.samples.back().x;
+            const double d_pos = std::hypot(xe[0] - r.y_end[0], xe[1] - r.y_end[1], xe[2] - r.y_end[2]);
+            const double d_vel = std::hypot(xe[3] - r.y_end[3], xe[4] - r.y_end[4], xe[5] - r.y_end[5]);
+            const auto mp = r6::mass_properties(b, body6, xe[13]);
+            std::printf(",\n \"replay6\": {\"mode\": \"%s\", \"integrator\": \"RK4 fixed step\", \"dt_max\": %.17g, \"steps\": %ld, "
+                        "\"segments\": %zu, \"t_end\": %.17g, ",
+                        replay6_mode == r6::Mode::Ideal ? "ideal" : "free", replay6_dt, rp.steps, r.commands.size(), rp.samples.back().t);
+            print_arr("x_end", xe);
+            std::printf(", \"end_position_difference_m\": %.17g, \"end_velocity_difference_mps\": %.17g, "
+                        "\"end_mass_difference_kg\": %.17g, \"end_mass_properties\": {\"x_cg\": %.17g, \"i_axial\": %.17g, "
+                        "\"i_trans\": %.17g}, \"label\": \"RB-a: aerodynamic and mass-property values are UNRESOLVED placeholders\"}",
+                        d_pos, d_vel, xe[13] - r.y_end[6], mp.x_cg, mp.i_axial, mp.i_trans);
+            if (!replay6_csv.empty()) {
+                std::ofstream f(replay6_csv);
+                f << "t,x,y,z,vx,vy,vz,qw,qx,qy,qz,wx,wy,wz,m,dv\n";
+                char line[600];
+                for (const auto& smp : rp.samples) {
+                    std::snprintf(line, sizeof line, "%.17g", smp.t);
+                    f << line;
+                    for (const double v : smp.x) {
+                        std::snprintf(line, sizeof line, ",%.17g", v);
+                        f << line;
+                    }
+                    f << "\n";
+                }
+            }
+        } catch (const std::exception& e) {
+            std::printf(",\n \"replay6\": {\"ok\": false, \"reason\": \"%s\"}", json_escape(e.what()).c_str());
         }
     }
     std::printf("}}\n");

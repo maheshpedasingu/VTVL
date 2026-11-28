@@ -1,0 +1,14 @@
+# Phase RB-a (docs/specs/RB_6DOF_BOOSTER_RECOVERY.md, RB-02, RB-03; approved 2026-11-28).
+# EVERY VALUE IS AN UNRESOLVED PLACEHOLDER chosen for the hypothetical booster; none is a measured or
+# real-vehicle value. Sensitivity studies on each are part of increment RB-c.
+
+[body]
+length_m = 70.0                    # booster length (the 9 m diameter comes from expansion_recovery.toml)
+x_cg_dry_m = 28.0                  # dry centre of mass from the base (engines and thrust structure low)
+propellant_density_kg_m3 = 830.0   # bulk density of the settled propellant
+
+[aero]                             # engines-first (tail-first) flight; linear in angle of attack, no stall
+mach = [0.0]
+ca = [1.0]                         # axial force coefficient (= the 3-DoF Cd, so RB-08(a) compares like for like)
+cn_alpha_per_rad = [2.0]           # normal force slope (slender-body order of magnitude)
+x_cp_m = [38.5]                    # centre of pressure from the base (with fins aft in the flow: statically stable)
