@@ -1206,3 +1206,16 @@ re-run with the change.
   checks caught; fast suite 260 passed.
 - Run time: about 50 s per flight on a 2-core machine (several hundred flights: hours); the full
   run is part of final validation (tracker #21), once per platform.
+
+## 2026-11-28 - Phase 22 accepted
+
+**Decided by:** Mahesh Pedasingu (owner), through AskUserQuestion on 2026-11-28. **Recorded by:**
+Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| Phase 22 (tracker #18 to #21) | **Accepted** | The reproducible demonstration meets its approved specification on Windows (MSVC Release: ctest 288/288, pytest --full 322 passed, `vtvl.demo --archive --full-studies` PASS, exit 0) and Linux (GCC 13 and Clang 18 Release: ctest 3/3 each, pytest --full 320 passed and 2 skipped for missing Three.js files, demonstration PASS, exit 0). The finding reproduced on both: INFEASIBLE FOR THE CURRENT VEHICLE CONFIGURATION AND ENTRY-BURN-ONLY GUIDANCE |
+| P22-A1 | **Accepted deviation** | On Linux, `--full-studies` was run as five stages with the same scripts and check function, not as the single command (about four hours on two cores, beyond what the environment keeps alive); all seven study checks PASS, matching Windows within 1.9e-12 and the archive. This is the accepted form of the checklist item "`--full-studies` run once on each platform" for Linux |
+
+Report: `docs/reports/P22_FINAL_VALIDATION.md`. Still open (owner's decisions, none part of
+Phase 22): tracker #4, #5, #10, #11, #14, #28 to #32.
