@@ -220,12 +220,18 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m vtvl.preview_earth_moon", description=__doc__.split("\n\n")[0])
     ap.add_argument("--build-dir", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--glb", type=Path, default=None,
+                    help="optional visual stand-in model (E3-A1): a .glb with 'Starship' and 'Superheavy' nodes; "
+                         "credited on the page; nothing computed depends on it")
     a = ap.parse_args(argv)
     exe = a.build_dir / f"vtvl_orbit{EXE}"
     if not exe.is_file():
         print(f"missing program: {exe}")
         return 2
     data = build(exe)
+    if a.glb:
+        from vtvl.preview_model import convert
+        data["model"] = convert(a.glb)
     html = PAGE.read_text(encoding="utf-8").replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":")))
     a.out.write_text(html, encoding="utf-8")
     print(f"wrote {a.out} ({len(html) // 1024} KB). Open it in a browser (no server needed).")

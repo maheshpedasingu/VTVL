@@ -64,6 +64,7 @@ label.ck { display:flex; gap:6px; align-items:center; color:var(--ink2); font-si
 <canvas id="bg" class="layer"></canvas>
 <canvas id="mid" class="layer"></canvas>
 <canvas id="veh" class="layer" aria-label="3D scene of the flight; drag to orbit the camera, scroll or pinch to zoom"></canvas>
+<div id="credit" style="position:fixed;left:12px;top:54px;max-width:min(520px,60vw);font-size:10.5px;color:#8a96ab;text-shadow:0 1px 2px #000;pointer-events:auto"></div>
 <div id="nogl">This preview needs WebGL 2, which this browser did not provide.</div>
 <header>
   <h1>VTVL two-stage Earth–Moon</h1><span class="badge">PREVIEW</span>
@@ -90,11 +91,21 @@ label.ck { display:flex; gap:6px; align-items:center; color:var(--ink2); font-si
   </div>
 </div>
 <script>
+// Show any start-up failure on the page instead of leaving a black screen
+function vtvlFail(msg) { const n = document.getElementById("nogl"); n.style.display = "grid"; n.style.zIndex = 50; n.style.background = "rgba(2,4,10,.92)";
+  n.innerHTML = "<div><b>The 3D view could not start.</b><br><br>" + String(msg).replace(/</g, "&lt;") +
+    "<br><br>Try Chrome or Edge with hardware acceleration on (Settings → System), then reload.</div>"; }
+addEventListener("error", e => vtvlFail(e.message || e.error));
+</script>
+<script>
 const DATA = /*__DATA__*/null;
-{
+if (!DATA) vtvlFail("No flight data in this page. Open the file written by: python -m vtvl.preview_earth_moon --build-dir DIR --out FILE.html");
+else {
 const $ = id => document.getElementById(id);
 const RE = DATA.earth_radius_km, RM = DATA.moon_radius_km, D = DATA.diameter_m;     // D in metres
-const LB = 70, LS = 52;          // ILLUSTRATIVE lengths in metres: the model defines only the 9 m diameter
+const MODEL = DATA.model || null;   // E3-A1: optional visual stand-in (credited); else the original models
+const LB = MODEL ? MODEL.booster.length_m : 70, LS = MODEL ? MODEL.ship.length_m : 52;   // ILLUSTRATIVE lengths, m
+const BEXIT = MODEL ? LB : LB + 3.1, SEXIT = MODEL ? 0 : -3.6;    // engine exits: below the booster top / the ship origin
 const L = DATA.launch, M = DATA.moonshot, E = L.events;
 const EA = 6378.137, EB = 6356.752314;
 const num = (v, d = 0) => (+v).toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -184,10 +195,10 @@ function setCamDirection(dir) { const u = unit(dir); cam.yaw = Math.atan2(u[1], 
 // ================= WebGL: background (stars, sky, ray-traced Earth and Moon) =================
 const bg = $("bg"), mid = $("mid"), veh = $("veh"), ctx = mid.getContext("2d");
 const g1 = bg.getContext("webgl2", { antialias: false }), g2 = veh.getContext("webgl2", { antialias: true, alpha: true, premultipliedAlpha: true });
-if (!g1 || !g2) $("nogl").style.display = "grid";
+if (!g1 || !g2) throw new Error("This browser did not provide WebGL 2 (" + (g1 ? "" : "background") + (g1 || g2 ? "" : " and ") + (g2 ? "" : "vehicles") + ").");
 function program(gl, vs, fs) {
   const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error("Shader compile failed: " + gl.getShaderInfoLog(s)); return s; };
   const p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
@@ -406,7 +417,22 @@ function upload(gl, prog, mesh) {
     const loc = gl.getAttribLocation(prog.p, n); if (loc < 0) continue; gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, st, off * 4); }
   return { vao, n: mesh.v.length / 11 };
 }
-const meshB = g2 && upload(g2, vP, boosterMesh()), meshS = g2 && upload(g2, vP, shipMesh()), meshPl = g2 && upload(g2, plP, plumeMesh()), meshPad = g2 && upload(g2, vP, padMesh());
+function uploadModel(gl, prog, st) {     // the stand-in: quantised positions, int8 normals, palette materials, uint32 indices
+  const raw = b => Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer;
+  const q = new Uint16Array(raw(st.pos)), nr = new Int8Array(raw(st.nrm)), mt = new Uint8Array(raw(st.mat)), ix = new Uint32Array(raw(st.idx));
+  const n = mt.length, v = new Float32Array(n * 11), lo = st.lo, hi = st.hi;
+  for (let i = 0; i < n; i++) { const o = i * 11, c = MODEL.palette[mt[i]];
+    for (let k = 0; k < 3; k++) { v[o + k] = lo[k] + q[i * 3 + k] / 65535 * (hi[k] - lo[k]); v[o + 3 + k] = nr[i * 3 + k] / 127; v[o + 6 + k] = Math.pow(c[k], 1 / 2.2); }   // the palette is linear; this shader works in display values
+    v[o + 9] = c[3]; v[o + 10] = 0; }
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+  for (const [nm, sz, off] of [["aP", 3, 0], ["aN", 3, 3], ["aC", 3, 6], ["aM", 2, 9]]) {
+    const loc = gl.getAttribLocation(prog.p, nm); if (loc < 0) continue; gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 44, off * 4); }
+  const e = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, e); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return { vao, n: ix.length, indexed: true };
+}
+const meshB = g2 && (MODEL ? uploadModel(g2, vP, MODEL.booster) : upload(g2, vP, boosterMesh())), meshS = g2 && (MODEL ? uploadModel(g2, vP, MODEL.ship) : upload(g2, vP, shipMesh())), meshPl = g2 && upload(g2, plP, plumeMesh()), meshPad = g2 && upload(g2, vP, padMesh());
 function orient(u, p) {                // columns: x (windward), y (axis), z
   const radial = unit(p); let x = sub(mul(radial, -1), mul(u, dot3(mul(radial, -1), u)));
   if (len(x) < 1e-3) x = cross(u, [0, 0, 1]); x = unit(x); const z = cross(x, u);
@@ -424,7 +450,7 @@ function drawVehicles() {
   const P = projMat(near, far), V = view3(), air = clamp(Math.exp(-Math.max(geoAlt(B.pos), 0) / 9), 0, 1), up = unit(B.pos);
   gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true); gl.useProgram(vP.p);
   gl.uniformMatrix3fv(vP.u.uView, false, V); gl.uniformMatrix4fv(vP.u.uProj, false, P); gl.uniform3fv(vP.u.uSun, SUN); gl.uniform3fv(vP.u.uUp, up); gl.uniform1f(vP.u.uAir, air);
-  for (const d of drawList) { gl.bindVertexArray(d.mesh.vao); gl.uniformMatrix3fv(vP.u.uModel, false, d.rot); gl.uniform3fv(vP.u.uOff, d.off); gl.uniform1f(vP.u.uGlow, d.glow); gl.drawArrays(gl.TRIANGLES, 0, d.mesh.n); }
+  for (const d of drawList) { gl.bindVertexArray(d.mesh.vao); gl.uniformMatrix3fv(vP.u.uModel, false, d.rot); gl.uniform3fv(vP.u.uOff, d.off); gl.uniform1f(vP.u.uGlow, d.glow); d.mesh.indexed ? gl.drawElements(gl.TRIANGLES, d.mesh.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(gl.TRIANGLES, 0, d.mesh.n); }
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.useProgram(plP.p); gl.bindVertexArray(meshPl.vao);
   gl.uniformMatrix3fv(plP.u.uView, false, V); gl.uniformMatrix4fv(plP.u.uProj, false, P); gl.uniform1f(plP.u.uTime, performance.now() / 1000);
   for (const d of drawList) for (const pl of d.plumes || []) {
@@ -479,7 +505,7 @@ function bigEnough(p, lengthM) { const q = proj(p); return q && F * lengthM / 10
 function drawLaunch() {
   const tc = Math.max(t, 0), fol = followed(tc);
   // aim at the middle of the drawn vehicle (the stack's draw offset fades out in the first 15 s)
-  const mid = fol.kind === "stack" ? ((LB + 3.1) * clamp(1 - tc / 15, 0, 1) + (LS - LB) / 2) / 1000 : fol.kind === "ship" ? LS / 2000 : -LB / 2000;
+  const mid = fol.kind === "stack" ? (BEXIT * clamp(1 - tc / 15, 0, 1) + (LS - LB) / 2) / 1000 : fol.kind === "ship" ? LS / 2000 : -LB / 2000;
   cam.target = S.cam === "earth" ? [0, 0, 0] : add(fol.s.p, mul(fol.s.u, mid));
   B = basis(); drawList = [];
   drawBackground(DATA.omega_earth * tc, null);
@@ -491,15 +517,15 @@ function drawLaunch() {
   if (t < tSep) {
     const s0 = stackAt(tc), thr = t < 0 ? 0 : s0.thr, alt = geoAlt(s0.p);
     // Draw offset (illustrative): at the pad the engine exits sit on the computed point; it fades out in the first 15 s
-    const s = { ...s0, p: add(s0.p, mul(s0.u, (LB + 3.1) / 1000 * clamp(1 - tc / 15, 0, 1))) };
-    if (bigEnough(s.p, LB + LS)) { queue(meshB, s.p, s.u, thr, [plume(thr, alt, -LB - 3.1, 4.4, 2.2)]); queue(meshS, s.p, s.u, 0, []); label(s.p, "Stack", "#ffcf70"); }
+    const s = { ...s0, p: add(s0.p, mul(s0.u, BEXIT / 1000 * clamp(1 - tc / 15, 0, 1))) };
+    if (bigEnough(s.p, LB + LS)) { queue(meshB, s.p, s.u, thr, [plume(thr, alt, -BEXIT, 4.4, 2.2)]); queue(meshS, s.p, s.u, 0, []); label(s.p, "Stack", "#ffcf70"); }
     else marker(s.p, "#ffb454", "Stack");
   } else {
     const b = boosterAt(t), s = shipAt(t);
-    if (t <= tBEnd) { if (bigEnough(b.p, LB)) { queue(meshB, b.p, b.u, b.thr, [plume(b.thr, geoAlt(b.p), -LB - 3.1, 4.4, 2.2)]); label(add(b.p, mul(b.u, -LB / 2000)), "Booster", "#ff9b9b"); }
+    if (t <= tBEnd) { if (bigEnough(b.p, LB)) { queue(meshB, b.p, b.u, b.thr, [plume(b.thr, geoAlt(b.p), -BEXIT, 4.4, 2.2)]); label(add(b.p, mul(b.u, -LB / 2000)), "Booster", "#ff9b9b"); }
       else marker(b.p, "#ff6b6b", "Booster"); }
     else marker(b.p, "#ff6b6b", "Booster impact", "ABORT_FAILED");
-    if (bigEnough(s.p, LS)) { queue(meshS, s.p, s.u, s.thr, [plume(s.thr, geoAlt(s.p), -3.6, 4.6, 3.2)]); label(add(s.p, mul(s.u, LS / 2000)), "Spacecraft", "#9fe2ff"); }
+    if (bigEnough(s.p, LS)) { queue(meshS, s.p, s.u, s.thr, [plume(s.thr, geoAlt(s.p), SEXIT, 4.6, 3.2)]); label(add(s.p, mul(s.u, LS / 2000)), "Spacecraft", "#9fe2ff"); }
     else marker(s.p, "#5fd4ff", "Spacecraft");
     separationPuff(b.p, b.u, t);
   }
@@ -591,7 +617,8 @@ function about() {
     <dt>Separation</dt><dd>T+${num(tSep, 2)} s; spacecraft ignition T+${num(tIgn, 2)} s at ${num(E.clearance_m, 2)} m clearance</dd>
     <dt>Booster</dt><dd>${f.recovery_outcome}: ${num(f.booster_propellant_used_kg / 1000, 1)} t used in the boostback, impact ${num(f.booster_impact_zone_km, 1)} km from the abort zone</dd></dl>
     <p><b>Computed, not drawn by hand:</b> every position; the attitude axis (the stack's steering law: vertical, kick, gravity turn; the booster's commanded thrust direction; the spacecraft's linear-tangent law); throttle; telemetry; every event time. From the C++ programs (ascent, recovery, J2 orbit) and their Python references.</p>
-    <p><b>Original and illustrative:</b> the two 3D vehicles (VTVL-B1 booster: nine engines, grid fins, tower-catch hardpoints; VTVL-S1 spacecraft: windward heat shield, flaps, two sea-level and four vacuum engines) are designed for this page after the general layout in Part 1, not copied from any real vehicle. Only the 9 m diameter is a model value; lengths, flames, the separation puff, sky and lighting are illustrative. Roll about the axis is not modelled (3-DoF): the heat shield is drawn facing the Earth. Hypothetical vehicle; truth-fed guidance. The booster recovery is infeasible: the recorded finding.</p>`
+    ${MODEL ? `<p><b>Visual stand-in (E3-A1):</b> the 3D vehicles are “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, licensed <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (<a href="${MODEL.credit.source}" target="_blank" rel="noopener">source</a>); changed for this page: logo and serial numbers removed, simplified, scaled to the 9 m diameter, recoloured without textures. <b>It is only a picture.</b> Every number here is the project's hypothetical vehicle (2,889 t, its own engines, staging and recovery result), <b>not Starship's and not SpaceX's</b>; this page is not affiliated with or endorsed by SpaceX or the model's author.</p>` : ""}
+    <p><b>${MODEL ? "When no stand-in is loaded" : "Original and illustrative"}:</b> the two 3D vehicles (VTVL-B1 booster: nine engines, grid fins, tower-catch hardpoints; VTVL-S1 spacecraft: windward heat shield, flaps, two sea-level and four vacuum engines) are designed for this page after the general layout in Part 1, not copied from any real vehicle. Only the 9 m diameter is a model value; lengths, flames, the separation puff, sky and lighting are illustrative. Roll about the axis is not modelled (3-DoF): the heat shield is drawn facing the Earth. Hypothetical vehicle; truth-fed guidance. The booster recovery is infeasible: the recorded finding.</p>`
   : `<h2>What you are watching</h2><dl><dt>TLI</dt><dd>${m.tli_utc.replace("T", " ").replace(".000Z", " UTC")}, ${num(m.tli_dv_mps)} m/s</dd>
     <dt>Lunar flyby</dt><dd>${m.perilune_alt_km} km at T+${m.perilune_t_h} h; ${m.flyby}</dd><dt>Entry</dt><dd>${num(m.entry_speed_mps)} m/s at ${m.entry_fpa_deg}°</dd>
     <dt>Gravity</dt><dd>${m.gravity}; Moon ${m.moon_model}</dd></dl>
@@ -620,6 +647,7 @@ addEventListener("keydown", e => { if (e.target.tagName === "INPUT" && e.target.
   if (e.code === "ArrowLeft") { t = Math.max(S.t0, t - (key === "launch" ? 5 : 3600)); frame(); } });
 addEventListener("resize", () => { resize(); frame(); });
 resize(); setScene("launch");
+if (MODEL) $("credit").innerHTML = `Visual stand-in: “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, <a style="color:inherit" href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified. Numbers are the hypothetical VTVL vehicle, not SpaceX's.`;
 window.__vtvl = { seek: x => { t = x; shownEvent = 99; frame(); }, scene: setScene, cam: c => { S.cam = c; initialCamera(); frame(); },
   follow: f => { S.follow = f; frame(); }, view: (y, p, d) => { cam.yaw = y; cam.pitch = p; if (d) cam.dist = d; frame(); }, get t() { return t; } };
 }
