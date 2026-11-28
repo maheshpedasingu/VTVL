@@ -1219,3 +1219,16 @@ Claude (AI assistant).
 
 Report: `docs/reports/P22_FINAL_VALIDATION.md`. Still open (owner's decisions, none part of
 Phase 22): tracker #4, #5, #10, #11, #14, #28 to #32.
+
+## 2026-11-28 - Two-stage Earth-Moon preview (part of tracker #27 started)
+
+**Decided by:** Mahesh Pedasingu (owner), through AskUserQuestion on 2026-11-28 ("Quick 3D preview
+now"). **Recorded by:** Claude (AI assistant).
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| V27-P1 | **Approved** | A browser preview of the expansion trajectories, ahead of the Phase 31 viewer: `python -m vtvl.preview_earth_moon --build-dir DIR --out FILE.html` writes one self-contained page (no network, no libraries) from trajectories computed when it runs: the C++ ascent (positions from the Python reference re-flight of its steering), the C++ R1 recovery flight (positions from the Python replay of its command record), C++ J2 propagation of one orbit, and the C++ Phase 13 free-return design (`freereturn 2027 1 10 0 0 0`, gravity G2, its own parking orbit: a separate analysis, labelled). Labelled PREVIEW: 3-DoF point masses, no attitudes, no Earth rotation or texture. Not the Phase 31 viewer, which still needs its own specification; no visualization physics (the page interpolates samples only: linear, or cubic Hermite where the C++ gives velocities) |
+
+Checked in a headless browser (no page errors): liftoff 0 km and 409 m/s; staging T+157 s at
+73 km, 3,183 m/s; insertion 7,783 m/s; perilune 249 km against the design's 250 km (the last km is
+the linear interpolation of the Moon's samples); entry 120.0 km at 11,017 m/s.
