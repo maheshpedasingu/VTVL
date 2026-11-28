@@ -208,3 +208,75 @@ def test_mission_return_rk4_converges_at_fourth_order(exe, booster, body):
         errs.append(out["replay6"]["end_position_difference_m"])
     assert errs[0] < 0.05
     assert 10.0 < errs[0] / errs[1] < 24.0
+
+
+# --- RB-b: actuators and the attitude controller ---------------------------------------------------
+
+def act_args(act: b6.Actuation) -> list[str]:
+    return ["--control6", repr(act.control_period), repr(act.wn), repr(act.zeta), repr(act.rcs_torque_max),
+            "--gimbal6", repr(act.gimbal_limit_deg), repr(act.gimbal_rate_deg_s), repr(act.gimbal_tau),
+            "--fins6", repr(act.fin_area), repr(act.fin_cn_delta), repr(act.fin_x), repr(act.fin_limit_deg),
+            repr(act.fin_rate_deg_s), repr(act.fin_tau), repr(act.fin_hinge_arm)]
+
+
+def test_actuator_law_lag_rate_and_limit():
+    deg = math.pi / 180
+    # a small step: the exact first-order lag
+    assert b6._actuate(0.0, 0.01, 0.1, 1.0, 1.0, 0.02) == pytest.approx(0.01 * (1 - math.exp(-0.2)))
+    # a large step: the rate limit
+    assert b6._actuate(0.0, 1.0, 0.1, 30 * deg, 1.0, 0.02) == pytest.approx(30 * deg * 0.02)
+    # the deflection limit
+    assert b6._actuate(24.9 * deg, 90 * deg, 0.1, 30 * deg, 25 * deg, 0.02) == pytest.approx(25 * deg)
+
+
+@pytest.fixture(scope="module")
+def controlled_descent(exe, booster, body, tmp_path_factory):
+    site, tol = rc.site_from_file(), rc.tolerance_from_file()
+    y0 = rc.descent_test_state(site, booster)
+    d = tmp_path_factory.mktemp("rbb")
+    cmd_f, csv_f = d / "cmd.csv", d / "r6.csv"
+    act = b6.actuation_from_file()
+    args = rc.cpp_args(booster, site, tol, 0.0, y0, commands=cmd_f, start_phase="descent") + body_args(body) + act_args(act) + [
+        "--replay6", "0.02", "--replay6-mode", "controlled", "--replay6-csv", str(csv_f)]
+    out = json.loads(subprocess.run([str(exe), *args], capture_output=True, text=True).stdout)["recovery"]
+    with open(csv_f, newline="") as fh:
+        rows = np.array([[float(v) for v in row.values()] for row in csv.DictReader(fh)])
+    return out, rc.read_commands(cmd_f), rows, y0, act
+
+
+def test_controller_tracks_the_descent(controlled_descent):
+    out, _, _, _, _ = controlled_descent
+    c = out["control"]
+    assert out["replay6"]["mode"] == "controlled"
+    assert c["max_error_deg"] < 1.0                      # placeholder actuators are enough here
+    assert c["gimbal_saturated_s"] == 0 and c["fin_saturated_s"] == 0 and c["rcs_saturated_s"] == 0
+    assert out["replay6"]["end_position_difference_m"] < 2.0   # close to the 3-DoF flight it tracks
+
+
+def test_cpp_controller_matches_the_python_reference(controlled_descent, booster, body):
+    out, commands, rows, y0, act = controlled_descent
+    py, st = b6.replay_controlled(booster, body, act, 0.0, y0, commands)
+    assert len(py) == len(rows)
+    for (t, x), row in zip(py, rows):
+        assert np.linalg.norm(x[:3] - row[1:4]) < 1e-4
+        assert abs(abs(float(np.dot(x[6:10], row[7:11]))) - 1.0) < 1e-10
+        assert np.linalg.norm(x[10:13] - row[11:14]) < 1e-9
+    c = out["control"]
+    for k in ("max_error_deg", "rms_error_deg", "max_gimbal_deg", "max_fin_deg"):
+        assert st[k] == pytest.approx(c[k], rel=1e-6, abs=1e-9)
+
+
+@pytest.mark.full
+def test_mission_controlled_replay_is_reported(exe, booster, body):
+    # The mission return tracked by the controller: reported, not judged (RB-c judges with guidance).
+    t0, y0 = rc.separation_state(exe)
+    site, tol = rc.site_from_file(), rc.tolerance_from_file()
+    act = b6.actuation_from_file()
+    args = rc.cpp_args(booster, site, tol, t0, y0, no_abort=True) + body_args(body) + act_args(act) + [
+        "--replay6", "0.02", "--replay6-mode", "controlled"]
+    out = json.loads(subprocess.run([str(exe), *args], capture_output=True, text=True).stdout)["recovery"]
+    c = out["control"]
+    assert c["control_steps"] > 14000
+    assert c["max_gimbal_deg"] <= act.gimbal_limit_deg + 1e-9 and c["max_fin_deg"] <= act.fin_limit_deg + 1e-9
+    assert c["max_rcs_nm"] <= act.rcs_torque_max + 1e-6
+    assert c["max_error_deg"] > 10.0        # the recorded finding: the 10 deg/s flip outruns the placeholder RCS

@@ -1316,3 +1316,14 @@ repository: `python -m vtvl.preview_earth_moon ... --glb FILE` converts it when 
 reproduces the 3-DoF flights (1.9e-8 m on the synthetic descent; 1.24 mm on the mission return at
 dt 0.05 s, fourth-order convergence ratio 15.3). Report: `docs/reports/RB_a_RIGID_BODY.md`.
 Windows build not yet run. RB-b waits for the owner's check-in (RB-12).
+
+**RB-b complete on Linux (2026-11-28):** grid fins, engine gimbal, RCS and a 50 Hz attitude
+controller (placeholders in `config/recovery/booster_6dof.toml`), `--replay6-mode controlled`, and the
+Python reference. The synthetic descent is tracked within 0.21 deg; on the mission return the 10 deg/s
+flip of S-08 outruns the placeholder RCS (lag up to 38 deg; 12 deg with 4x the torque). Report:
+`docs/reports/RB_b_CONTROL.md`. Open for the owner before RB-c: the RCS size against the S-08 flip rate.
+
+**RB-D1 (Approved by the owner, 2026-11-28):** keep the 10 deg/s turn rate of S-08 and raise the RCS
+torque placeholder from 2e6 to 8e6 N m per axis (still UNRESOLVED), where the mission flip lags the
+command by at most 12.1 deg (RB-b report, section 2). Applied in `config/recovery/booster_6dof.toml`
+and the C++ and Python defaults.

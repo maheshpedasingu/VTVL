@@ -137,10 +137,10 @@ X from_3dof(const recovery::Y& y, const Vec3& u) {
 }
 
 X rhs(const recovery::Booster& b, const Body& body, const recovery::Environment& env, const Command& c, Mode mode, const X& x) {
+    if (mode == Mode::Free) return rhs_inputs(b, body, Actuation{}, env, c, Inputs{}, x);
+    // Ideal (RB-08(a)): attitude = command, zero angle of attack, no rotation.
     const Vec3 r{x[0], x[1], x[2]};
     const Vec3 v{x[3], x[4], x[5]};
-    const Quaternion q = q_of(x);
-    const Vec3 w{x[10], x[11], x[12]};
     const double m = x[13];
     const Geodetic g = ecef_to_geodetic(r);   // latitude and height do not depend on the rotation
     const auto atm = world::ussa1976_state(g.h, kUssaR0);
@@ -148,20 +148,46 @@ X rhs(const recovery::Booster& b, const Body& body, const recovery::Environment&
     const double f = thrust_n(b, c, m, atm.pressure_pa);
     const double isp = ascent::isp_at_pressure(b.isp_sl, b.isp_vac, atm.pressure_pa);
     const Vec3 va = air_velocity(env, r, v, g);
-    const MassProperties mp = mass_properties(b, body, m);
-    Vec3 acc = gravity_j2(r);
-    Quaternion qd{0.0, 0.0, 0.0, 0.0};
-    Vec3 wd{0.0, 0.0, 0.0};
-    if (mode == Mode::Ideal) {
-        acc = acc + (f / m) * normalized(c.u);
-        const double V = norm(va);
-        if (rho > 0.0 && V > 0.0) acc = acc + (-0.5 * rho * V * body.ca.at(V / atm.speed_of_sound_m_s) * b.area() / m) * va;
-    } else {
-        const AeroLoad a = aero_load(b, body, mp, core::inverse_rotate(q, va), rho, atm.speed_of_sound_m_s);
-        acc = acc + (1.0 / m) * core::rotate(q, Vec3{f, 0.0, 0.0} + a.force_b);
-        qd = core::quaternion_derivative(q, w);
-        wd = omega_dot(mp, w, a.moment_b);
+    Vec3 acc = gravity_j2(r) + (f / m) * normalized(c.u);
+    const double V = norm(va);
+    if (rho > 0.0 && V > 0.0) acc = acc + (-0.5 * rho * V * body.ca.at(V / atm.speed_of_sound_m_s) * b.area() / m) * va;
+    return {v.x, v.y, v.z, acc.x, acc.y, acc.z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, f > 0.0 ? -f / (kG0 * isp) : 0.0, f / m};
+}
+
+void Actuation::validate() const {
+    if (!(control_period > 0.0 && gimbal_limit_deg >= 0.0 && gimbal_limit_deg < 45.0 && gimbal_rate_deg_s > 0.0 && gimbal_tau > 0.0 &&
+          fin_area >= 0.0 && fin_cn_delta >= 0.0 && fin_x > 0.0 && fin_limit_deg >= 0.0 && fin_limit_deg < 60.0 && fin_rate_deg_s > 0.0 &&
+          fin_tau > 0.0 && fin_hinge_arm >= 0.0 && rcs_torque_max >= 0.0 && wn > 0.0 && zeta > 0.0)) {
+        throw std::invalid_argument("booster6dof: actuation values out of range");
     }
+}
+
+X rhs_inputs(const recovery::Booster& b, const Body& body, const Actuation& act, const recovery::Environment& env, const Command& c,
+             const Inputs& in, const X& x) {
+    const Vec3 r{x[0], x[1], x[2]};
+    const Vec3 v{x[3], x[4], x[5]};
+    const Quaternion q = q_of(x);
+    const Vec3 w{x[10], x[11], x[12]};
+    const double m = x[13];
+    const Geodetic g = ecef_to_geodetic(r);
+    const auto atm = world::ussa1976_state(g.h, kUssaR0);
+    const double rho = atm.density_kg_m3 * env.density_scale;
+    const double f = thrust_n(b, c, m, atm.pressure_pa);
+    const double isp = ascent::isp_at_pressure(b.isp_sl, b.isp_vac, atm.pressure_pa);
+    const Vec3 va = air_velocity(env, r, v, g);
+    const MassProperties mp = mass_properties(b, body, m);
+    const Vec3 w_b = core::inverse_rotate(q, va);
+    const AeroLoad a = aero_load(b, body, mp, w_b, rho, atm.speed_of_sound_m_s);
+    const double sy = std::sin(in.gimbal_y);
+    const double sz = std::sin(in.gimbal_z);
+    const Vec3 d{std::sqrt(std::max(0.0, 1.0 - sy * sy - sz * sz)), sy, sz};
+    const double qbar = 0.5 * rho * dot(w_b, w_b);
+    const Vec3 fin{0.0, qbar * act.fin_area * act.fin_cn_delta * in.fin_y, qbar * act.fin_area * act.fin_cn_delta * in.fin_z};
+    const Vec3 force_b = f * d + a.force_b + fin;
+    const Vec3 torque = a.moment_b + cross(Vec3{-mp.x_cg, 0.0, 0.0}, f * d) + cross(Vec3{act.fin_x - mp.x_cg, 0.0, 0.0}, fin) + in.rcs;
+    const Vec3 acc = gravity_j2(r) + (1.0 / m) * core::rotate(q, force_b);
+    const Quaternion qd = core::quaternion_derivative(q, w);
+    const Vec3 wd = omega_dot(mp, w, torque);
     return {v.x, v.y, v.z, acc.x, acc.y, acc.z, qd.w, qd.x, qd.y, qd.z, wd.x, wd.y, wd.z, f > 0.0 ? -f / (kG0 * isp) : 0.0, f / m};
 }
 
@@ -184,6 +210,138 @@ X rk4(const recovery::Booster& b, const Body& body, const recovery::Environment&
     o[8] = q.y;
     o[9] = q.z;
     return o;
+}
+
+namespace {
+
+X rk4_inputs(const recovery::Booster& b, const Body& body, const Actuation& act, const recovery::Environment& env, const Command& c,
+             const Inputs& in, const X& x, double h) {
+    auto add = [](const X& p, const X& dd, double s) {
+        X o;
+        for (std::size_t i = 0; i < o.size(); ++i) o[i] = p[i] + s * dd[i];
+        return o;
+    };
+    const X k1 = rhs_inputs(b, body, act, env, c, in, x);
+    const X k2 = rhs_inputs(b, body, act, env, c, in, add(x, k1, 0.5 * h));
+    const X k3 = rhs_inputs(b, body, act, env, c, in, add(x, k2, 0.5 * h));
+    const X k4 = rhs_inputs(b, body, act, env, c, in, add(x, k3, h));
+    X o;
+    for (std::size_t i = 0; i < o.size(); ++i) o[i] = x[i] + h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+    const Quaternion qn = core::normalized(q_of(o));
+    o[6] = qn.w;
+    o[7] = qn.x;
+    o[8] = qn.y;
+    o[9] = qn.z;
+    return o;
+}
+
+// Phase 6 actuator law over one period: exact first-order lag toward the target, then the rate
+// limit, then the deflection limit.
+double actuate(double eta, double target, double tau, double rate, double limit, double h) {
+    const double lag = target + (eta - target) * std::exp(-h / tau);
+    const double step = std::clamp(lag - eta, -rate * h, rate * h);
+    return std::clamp(eta + step, -limit, limit);
+}
+
+}  // namespace
+
+ControlledReplay replay_controlled(const recovery::Booster& b, const Body& body, const Actuation& act, const recovery::Environment& env,
+                                   const std::vector<recovery::Command>& commands, double t0, const recovery::Y& y0, double settle_s) {
+    b.validate();
+    body.validate(0.5 * b.diameter);
+    act.validate();
+    constexpr double kDeg = std::numbers::pi / 180.0;
+    ControlledReplay out;
+    auto& st = out.stats;
+    X x = from_3dof(y0, commands.empty() ? Vec3{1.0, 0.0, 0.0} : commands.front().u);
+    double t = t0;
+    out.replay.samples.push_back({t, x});
+    Inputs in;
+    double sum_sq = 0.0;
+    double settle_until = t0 + settle_s;
+    Vec3 u_prev = commands.empty() ? Vec3{1.0, 0.0, 0.0} : normalized(commands.front().u);
+    recovery::Phase phase_prev = commands.empty() ? recovery::Phase::Done : commands.front().phase;
+    const double g_lim = act.gimbal_limit_deg * kDeg;
+    const double f_lim = act.fin_limit_deg * kDeg;
+    for (const auto& rc : commands) {
+        if (std::abs(rc.t - t) > 1e-6 * std::max(1.0, std::abs(t))) {
+            throw std::runtime_error("booster6dof: the command record is not contiguous at t = " + std::to_string(rc.t));
+        }
+        const Vec3 u_cmd = normalized(rc.u);
+        if (rc.phase != phase_prev || std::acos(std::clamp(dot(u_cmd, u_prev), -1.0, 1.0)) > 5.0 * kDeg) settle_until = rc.t + settle_s;
+        u_prev = u_cmd;
+        phase_prev = rc.phase;
+        const Command c{rc.u, rc.fraction, rc.accel_cmd};
+        const double span = rc.t_end - rc.t;
+        const long n = std::max(1L, static_cast<long>(std::ceil(span / act.control_period - 1e-9)));
+        const double h = span / static_cast<double>(n);
+        for (long k = 0; k < n; ++k) {
+            // --- controller (at the start of the period) ---
+            const Quaternion q = q_of(x);
+            const Vec3 w{x[10], x[11], x[12]};
+            const MassProperties mp = mass_properties(b, body, x[13]);
+            const Vec3 ub = core::inverse_rotate(q, u_cmd);
+            const Vec3 ax = cross(Vec3{1.0, 0.0, 0.0}, ub);
+            const double sn = norm(ax);
+            const double ang = std::atan2(sn, ub.x);
+            const Vec3 e = sn > 1e-15 ? (ang / sn) * ax : Vec3{0.0, 0.0, 0.0};
+            const double err_deg = ang / kDeg;
+            st.max_error_deg = std::max(st.max_error_deg, err_deg);
+            if (t + static_cast<double>(k) * h >= settle_until) st.max_error_after_settle_deg = std::max(st.max_error_after_settle_deg, err_deg);
+            sum_sq += err_deg * err_deg;
+            ++st.control_steps;
+            const Vec3 tau_d{-mp.i_axial * 2.0 * act.zeta * act.wn * w.x,
+                             mp.i_trans * (act.wn * act.wn * e.y - 2.0 * act.zeta * act.wn * w.y),
+                             mp.i_trans * (act.wn * act.wn * e.z - 2.0 * act.zeta * act.wn * w.z)};
+            const Vec3 r{x[0], x[1], x[2]};
+            const Geodetic g = ecef_to_geodetic(r);
+            const auto atm = world::ussa1976_state(g.h, kUssaR0);
+            const double f = thrust_n(b, c, x[13], atm.pressure_pa);
+            const Vec3 wb = core::inverse_rotate(q, air_velocity(env, r, Vec3{x[3], x[4], x[5]}, g));
+            const double qbar = 0.5 * atm.density_kg_m3 * env.density_scale * dot(wb, wb);
+            double rem_y = tau_d.y;
+            double rem_z = tau_d.z;
+            double gy = 0.0;
+            double gz = 0.0;
+            if (f > 0.0 && mp.x_cg > 0.0) {   // gimbal: tau_y = x_cg F d_z, tau_z = -x_cg F d_y
+                gz = std::asin(std::clamp(rem_y / (mp.x_cg * f), -std::sin(g_lim), std::sin(g_lim)));
+                gy = std::asin(std::clamp(-rem_z / (mp.x_cg * f), -std::sin(g_lim), std::sin(g_lim)));
+                rem_y -= mp.x_cg * f * std::sin(gz);
+                rem_z += mp.x_cg * f * std::sin(gy);
+            }
+            double fy = 0.0;
+            double fz = 0.0;
+            const double arm = act.fin_x - mp.x_cg;
+            const double kf = qbar * act.fin_area * act.fin_cn_delta;
+            if (kf > 0.0 && std::abs(arm) > 1e-9) {   // fins: tau_y = -arm F_z, tau_z = arm F_y
+                fz = std::clamp(-rem_y / (arm * kf), -f_lim, f_lim);
+                fy = std::clamp(rem_z / (arm * kf), -f_lim, f_lim);
+                rem_y += arm * kf * fz;
+                rem_z -= arm * kf * fy;
+            }
+            const double rl = act.rcs_torque_max;
+            in.rcs = {std::clamp(tau_d.x, -rl, rl), std::clamp(rem_y, -rl, rl), std::clamp(rem_z, -rl, rl)};
+            in.gimbal_y = actuate(in.gimbal_y, gy, act.gimbal_tau, act.gimbal_rate_deg_s * kDeg, g_lim, h);
+            in.gimbal_z = actuate(in.gimbal_z, gz, act.gimbal_tau, act.gimbal_rate_deg_s * kDeg, g_lim, h);
+            in.fin_y = actuate(in.fin_y, fy, act.fin_tau, act.fin_rate_deg_s * kDeg, f_lim, h);
+            in.fin_z = actuate(in.fin_z, fz, act.fin_tau, act.fin_rate_deg_s * kDeg, f_lim, h);
+            st.max_gimbal_deg = std::max(st.max_gimbal_deg, std::max(std::abs(in.gimbal_y), std::abs(in.gimbal_z)) / kDeg);
+            st.max_fin_deg = std::max(st.max_fin_deg, std::max(std::abs(in.fin_y), std::abs(in.fin_z)) / kDeg);
+            st.max_fin_hinge_nm = std::max(st.max_fin_hinge_nm, kf * std::max(std::abs(in.fin_y), std::abs(in.fin_z)) * act.fin_hinge_arm);
+            st.max_rcs_nm = std::max(st.max_rcs_nm, std::max({std::abs(in.rcs.x), std::abs(in.rcs.y), std::abs(in.rcs.z)}));
+            if (f > 0.0 && (std::abs(gy) >= std::asin(std::sin(g_lim)) - 1e-12 || std::abs(gz) >= std::asin(std::sin(g_lim)) - 1e-12)) {
+                st.gimbal_saturated_s += h;
+            }
+            if (kf > 0.0 && (std::abs(fy) >= f_lim - 1e-12 || std::abs(fz) >= f_lim - 1e-12)) st.fin_saturated_s += h;
+            if (std::abs(rem_y) > rl || std::abs(rem_z) > rl || std::abs(tau_d.x) > rl) st.rcs_saturated_s += h;
+            x = rk4_inputs(b, body, act, env, c, in, x, h);
+        }
+        out.replay.steps += n;
+        t = rc.t_end;
+        out.replay.samples.push_back({t, x});
+    }
+    st.rms_error_deg = st.control_steps ? std::sqrt(sum_sq / static_cast<double>(st.control_steps)) : 0.0;
+    return out;
 }
 
 Replay replay(const recovery::Booster& b, const Body& body, const recovery::Environment& env,

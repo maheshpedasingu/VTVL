@@ -109,4 +109,25 @@ TEST(PhaseRB_Booster6dof, InvalidBodiesAreRefused) {
     EXPECT_TRUE(throws(body));
 }
 
+TEST(PhaseRB_Booster6dof, GimbalTorqueHasTheAllocatedSign) {
+    // RB-b: no air, an engine lit: a +z gimbal deflection gives a +y torque (the allocation relies on it).
+    const auto b = booster();
+    const recovery6::Body body;
+    const recovery6::Actuation act;
+    const double m = b.dry + 50e3;
+    const auto mp = recovery6::mass_properties(b, body, m);
+    recovery6::Inputs in;
+    in.gimbal_z = 0.05;
+    const recovery6::Command c{{1.0, 0.0, 0.0}, 0.3, 1e9};
+    const recovery6::X x{7.0e6, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, m, 0.0};   // 622 km: no air
+    const auto d = recovery6::rhs_inputs(b, body, act, {}, c, in, x);
+    EXPECT_GT(d[11], 0.0);
+    EXPECT_NEAR(d[12], 0.0, 1e-12);
+    const double f_over_i = d[11] * mp.i_trans / (mp.x_cg * std::sin(0.05));   // = thrust
+    EXPECT_GT(f_over_i, 0.0);
+    recovery6::Inputs zero;
+    const auto d0 = recovery6::rhs_inputs(b, body, act, {}, c, zero, x);
+    EXPECT_NEAR(d0[11], 0.0, 1e-15);
+}
+
 }  // namespace

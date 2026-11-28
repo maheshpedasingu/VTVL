@@ -12,3 +12,24 @@ mach = [0.0]
 ca = [1.0]                         # axial force coefficient (= the 3-DoF Cd, so RB-08(a) compares like for like)
 cn_alpha_per_rad = [2.0]           # normal force slope (slender-body order of magnitude)
 x_cp_m = [38.5]                    # centre of pressure from the base (with fins aft in the flow: statically stable)
+
+# RB-b (RB-04, RB-05, RB-07): actuators and controller. ALL UNRESOLVED PLACEHOLDERS.
+[control]
+period_s = 0.02                    # sampled-data control period (zero-order hold)
+wn_rad_s = 1.5                     # attitude-loop bandwidth
+zeta = 0.8
+rcs_torque_max_nm = 8.0e6          # cold-gas RCS, each axis (RB-D1: sized for the 10 deg/s flip of S-08)
+
+[gimbal]                           # engine gimbal (Phase 6 actuator law)
+limit_deg = 8.0
+rate_deg_s = 15.0
+tau_s = 0.05
+
+[fins]                             # grid fins: control force per axis pair, at x_m from the base
+area_m2 = 4.0
+cn_delta_per_rad = 2.0
+x_m = 66.0
+limit_deg = 25.0
+rate_deg_s = 30.0
+tau_s = 0.1
+hinge_arm_m = 0.3                  # for the hinge-moment indicator only

@@ -562,6 +562,8 @@ int run_recover(const std::vector<std::string>& a) {
     std::string replay6_csv;
     vtvl::orbit::recovery6::Mode replay6_mode = vtvl::orbit::recovery6::Mode::Ideal;
     vtvl::orbit::recovery6::Body body6;
+    vtvl::orbit::recovery6::Actuation act6;
+    bool controlled6 = false;
     bool aero6_given = false;
     try {
         using Set = std::function<void(const std::vector<double>&)>;
@@ -624,8 +626,10 @@ int run_recover(const std::vector<std::string>& a) {
             } else if (x == "--replay6-mode") {
                 if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --replay6-mode");
                 const std::string v = a[++k];
-                replay6_mode = v == "ideal" ? vtvl::orbit::recovery6::Mode::Ideal : v == "free" ? vtvl::orbit::recovery6::Mode::Free
-                               : throw std::invalid_argument("--replay6-mode: ideal|free");
+                controlled6 = v == "controlled";
+                replay6_mode = v == "ideal" ? vtvl::orbit::recovery6::Mode::Ideal
+                               : v == "free" || v == "controlled" ? vtvl::orbit::recovery6::Mode::Free
+                                                                  : throw std::invalid_argument("--replay6-mode: ideal|free|controlled");
             } else if (x == "--replay6-csv") {
                 if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --replay6-csv");
                 replay6_csv = a[++k];
@@ -635,6 +639,29 @@ int run_recover(const std::vector<std::string>& a) {
                 body6.x_cg_dry = num(a[k + 2].c_str());
                 body6.propellant_density = num(a[k + 3].c_str());
                 k += 3;
+            } else if (x == "--control6") {   // PERIOD_S WN ZETA RCS_TORQUE_MAX (RB-07 placeholders)
+                if (k + 4 >= a.size()) throw std::invalid_argument("missing values after --control6");
+                act6.control_period = num(a[k + 1].c_str());
+                act6.wn = num(a[k + 2].c_str());
+                act6.zeta = num(a[k + 3].c_str());
+                act6.rcs_torque_max = num(a[k + 4].c_str());
+                k += 4;
+            } else if (x == "--gimbal6") {   // LIMIT_DEG RATE_DEG_S TAU_S (RB-05)
+                if (k + 3 >= a.size()) throw std::invalid_argument("missing values after --gimbal6");
+                act6.gimbal_limit_deg = num(a[k + 1].c_str());
+                act6.gimbal_rate_deg_s = num(a[k + 2].c_str());
+                act6.gimbal_tau = num(a[k + 3].c_str());
+                k += 3;
+            } else if (x == "--fins6") {   // AREA CN_DELTA X_FIN LIMIT_DEG RATE_DEG_S TAU_S HINGE_ARM (RB-04)
+                if (k + 7 >= a.size()) throw std::invalid_argument("missing values after --fins6");
+                act6.fin_area = num(a[k + 1].c_str());
+                act6.fin_cn_delta = num(a[k + 2].c_str());
+                act6.fin_x = num(a[k + 3].c_str());
+                act6.fin_limit_deg = num(a[k + 4].c_str());
+                act6.fin_rate_deg_s = num(a[k + 5].c_str());
+                act6.fin_tau = num(a[k + 6].c_str());
+                act6.fin_hinge_arm = num(a[k + 7].c_str());
+                k += 7;
             } else if (x == "--aero6") {   // CA CN_ALPHA X_CP (RB-03 placeholders, constant in Mach)
                 if (k + 3 >= a.size()) throw std::invalid_argument("missing values after --aero6");
                 body6.ca = {{0.0}, {num(a[k + 1].c_str())}};
@@ -695,6 +722,7 @@ int run_recover(const std::vector<std::string>& a) {
         b.validate();
         if (!aero6_given) body6.ca = {{0.0}, {b.cd}};   // RB-08(a): the 3-DoF drag coefficient
         if (replay6_dt > 0.0) body6.validate(0.5 * b.diameter);
+        if (replay6_dt > 0.0 && controlled6) act6.validate();
         if (uprange > 0.0 && given_site) throw std::invalid_argument("give --downrange or --downrange-site, not both");
         if (uprange > 0.0 || given_site) {
             if (!start_given) start = rc::Phase::Coast;  // no boostback downrange (P20-02)
@@ -858,19 +886,35 @@ int run_recover(const std::vector<std::string>& a) {
     if (replay6_dt > 0.0 && !site_only) {   // Phase RB-a, RB-08(a): the 6-DoF model replays the command record
         namespace r6 = vtvl::orbit::recovery6;
         try {
-            const auto rp = r6::replay(b, body6, o.env, r.commands, t0, y0, replay6_dt, replay6_mode);
+            r6::ControlStats cs;
+            r6::Replay rp;
+            if (controlled6) {
+                auto cr = r6::replay_controlled(b, body6, act6, o.env, r.commands, t0, y0);
+                rp = std::move(cr.replay);
+                cs = cr.stats;
+            } else {
+                rp = r6::replay(b, body6, o.env, r.commands, t0, y0, replay6_dt, replay6_mode);
+            }
             const auto& xe = rp.samples.back().x;
             const double d_pos = std::hypot(xe[0] - r.y_end[0], xe[1] - r.y_end[1], xe[2] - r.y_end[2]);
             const double d_vel = std::hypot(xe[3] - r.y_end[3], xe[4] - r.y_end[4], xe[5] - r.y_end[5]);
             const auto mp = r6::mass_properties(b, body6, xe[13]);
             std::printf(",\n \"replay6\": {\"mode\": \"%s\", \"integrator\": \"RK4 fixed step\", \"dt_max\": %.17g, \"steps\": %ld, "
                         "\"segments\": %zu, \"t_end\": %.17g, ",
-                        replay6_mode == r6::Mode::Ideal ? "ideal" : "free", replay6_dt, rp.steps, r.commands.size(), rp.samples.back().t);
+                        controlled6 ? "controlled" : replay6_mode == r6::Mode::Ideal ? "ideal" : "free", controlled6 ? act6.control_period : replay6_dt, rp.steps, r.commands.size(), rp.samples.back().t);
             print_arr("x_end", xe);
             std::printf(", \"end_position_difference_m\": %.17g, \"end_velocity_difference_mps\": %.17g, "
                         "\"end_mass_difference_kg\": %.17g, \"end_mass_properties\": {\"x_cg\": %.17g, \"i_axial\": %.17g, "
                         "\"i_trans\": %.17g}, \"label\": \"RB-a: aerodynamic and mass-property values are UNRESOLVED placeholders\"}",
                         d_pos, d_vel, xe[13] - r.y_end[6], mp.x_cg, mp.i_axial, mp.i_trans);
+            if (controlled6) {
+                std::printf(", \"control\": {\"max_error_deg\": %.17g, \"max_error_after_settle_deg\": %.17g, \"rms_error_deg\": %.17g, "
+                            "\"max_gimbal_deg\": %.17g, \"max_fin_deg\": %.17g, \"max_fin_hinge_nm\": %.17g, \"max_rcs_nm\": %.17g, "
+                            "\"gimbal_saturated_s\": %.17g, \"fin_saturated_s\": %.17g, \"rcs_saturated_s\": %.17g, \"control_steps\": %ld, "
+                            "\"label\": \"RB-b: actuator and controller values are UNRESOLVED placeholders\"}",
+                            cs.max_error_deg, cs.max_error_after_settle_deg, cs.rms_error_deg, cs.max_gimbal_deg, cs.max_fin_deg,
+                            cs.max_fin_hinge_nm, cs.max_rcs_nm, cs.gimbal_saturated_s, cs.fin_saturated_s, cs.rcs_saturated_s, cs.control_steps);
+            }
             if (!replay6_csv.empty()) {
                 std::ofstream f(replay6_csv);
                 f << "t,x,y,z,vx,vy,vz,qw,qx,qy,qz,wx,wy,wz,m,dv\n";

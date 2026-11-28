@@ -106,4 +106,68 @@ struct Replay {
 [[nodiscard]] Replay replay(const recovery::Booster& b, const Body& body, const recovery::Environment& env,
                             const std::vector<recovery::Command>& commands, double t0, const recovery::Y& y0, double dt, Mode mode);
 
+// --- RB-b: actuators and the attitude controller (RB-04, RB-05, RB-07; UNRESOLVED placeholders) ---------
+//
+// Sampled-data control at a fixed period: each period the controller turns the attitude error into a
+// torque demand, allocates it (engine gimbal when an engine is lit, then the grid fins, then RCS; roll
+// by RCS only), and the actuators move toward their targets with the Phase 6 law (first-order lag,
+// exact over the period, then the rate limit, then the deflection limit). Inputs are held over the
+// period (zero-order hold).
+//   gimbal: thrust direction in the body d = (sqrt(1 - sy^2 - sz^2), sy, sz), sy = sin(dy), sz = sin(dz),
+//           applied at the base (x = 0): torque x_cg F (0, d_z, -d_y)
+//   fins:   control force qbar S_fin CN_delta (0, delta_y, delta_z) at x_fin (their contribution to
+//           static stability is inside the body x_cp placeholder of RB-a); hinge moment = force x arm
+//   RCS:    a torque, each axis limited to rcs_torque_max
+//   controller: tau_d = I (wn^2 e - 2 zeta wn omega) on pitch and yaw (e: rotation vector from the body
+//           +x axis to the commanded direction, in the body frame), tau_d,x = -I_axial 2 zeta wn omega_x
+struct Actuation {
+    double control_period{0.02};       // s
+    double gimbal_limit_deg{8.0};
+    double gimbal_rate_deg_s{15.0};
+    double gimbal_tau{0.05};           // s
+    double fin_area{4.0};              // m^2, per fin pair (each control axis)
+    double fin_cn_delta{2.0};          // 1/rad
+    double fin_x{66.0};                // m from the base
+    double fin_limit_deg{25.0};
+    double fin_rate_deg_s{30.0};
+    double fin_tau{0.1};               // s
+    double fin_hinge_arm{0.3};         // m, for the hinge-moment indicator
+    double rcs_torque_max{8.0e6};      // N m per axis (RB-D1)
+    double wn{1.5};                    // rad/s, controller bandwidth
+    double zeta{0.8};
+    void validate() const;
+};
+
+struct Inputs {                        // held over one control period
+    double gimbal_y{0.0}, gimbal_z{0.0};   // rad
+    double fin_y{0.0}, fin_z{0.0};         // rad
+    core::Vec3 rcs;                        // N m, body frame
+};
+
+// Free-mode dynamics with actuator inputs (rhs(... Free ...) is this with zero inputs).
+[[nodiscard]] X rhs_inputs(const recovery::Booster& b, const Body& body, const Actuation& act, const recovery::Environment& env,
+                           const Command& c, const Inputs& in, const X& x);
+
+struct ControlStats {
+    double max_error_deg{0.0};         // attitude error, every control step
+    double max_error_after_settle_deg{0.0};  // excluding the settle window after each command change > 5 deg
+    double rms_error_deg{0.0};
+    double max_gimbal_deg{0.0};
+    double max_fin_deg{0.0};
+    double max_fin_hinge_nm{0.0};
+    double max_rcs_nm{0.0};
+    double gimbal_saturated_s{0.0};
+    double fin_saturated_s{0.0};
+    double rcs_saturated_s{0.0};
+    long control_steps{0};
+};
+struct ControlledReplay {
+    Replay replay;
+    ControlStats stats;
+};
+// Replay a 3-DoF command record with the controller tracking each segment's commanded direction.
+[[nodiscard]] ControlledReplay replay_controlled(const recovery::Booster& b, const Body& body, const Actuation& act,
+                                                 const recovery::Environment& env, const std::vector<recovery::Command>& commands,
+                                                 double t0, const recovery::Y& y0, double settle_s = 3.0);
+
 }  // namespace vtvl::orbit::recovery6
