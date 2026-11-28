@@ -1259,3 +1259,21 @@ so the heat shield is drawn facing the Earth; at the pad the stack is drawn with
 computed point and that draw offset fades out over the first 15 s. Headless check (Chromium,
 SwiftShader WebGL 2) at pad, ascent, MECO, separation, ignition, flip, boostback, orbit and the lunar
 flyby: no page errors; HUD values unchanged from the previous version.
+
+## 2026-11-28 — Booster recovery: new direction
+
+**RA-D1 (Approved by the owner, 2026-11-28):** pursue a feasible booster recovery in two phases:
+Phase A, re-size the vehicle and move the staging point with the ascent re-flown (the levers the
+P19–P21 closure report lists as not studied, section 7); then Phase B, 6-DoF grid-fin steering
+(closure report section 9; roadmap Phase 25). The closure finding stays as recorded for the current
+vehicle. Phase A specification: `docs/specs/RA_RESIZE_RESTAGE.md`, **Proposed**; no implementation
+before its approval.
+
+**RA-01 to RA-10 (Approved as written by the owner, 2026-11-28):** the Phase A specification
+`docs/specs/RA_RESIZE_RESTAGE.md`. No liftoff-mass cap until the owner has seen the trade map (RA-06).
+
+**Phase RA run 1 (2026-11-28):** results in `docs/reports/RA_RESIZE_RESTAGE.md`. 1 of 63 candidates
+reaches the downrange approach gate (R2200_S500: 2,200 m/s reserve, staging 500 m/s earlier, liftoff
+x1.15, spacecraft margin 748 kg); none returns to the launch site; 49 fail the ascent because the
+sizing keeps the S-04 loss allowance fixed. **RA-I1 (Proposed):** re-size each candidate with its own
+flown losses, iterated to convergence, and re-run the undecided region. No candidate chosen.
