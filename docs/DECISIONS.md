@@ -1277,3 +1277,17 @@ reaches the downrange approach gate (R2200_S500: 2,200 m/s reserve, staging 500 
 x1.15, spacecraft margin 748 kg); none returns to the launch site; 49 fail the ascent because the
 sizing keeps the S-04 loss allowance fixed. **RA-I1 (Proposed):** re-size each candidate with its own
 flown losses, iterated to convergence, and re-run the undecided region. No candidate chosen.
+
+**RA-I1 (Approved by the owner, 2026-11-28)**, applied as: loss allowance = flown losses + 111.6 m/s
+(the baseline's own pad), never below S-04's 1,600 m/s, iterated to 1 m/s. **Phase RA run 2
+(2026-11-28):** 0 of 63 candidates feasible (45 recovery-infeasible, 18 cannot be sized); no ascent
+failures. Near misses downrange only; the launch-site return is infeasible everywhere; the run-1
+success R2200_S500 does not survive re-sizing with RA-I1 (still a valid vehicle under AV-1 to AV-3).
+Finding: within the entry-burn-only 3-DoF guidance, re-sizing alone does not give a robust recovery.
+Outputs archive VTVL_RA_outputs_run2.zip, SHA-256 73e5263bfd1bdb365a00977766612c7ef9dbb9b652cd4136c7db00aa5dee56f3. Report: docs/reports/RA_RESIZE_RESTAGE.md.
+
+**RA-C1 (Approved by the owner, 2026-11-28):** Phase A is closed with its finding: within the
+entry-burn-only 3-DoF guidance, re-sizing and re-staging give no robust booster recovery (run 2:
+0 of 63; one fragile downrange success in run 1). No candidate is chosen and no baseline changes.
+Phase B specification: `docs/specs/RB_6DOF_BOOSTER_RECOVERY.md`, **Proposed**; no implementation
+before its approval.

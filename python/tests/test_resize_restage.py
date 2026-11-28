@@ -50,3 +50,10 @@ def test_report_marks_every_status():
             {"reserve_vac_dv_mps": 1400.0, "staging_offset_mps": 250.0, "status": "SIZING_INFEASIBLE", "reason": "x"}]
     text = ra.report(rows, 2.0e6)
     assert "no return ×1.00" in text and "size ✗" in text
+
+
+def test_loss_allowance_rule_never_goes_below_s04():
+    # RA-I1: the pad is the baseline's own (S-04 allowance minus its flown losses); never below S-04.
+    assert ra.BASE_LOSSES == 1600.0
+    assert ra.LOSS_PAD == pytest.approx(1600.0 - 1488.416)
+    assert max(ra.BASE_LOSSES, 1400.0 + ra.LOSS_PAD) == ra.BASE_LOSSES

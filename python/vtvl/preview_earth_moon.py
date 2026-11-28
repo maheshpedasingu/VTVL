@@ -43,24 +43,84 @@ def _pts(ts, ys):
     return [[round(float(t), 3), *(round(float(v) / 1e3, 4) for v in y[:3])] for t, y in zip(ts, ys)]
 
 
+def _unit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+def _vrel(y):
+    return y[3:6] - np.cross(A.OMEGA, y[0:3])
+
+
+def _row(t, y, u, thr):
+    """[t, x, y, z (km), vx, vy, vz (km/s), ux, uy, uz (attitude axis), throttle]"""
+    return [round(float(t), 3), *(round(float(v) / 1e3, 6) for v in y[:3]), *(round(float(v) / 1e3, 7) for v in y[3:6]),
+            *(round(float(c), 5) for c in u), round(float(thr), 4)]
+
+
+def _times(t0, t1, fine, coarse, dense_until):
+    ts = list(np.arange(t0, min(t1, dense_until), fine)) + list(np.arange(max(t0, dense_until), t1, coarse)) + [t1]
+    return sorted(set(round(float(t), 6) for t in ts if t0 <= t <= t1))
+
+
 def ascent_tracks(exe: Path):
+    """The stack and the spacecraft, with the attitude axis each one's steering law commands:
+    vertical rise, kick, gravity turn (thrust along the air-relative velocity), then the
+    spacecraft's linear-tangent law; between separation and ignition the spacecraft coasts and
+    its axis is held at the separation direction (no attitude is modelled there)."""
     veh, m = A.vehicle_from_file(), A.mission_from_file()
-    res = A.run_cpp(exe, veh, m, losses_assumed=A.sizing_losses())
+    with tempfile.TemporaryDirectory() as d:
+        log = Path(d) / "log.csv"
+        res = A.run_cpp(exe, veh, m, log=log, losses_assumed=A.sizing_losses())
+        tel = np.genfromtxt(log, delimiter=",", names=True, dtype=None, encoding="utf-8")
     if not (res.get("ok") and res.get("solved")):
         raise RuntimeError(f"the ascent did not solve: {res.get('termination')}")
     st = res["steering"]
     b = A.fly_booster(veh, m, st["kick_deg"])
-    booster = []
-    for sol in b.sol:
-        ts = np.arange(sol.t[0], sol.t[-1], 1.0).tolist() + [sol.t[-1]]
-        booster += _pts(ts, [sol.sol(t) for t in ts])
+    r0, up, east, north = A.pad(m)
+    az, kick = A.launch_azimuth(m), math.radians(st["kick_deg"])
+    tilt = math.cos(kick) * up + math.sin(kick) * (math.sin(az) * east + math.cos(az) * north)
+    rot = lambda t, v: A.rot_z(A.OMEGA_EARTH * t) @ v           # noqa: E731
+    mdot = veh.booster_tw * veh.liftoff_mass / veh.booster.isp_sl
+
+    def thr_booster(y):
+        pr, _, _ = A.atmosphere(A.geodetic_altitude(y[0:3]))
+        f = mdot * A.G0 * A.isp_at_pressure(veh.booster.isp_sl, veh.booster.isp_vac, pr)
+        return min(max(veh.max_accel_g * A.G0 * y[6] / f, veh.throttle_min), veh.throttle_max)
+
+    stack = []
+    for k, sol in enumerate(b.sol[:3]):
+        for t in _times(sol.t[0], sol.t[-1], 0.2, 0.5, sol.t[-1] - 15 if k == 2 else sol.t[-1]):
+            y = sol.sol(t)
+            u = rot(t, up) if k == 0 else rot(t, tilt) if k == 1 else _unit(_vrel(y))
+            stack.append(_row(t, y, u, thr_booster(y)))
+    t_sep = b.t_separation
+    u_sep = _unit(_vrel(b.y_separation))
+    ship = []
+    for sol in b.sol[3:]:
+        for t in _times(sol.t[0], sol.t[-1], 0.05, 0.05, sol.t[-1]):
+            ship.append(_row(t, sol.sol(t), u_sep, 0.0))
     ship_sol = A.fly_ship(veh, b.t_staged, b.y_staged, st["a"], st["b"], st["psi"], st["t_cut"], dense=True)
-    ts = np.arange(ship_sol.t[0], ship_sol.t[-1], 2.0).tolist() + [ship_sol.t[-1]]
-    ship = _pts(ts, [ship_sol.sol(t) for t in ts])
-    return res, booster, ship
+    steer = A.ship_direction(st["a"], st["b"], st["psi"], b.t_staged)
+    mdot_s = veh.ship_tw * veh.ship_stack / veh.ship.isp_vac
+    for t in _times(ship_sol.t[0], ship_sol.t[-1], 0.1, 1.0, ship_sol.t[0] + 20):
+        y = ship_sol.sol(t)
+        thr = min(max(veh.max_accel_g * A.G0 * y[6] / (mdot_s * A.G0 * veh.ship.isp_vac), veh.throttle_min), veh.throttle_max)
+        ship.append(_row(t, y, steer(t, y[0:3], y[3:6], _vrel(y)), thr))
+    telemetry = [[round(float(r["t_s"]), 3), str(r["phase"]), round(float(r["altitude_m"]), 1), round(float(r["speed_mps"]), 2),
+                  round(float(r["air_speed_mps"]), 2), round(float(r["mass_kg"]), 1), round(float(r["throttle"]), 4),
+                  round(float(r["accel_g"]), 3), round(float(r["q_pa"]), 1), round(float(r["mach"]), 3)] for r in tel]
+    events = {"liftoff": 0.0, "kick": float(b.t_vertical), "gravity_turn": float(b.t_pitchover), "meco": float(b.t_burnout),
+              "separation": float(t_sep), "ship_ignition": float(b.t_staged), "seco": float(res["t_cutoff"]),
+              "clearance_m": round(float(b.clearance), 2), "max_q_t": float(tel["t_s"][int(np.argmax(tel["q_pa"]))]),
+              "max_q_pa": float(np.max(tel["q_pa"]))}
+    pad0 = [round(float(v) / 1e3, 6) for v in r0]
+    return res, stack, ship, telemetry, events, pad0
 
 
 def recovery_track(exe: Path, res: dict):
+    """The C++ return-to-launch-site flight (R1), replayed by the Python reference with its command
+    record: positions, and the attitude axis = the commanded thrust direction (0.1 s segments)."""
     t0 = res["t_separation"]
     y0 = np.array(res["y_booster_separation"][:7], float)
     b, site, tol = rc.booster_from_files(), rc.site_from_file(), rc.tolerance_from_file()
@@ -72,21 +132,21 @@ def recovery_track(exe: Path, res: dict):
         commands = rc.read_commands(cmd)
     y = np.zeros(8)
     y[:7] = y0
-    pts = []
+    pts, phases, last = [], [], -1.0
     for c in commands:
         if c["t_end"] > c["t"]:
             sol = solve_ivp(lambda _t, yy, c=c: rc.rhs(b, c["u"], c["fraction"], c["accel"], yy, rc.NOMINAL),
                             (c["t"], c["t_end"]), y, method="DOP853", rtol=rc.RTOL, atol=rc.ATOL, dense_output=True)
-            ts = np.arange(c["t"], c["t_end"], 2.0).tolist() + [c["t_end"]]
-            pts += _pts(ts, [sol.sol(t) for t in ts])
+            step = 1.0 if c["phase"] == "abort-coast" else 0.1
+            for t in [c["t"]] + list(np.arange(c["t"] + step, c["t_end"], step)):
+                if t - last >= step - 1e-9:
+                    pts.append(_row(t, sol.sol(t), c["u"], c["fraction"]))
+                    last = t
             y = sol.y[:, -1]
-    thin = [pts[0]]
-    for q in pts[1:]:
-        if q[0] - thin[-1][0] >= 1.0:
-            thin.append(q)
-    if thin[-1] != pts[-1]:
-        thin.append(pts[-1])
-    return r, thin
+            if not phases or phases[-1][0] != c["phase"]:
+                phases.append([c["phase"], round(c["t"], 3)])
+    pts.append(_row(commands[-1]["t_end"], y, commands[-1]["u"], 0.0))
+    return r, pts, phases
 
 
 def orbit_track(exe: Path, res: dict):
@@ -95,8 +155,9 @@ def orbit_track(exe: Path, res: dict):
     t_cut = res["t_cutoff"]
     times = list(np.arange(60.0, el["period_s"], 60.0)) + [el["period_s"]]
     pr = O.run_cpp(exe, "propagate", "j2", 1e-12, 1e-9, *y[:6], 0.0, *times)
-    pts = [[round(t_cut, 3), *(round(float(v) / 1e3, 4) for v in y[:3])]]
-    pts += [[round(t_cut + s["t"], 3), *(round(float(v) / 1e3, 4) for v in s["r"])] for s in pr["samples"]]
+    pts = [[round(t_cut, 3), *(round(float(v) / 1e3, 6) for v in y[:3]), *(round(float(v) / 1e3, 7) for v in y[3:6])]]
+    pts += [[round(t_cut + s["t"], 3), *(round(float(v) / 1e3, 6) for v in s["r"]), *(round(float(v) / 1e3, 7) for v in s["v"])]
+            for s in pr["samples"]]
     return el, pts
 
 
@@ -115,26 +176,27 @@ def freereturn_track(exe: Path):
 
 
 def build(exe: Path) -> dict:
-    res, booster, ship = ascent_tracks(exe)
-    rec, rec_pts = recovery_track(exe, res)
+    res, stack, ship, telemetry, events, pad0 = ascent_tracks(exe)
+    rec, rec_pts, rec_phases = recovery_track(exe, res)
     el, orb = orbit_track(exe, res)
     fr, craft, moon = freereturn_track(exe)
     osc = res["osculating"]
+    events["booster_phases"] = rec_phases
+    events["booster_end"] = rec_pts[-1][0]
     return {
-        "earth_radius_km": O.R_EARTH / 1e3,
-        "moon_radius_km": 1737.4,
+        "earth_radius_km": O.R_EARTH / 1e3, "moon_radius_km": 1737.4,
+        "omega_earth": A.OMEGA_EARTH, "pad0_km": pad0,
+        "diameter_m": 9.0,      # config/recovery/expansion_recovery.toml [aero] diameter_m (UNRESOLVED placeholder)
         "launch": {
-            "booster": booster, "ship": ship, "orbit": orb,
-            "recovery": rec_pts,
-            "events": {"separation_t": res["t_separation"], "cutoff_t": res["t_cutoff"]},
+            "stack": stack, "ship": ship, "booster": rec_pts, "orbit": orb, "telemetry": telemetry, "events": events,
             "facts": {
                 "insertion": f"{osc['perigee_altitude_m'] / 1e3:.1f} x {osc['apogee_altitude_m'] / 1e3:.1f} km, "
                              f"{math.degrees(O.state_to_elements(np.array(res['y_cutoff'][:3]), np.array(res['y_cutoff'][3:6])).i):.1f} deg",
-                "period_min": round(el["period_s"] / 60, 1),
-                "margin_kg": round(res["margin_kg"]),
-                "separation_t": round(res["t_separation"], 1),
+                "period_min": round(el["period_s"] / 60, 1), "margin_kg": round(res["margin_kg"]),
                 "recovery_outcome": rec["outcome"],
-                "recovery_reason": rec["reason"][:220],
+                "booster_propellant_used_kg": round(rec["propellant"]["used_kg"]),
+                "booster_impact_zone_km": round(rec["impact"]["zone_distance"] / 1e3, 1),
+                "booster_flown_peak_q_kpa": round(rec["flown"]["peak_q"] / 1e3, 1),
             },
         },
         "moonshot": {
