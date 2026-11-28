@@ -1232,3 +1232,30 @@ now"). **Recorded by:** Claude (AI assistant).
 Checked in a headless browser (no page errors): liftoff 0 km and 409 m/s; staging T+157 s at
 73 km, 3,183 m/s; insertion 7,783 m/s; perilune 249 km against the design's 250 km (the last km is
 the linear interpolation of the Moon's samples); entry 120.0 km at 11,017 m/s.
+
+**V27-P1 update (2026-11-28, owner's request for full separation detail):** the preview now draws
+the vehicles close up with their computed attitude axis: the stack's steering law (vertical rise,
+kick, gravity turn along the air-relative velocity), the booster's commanded thrust direction from
+its C++ command record (0.1 s segments: flip, boostback burn, coast) and the spacecraft's
+linear-tangent law; throttle, Mach, dynamic pressure, acceleration and mass from the C++ ascent
+log; every event at its computed time (kick, gravity turn, max-Q 38.5 kPa at T+63.8 s, MECO and
+separation T+157.25 s, spacecraft ignition 3.00 s later at 3.07 m clearance, boostback start and
+propellant depletion, impact, SECO); the Earth drawn with the ellipsoid radius under the camera
+and turning at its rate. **Illustrative only, labelled on the page:** vehicle shapes and lengths
+(the model defines only the 9 m diameter), flames, the separation puff, sky colour and lighting.
+Headless-browser check: no page errors; Moon-relative perilune speed 2,463 m/s against the C++
+2,464.6 m/s (Hermite derivative).
+
+**V27-P1 update 2 (2026-11-28, owner's request "it should be in 3d, make the 2nd stage also"):**
+the preview page is now true 3D, rendered with WebGL 2 written in the page (no libraries, no network).
+The Earth (WGS 84 ellipsoid) and the Moon are ray-traced per pixel; the two vehicles are original
+3D models built in code: VTVL-B1 booster (nine engines, grid fins, tower-catch hardpoints) and
+VTVL-S1 spacecraft (windward heat shield, flaps, two sea-level and four vacuum engines), oriented
+by the computed attitude axis. The owner's uploaded third-party model was **not used** (real-vehicle
+likeness, no licence; E3). Data contract unchanged: `preview_earth_moon.py` was not modified.
+**Illustrative only, labelled on the page:** shapes and lengths (only the 9 m diameter is a model
+value), the launch pad, flames, the separation puff, sky and lighting; roll is not modelled (3-DoF),
+so the heat shield is drawn facing the Earth; at the pad the stack is drawn with its engines on the
+computed point and that draw offset fades out over the first 15 s. Headless check (Chromium,
+SwiftShader WebGL 2) at pad, ascent, MECO, separation, ignition, flip, boostback, orbit and the lunar
+flyby: no page errors; HUD values unchanged from the previous version.
