@@ -1346,3 +1346,43 @@ feasible**; the glide moves the impact by 0.1 to 0.4 km, capped by the placehold
 60 kPa. Closest: R2200_S500 downrange (peak q 61.2 kPa; ground 140 m from the site before the gate time).
 Report: `docs/reports/RB_c_GUIDED_PART1.md`. Remaining RB-c items: the P21 grid, placeholder sensitivities,
 dispersions (only for a feasible case).
+
+**RB-c part 2 (2026-11-29):** the P21 grid (4 q limits x 3 entry fractions) for the baseline and the three Phase A
+near misses at the downrange site and for the two near misses that reach the descent at the launch site, and seven
+one-at-a-time placeholder sensitivities on the three closest cases: **105 guided 6-DoF runs, none feasible.** Two
+blockers measured: the entry q under H2 (closest 61.2 kPa) and the landing-engine arrangement (10 % fraction: the
+burn runs out of altitude; 20 to 30 %: the 40 % minimum throttle gives a thrust-to-weight near 2.4 at the dry mass, so
+no ignition reaches the gate). The glide works (0.1 to 0.4 km; up to 10 deg with larger fins) but is not the limit.
+The entry fraction has no effect because the 4 g limit caps the burn. Report: docs/reports/RB_c_GUIDED_PART2.md;
+outputs VTVL_RBc2_outputs.zip, SHA-256 281a3b21754a49472239fd091b90ff431474aa2703bdad8fe6a685746bda3df7. Phase B is complete pending the owner's acceptance; the
+remaining levers (RB-11) are listed for the owner.
+
+## 2026-11-29 — Owner request: dual-stage tower catch and full reusability
+
+**Request (owner, 2026-11-29, recorded verbatim in substance):** both stages return and are caught by the same
+launch tower with two independently controlled arms; the booster after separation, boostback, reorientation,
+landing burns, controlled vertical descent and alignment with the capture zone; the spacecraft after orbit, the
+Earth–Moon mission, lunar departure, return, entry, controlled descent, alignment and vertical approach; one tower
+with defined capture geometry per vehicle, vehicle-specific approaches, relative position, velocity and attitude
+sensing, capture timing and contact detection, mechanical constraints, success and failed-capture scenarios; two
+separate recovery events; the tower prepared for the spacecraft after the booster catch; the vehicles not assumed
+identical. Final objective: launch both stages, catch the booster, fly the lunar mission, return and catch the
+spacecraft on the same tower.
+
+**Response:** specification `docs/specs/DC_DUAL_CATCH.md`, **Proposed**, with decisions DC-D1 to DC-D5 and three
+fundamental issues raised before any design (directive section 10): the booster recovery is infeasible today
+(RB-c part 2); the spacecraft as sized has about 290 m/s left in orbit against about 3,160 m/s for the
+trans-lunar injection; the lunar-return entry at about 11 km/s needs a spacecraft entry model. Phase B is not yet
+marked accepted (the owner answered with this request instead).
+
+**DC-D2, DC-D3, DC-D4, DC-D5 (Approved by the owner, 2026-11-29):** build the tower and capture mechanics first
+(DC-1) and test them with prescribed approach states; roadmap 26 is amended accordingly, while the end-to-end
+booster catch (DC-3) keeps its dependency on a feasible return. Spacecraft capture by the tower becomes the target
+recovery (Part 3 section 2.5 promoted; landing on legs kept as the fallback). The spacecraft gets its lunar-mission
+propellant by refuelling in orbit (tanker flights). DC-D1 needs no new decision (E3, E3-A1). Each step DC-1 to DC-7
+needs its own approved specification. H3 to H5 (Part 3) must be approved before DC-1 is built.
+
+**DC1-01 to DC1-13 (Approved as written by the owner, 2026-11-29):** the DC-1 tower and capture specification
+`docs/specs/DC1_TOWER_CAPTURE.md`. With it **H3, H4 and H5 are approved as amended** (two independently controlled
+arms; vehicle-specific capture interfaces; CAP-1 to CAP-8 per vehicle with separate placeholder limits). Part 3
+section 2 carries a dated note. DC-1 is built in increments with a check-in after each.

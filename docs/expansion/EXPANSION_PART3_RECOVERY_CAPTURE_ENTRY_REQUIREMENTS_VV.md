@@ -52,6 +52,11 @@ its reason. Never into the tower.
 
 > **Status 2026-11-27: Proposed only; not implemented.** H3 to H5 stay Proposed and are blocked: no
 > booster reached the approach gate (section 1), so capture has nothing to start from.
+>
+> **Update 2026-11-29:** H3 to H5 **approved as amended** by `docs/specs/DC1_TOWER_CAPTURE.md` (DC1-02: two
+> independently controlled arms; DC1-03: vehicle-specific capture interfaces; DC1-09: CAP-1 to CAP-8 per vehicle).
+> The tower is built first and tested from prescribed approach states (DC-D2); section 2.5 is promoted to the
+> target spacecraft recovery (DC-D3). Programme: `docs/specs/DC_DUAL_CATCH.md`.
 
 A **hypothetical** mechanical catching system, inspired by the published concept of catching a
 booster with tower arms. Its success is decided by simulated relative motion and contact forces,
