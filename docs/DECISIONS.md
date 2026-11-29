@@ -1517,3 +1517,55 @@ DC increments. Nothing else changes: H2, the gate box and every approved limit s
 - The remaining levers (RB-c §5) are the owner's.
 - Code change: `rb_guided_study.run_case` gains an optional `throttle_min` override; nothing else changes.
 - Report: `docs/reports/DC2_LANDING_ENGINE_TRADE.md`.
+
+**DC-4 specification approved; payload 0 t (2026-11-29; answers "Other DC increments (Recommended)", "Approve as
+drafted (Recommended)", "0 t (Recommended)").**
+- After DC-2, the owner chose to continue with the other DC increments. DC-3 stays blocked, because it needs a
+  feasible booster return.
+- `docs/specs/DC4_ORBITAL_REFUELLING.md` is approved as drafted, DC4-01 to DC4-08, with its UNRESOLVED placeholders:
+  - payload tank 10 % of loaded mass;
+  - docking at ≤ 0.10 m/s, ≤ 0.20 m and ≤ 2°;
+  - transfer at 50 kg/s with 1 % loss;
+  - boil-off 0.1 %/day;
+  - tankers every 7 days;
+  - a 50 m/s mid-course allowance.
+- The lunar free return carries no payload. The first estimate is about 67 t to transfer, one tanker.
+- Two fundamental issues are recorded in the spec:
+  - the Phase 13 TLI assumed a parking orbit in the Moon's plane, not the 28.5° insertion orbit, so DC4-02
+    redesigns it from the real orbit;
+  - a tanker's main tanks are full at liftoff, so it delivers from a payload tank.
+- P13-01 is unchanged; the new TLI design is a separate mode.
+
+**DC-4a result: the lunar budget; no tanker needed for the approved mission (2026-11-29; no new decision, the
+owner is asked how to continue).**
+- The TLI from the real 28.5°, 200 km orbit costs no plane change: its node is set by the launch time. The best
+  design over 30 days is 3,155.285 m/s, on 2027-01-12 at 12:00 UTC (node 353.98°, lead 171°), inside the ENT-01
+  corridor. The Phase 13 Moon-plane design is 3,157.689 m/s, and the new mode reproduces it.
+- Flown without a payload on the same engines, the spacecraft reaches orbit with 98.4 t beyond its reserve. It
+  needs 79.5 t, leaving 18.9 t, so it needs 0 tankers.
+- This corrects `DC_DUAL_CATCH.md` issue 2 ("about 770 m/s with no payload"), with a dated correction note.
+- Code:
+  - `freereturn` gains the given parking-orbit geometry; `vtvl_orbit freereturn` gains `--park-orbit`;
+  - `python/vtvl/dc4_budget.py` is new;
+  - tests: C++ `test_dc4_freereturn_park.cpp` and Python `test_dc4_budget.py`.
+- Report: `docs/reports/DC4A_LUNAR_BUDGET.md`.
+
+**DC-4 closed with no tanker; DC-5 next (2026-11-29; answer "Close DC-4, go to DC-5 (Recommended)").**
+- The approved mission (no payload) needs no propellant transfer (DC-4a), so DC-4 closes at DC-4a.
+- DC-4b (rendezvous) and DC-4c (transfer and the campaign) stay specified and approved but unbuilt, for a future
+  mission with a payload.
+- DC-D4 (refuelling in orbit) stands as the method for such a mission.
+- DC-5 (the lunar free return flown by this spacecraft from its own insertion orbit) is next. It needs its own
+  approved specification.
+
+**Free-return convergence flag at the noise floor; DC-4a test changed, solver unchanged (2026-11-29; answer "Fix
+the test only (Recommended)").**
+- On Windows MSVC, `DC4ParkOrbit.MoonPlaneOrbitReproducesPhase13` failed on `converged`. Measured on Linux, the
+  Phase 13 Newton tolerance (1e-7° on the entry angle) is at the trajectory's numerical noise floor:
+  - changes of 1e-13° to the orbit flip the flag;
+  - the injection agrees to 3e-8 m/s, and the entry angle stays within 2e-7° of the target.
+- The solver, its tolerance and the integrator settings are unchanged.
+- The test reports the flag instead of requiring it. It still checks the targets as the Phase 13 test does
+  (perilune within 1 m, entry angle within 1e-6°) and requires Phase 13's parking state and dv.
+- The DC-4a search still counts only strictly converged designs.
+- This applies equally to the existing Phase 13 design. It is recorded here and not changed.

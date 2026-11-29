@@ -84,6 +84,7 @@ int usage() {
                  "  vtvl_orbit time YYYY MM DD hh mm ss.s\n"
                  "  vtvl_orbit moon tdb_seconds\n"
                  "  vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]\n"
+                 "      [--park-orbit INC_DEG NODE LEAD_DEG]   DC-4a: parking orbit given (NODE in deg, or a / b)\n"
                  "                        [--g3 MOON_FILE SUN_FILE]\n"
                  "  vtvl_orbit ephemeris FILE tdb_seconds\n"
                  "  vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]\n"
@@ -1273,7 +1274,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (mode == "freereturn") {
-            std::vector<std::string> raw(argv + 2, argv + argc), args;
+            std::vector<std::string> raw(argv + 2, argv + argc), args, park_args;
             std::string csv, moon_file, sun_file;
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--csv" && k + 1 < raw.size()) {
@@ -1281,6 +1282,10 @@ int main(int argc, char** argv) {
                 } else if (raw[k] == "--g3" && k + 2 < raw.size()) {
                     moon_file = raw[++k];
                     sun_file = raw[++k];
+                } else if (raw[k] == "--park-orbit") {   // DC-4a: INC_DEG NODE LEAD_DEG
+                    if (k + 3 >= raw.size()) throw std::invalid_argument("--park-orbit needs INC_DEG NODE LEAD_DEG");
+                    park_args = {raw[k + 1], raw[k + 2], raw[k + 3]};
+                    k += 3;
                 } else {
                     args.push_back(raw[k]);
                 }
@@ -1306,14 +1311,41 @@ int main(int argc, char** argv) {
                 spec.perilune_altitude = num(args[6].c_str());
                 spec.entry_fpa_deg = num(args[7].c_str());
             }
+            std::vector<double> park_nodes;
+            if (!park_args.empty()) {   // NODE is a number (deg) or "a" / "b": the nodes containing the Moon's first guess
+                spec.park_given = true;
+                spec.park_inclination_deg = num(park_args[0].c_str());
+                spec.tli_lead_deg = num(park_args[2].c_str());
+                park_nodes = fr::raans_containing(spec.park_inclination_deg, fr::moon_first_guess(spec));
+                if (park_args[1] == "a" || park_args[1] == "b") {
+                    const std::size_t idx = park_args[1] == "a" ? 0 : 1;
+                    if (idx >= park_nodes.size()) {
+                        std::printf("{\"converged\": false, \"message\": \"no orbit of this inclination contains the Moon's "
+                                    "first-guess arrival direction (its declination exceeds the inclination)\", \"park_nodes\": %zu}\n",
+                                    park_nodes.size());
+                        return 1;
+                    }
+                    spec.park_raan_deg = park_nodes[idx];
+                } else {
+                    spec.park_raan_deg = num(park_args[1].c_str());
+                }
+            }
             const fr::Design d = fr::design(spec);
             const auto& a = d.analysis;
             std::printf("{\"converged\": %s, \"message\": \"%s\", \"tli_utc\": \"%s\", \"tli_tdb_s\": %.17g,\n",
                         d.converged ? "true" : "false", d.message.c_str(), ts::format_utc(u).c_str(), spec.tli_tdb_s);
             std::printf(" \"park\": {");
             print_state(d.park);
-            std::printf(", \"inclination_deg\": %.10g},\n \"dv\": [%.17g, %.17g, %.17g], \"dv_mag\": %.17g,\n",
-                        d.park_inclination_deg, d.dv.x, d.dv.y, d.dv.z, vtvl::core::norm(d.dv));
+            std::printf(", \"inclination_deg\": %.10g", d.park_inclination_deg);
+            if (spec.park_given) {
+                std::printf(", \"given\": true, \"raan_deg\": %.17g, \"tli_lead_deg\": %.17g, \"nodes_containing_moon_deg\": [",
+                            spec.park_raan_deg, spec.tli_lead_deg);
+                for (std::size_t i = 0; i < park_nodes.size(); ++i) std::printf("%s%.17g", i ? ", " : "", park_nodes[i]);
+                std::printf("]");
+            } else {
+                std::printf(", \"given\": false");
+            }
+            std::printf("},\n \"dv\": [%.17g, %.17g, %.17g], \"dv_mag\": %.17g,\n", d.dv.x, d.dv.y, d.dv.z, vtvl::core::norm(d.dv));
             std::printf(" \"aim_angle_deg\": %.6g, \"newton_iterations\": [%d, %d, %d],\n", d.aim_angle_deg,
                         d.newton_iterations[0], d.newton_iterations[1], d.newton_iterations[2]);
             std::printf(" \"perilune\": {\"t_s\": %.17g, \"altitude_m\": %.17g, \"out_of_plane_m\": %.17g, "

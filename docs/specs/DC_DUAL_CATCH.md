@@ -35,6 +35,12 @@ capture interfaces and approach requirements; success and failed-capture scenari
    catch needs an entry and landing budget on top. Even with no payload the spacecraft has about 770 m/s.
    The objective needs propellant transfer in orbit (tanker flights), a re-sized spacecraft, or a different
    mission; each is a new design decision.
+
+   **Correction (2026-11-29, DC-4a; the text above is kept for the record).** "About 770 m/s with no payload"
+   kept the 12.6 t that reaches orbit with the 100 t payload and only removed the payload's mass. Flown
+   without a payload on the same engines, the spacecraft reaches orbit with 98.4 t beyond its reserve, which is
+   enough for the free return (79.5 t) with 18.9 t left over. The lunar mission needs propellant transfer only
+   with a payload (about three tankers at 100 t). `docs/reports/DC4A_LUNAR_BUDGET.md`.
 3. **A spacecraft returning from the Moon enters at about 11 km/s** (Phase 13 design: 11,017 m/s). The entry
    corridor and guidance of Phases 15 and 16 were built for a capsule-like entry; a 9 m spacecraft that
    descends broadside and flips to a vertical landing needs its own entry model (Part 3 section 3).

@@ -39,6 +39,14 @@ struct Spec {
     double entry_altitude{120e3};      // entry interface, geodetic altitude [m]
     double max_days{14.0};             // give up looking for the return after this long
     double scan_step_deg{15.0};        // aim-point scan around the Moon
+    // DC-4a (DC4-02): when park_given, the parking orbit is the circular orbit of this inclination and
+    // ascending node (ECI, J2000 axes, at the TLI instant) instead of the Moon's orbital plane; the TLI
+    // point lies tli_lead_deg (in the direction of motion) before the projection of the Moon's
+    // first-guess arrival position on that plane. Everything after the geometry is unchanged.
+    bool park_given{false};
+    double park_inclination_deg{0.0};
+    double park_raan_deg{0.0};
+    double tli_lead_deg{170.0};
     // Gravity G3 when both are given (JPL Moon and Sun), else G2 (ANALYTIC Moon).
     const Ephemeris* moon_ephemeris{nullptr};
     const Ephemeris* sun_ephemeris{nullptr};
@@ -85,6 +93,16 @@ struct Design {
 };
 
 [[nodiscard]] Design design(const Spec& spec);
+
+// Unit normal of a prograde circular orbit with inclination i and ascending node raan (degrees).
+[[nodiscard]] core::Vec3 orbit_normal(double inclination_deg, double raan_deg);
+
+// The ascending nodes (degrees in [0, 360)) of the orbits of inclination i whose plane contains the
+// direction m: two values, one if tangent, none if |declination of m| > i (DC-4a).
+[[nodiscard]] std::vector<double> raans_containing(double inclination_deg, const core::Vec3& m);
+
+// The Moon's position (ECI) at spec.flight_time_s after TLI, the first-guess arrival used by design().
+[[nodiscard]] core::Vec3 moon_first_guess(const Spec& spec);
 
 struct Sample {
     double t;

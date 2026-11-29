@@ -244,10 +244,28 @@ Design design(const Spec& spec) {
     const core::Vec3 hn = core::normalized(core::cross(ma.r, ma.v));
     const core::Vec3 uh = core::normalized(ma.r);
     const core::Vec3 wh = core::cross(hn, uh);
-    const core::Vec3 r1 = r_park * rotate_about(uh, hn, -170.0 * kDeg);
-    const core::Vec3 v1 = std::sqrt(mu / r_park) * core::normalized(core::cross(hn, r1));
+    core::Vec3 r1, v1;
+    if (!spec.park_given) {
+        r1 = r_park * rotate_about(uh, hn, -170.0 * kDeg);
+        v1 = std::sqrt(mu / r_park) * core::normalized(core::cross(hn, r1));
+        out.park_inclination_deg = std::acos(hn.z) / kDeg;
+    } else {   // DC-4a: the given orbit; the TLI point leads the Moon's projection on its plane
+        if (!(spec.park_inclination_deg > 0.0 && spec.park_inclination_deg < 180.0) || !std::isfinite(spec.park_raan_deg) ||
+            !(spec.tli_lead_deg > 0.0 && spec.tli_lead_deg < 360.0)) {
+            out.message = "parking orbit: need 0 < inclination < 180 deg, a finite node and 0 < lead < 360 deg";
+            return out;
+        }
+        const core::Vec3 pn = orbit_normal(spec.park_inclination_deg, spec.park_raan_deg);
+        const core::Vec3 mp = ma.r - core::dot(ma.r, pn) * pn;
+        if (core::norm(mp) < 1e-9 * core::norm(ma.r)) {
+            out.message = "parking orbit: the Moon's arrival position is along the orbit normal";
+            return out;
+        }
+        r1 = r_park * rotate_about(core::normalized(mp), pn, -spec.tli_lead_deg * kDeg);
+        v1 = std::sqrt(mu / r_park) * core::normalized(core::cross(pn, r1));
+        out.park_inclination_deg = spec.park_inclination_deg;
+    }
     out.park = {r1, v1};
-    out.park_inclination_deg = std::acos(hn.z) / kDeg;
 
     // Target perigee radius for the entry angle, on a parabolic return:
     // h = r_ei v_ei cos(gamma) with v_ei^2 = 2 mu / r_ei, and r_p = h^2 / (2 mu).
@@ -338,6 +356,32 @@ Design design(const Spec& spec) {
     out.message = out.converged ? "converged" : "entry-angle targeting did not converge";
     return out;
 }
+
+core::Vec3 orbit_normal(double inclination_deg, double raan_deg) {
+    const double i = inclination_deg * kDeg;
+    const double o = raan_deg * kDeg;
+    return {std::sin(i) * std::sin(o), -std::sin(i) * std::cos(o), std::cos(i)};
+}
+
+std::vector<double> raans_containing(double inclination_deg, const core::Vec3& m) {
+    // n . m = sin i (m_x sin O - m_y cos O) + cos i m_z = 0, i.e. rho sin(O - phi) = -m_z cot i.
+    const double i = inclination_deg * kDeg;
+    const double rho = std::hypot(m.x, m.y);
+    std::vector<double> out;
+    if (!(std::sin(i) > 0.0) || rho == 0.0) return out;
+    const double sv = -m.z * std::cos(i) / (std::sin(i) * rho);
+    if (std::abs(sv) > 1.0) return out;
+    const double phi = std::atan2(m.y, m.x);
+    const auto wrap = [](double a) {
+        double d = std::fmod(a / kDeg, 360.0);
+        return d < 0.0 ? d + 360.0 : d;
+    };
+    out.push_back(wrap(phi + std::asin(sv)));
+    if (std::abs(sv) < 1.0) out.push_back(wrap(phi + std::numbers::pi - std::asin(sv)));
+    return out;
+}
+
+core::Vec3 moon_first_guess(const Spec& spec) { return moon_state(g2(spec), spec.flight_time_s).r; }
 
 std::vector<Sample> trajectory(const State& s0, const Spec& spec, double step) {
     const GravityModel g = g2(spec);
