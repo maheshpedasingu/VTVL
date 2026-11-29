@@ -1,6 +1,6 @@
 # Continuous integration (requirements QA-03, QA-04 partially; V&V "Evidence and status rules").
 # Runs on every push and pull request once the repository is on GitHub.
-# NOTE: written without network access and not yet run. The first push is its test.
+# Its current result is on the repository's GitHub Actions page; this file does not record it.
 
 name: ci
 
@@ -78,4 +78,6 @@ jobs:
           VTVL_SIM_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_sim.exe
           VTVL_CROSSCHECK_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_core_crosscheck.exe
           VTVL_ORBIT_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_orbit.exe
+          VTVL_FSW_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_fsw.exe
+          VTVL_TOWER_EXE: ${{ github.workspace }}\build\ci\Release\vtvl_tower.exe
         run: python -m pytest -rs --full

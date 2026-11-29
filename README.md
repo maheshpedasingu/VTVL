@@ -31,7 +31,20 @@ no parameter is taken from any real vehicle.
 | Replay file for the viewer (Phase 10a): `replay.json` beside every single run's CSV files (schema `vtvl-replay` v1: geometry, events, touchdown, states, navigation estimate); per-leg compression in telemetry.csv | Implemented, unit-tested |
 | Replay viewer (Phase 10b): Three.js page (vendored 0.187.0) served on 127.0.0.1 by `python -m vtvl.viewer <run folder>`: vehicle with gimbal, plume and compressing legs, navigation ghost, trace, HUD, events, playback and cameras | Implemented; calculations and server unit-tested; appearance and frame rate checked by hand (PHASE10B_WALKTHROUGH.md). |
 | Live stream (Phase 10c): `python -m vtvl.live <scenario> [--speed S] [--out DIR]` shows the flight in the viewer while it is simulated (`vtvl_sim --stream`, Server-Sent Events, paced at S x real time) | Implemented, tested: the stream equals the replay file and changes no output file; viewer code run in Node in replay and live mode |
-| CI (GitHub Actions) | Running; green on Linux GCC/Clang, sanitizers and Windows MSVC |
+| CI (GitHub Actions) | Configured (`.github/workflows/ci.yml`: Linux GCC/Clang, sanitizers, Windows MSVC, full validation). Its current result is on the repository's Actions page; local Windows and Linux runs are recorded in `docs/DECISIONS.md` |
+
+### Since v0.10 (expansion: a hypothetical two-stage Earth-Moon mission)
+
+Each item has its report in `docs/reports/` (or `docs/MATHEMATICAL_MODEL.md`); every vehicle value is an UNRESOLVED
+placeholder.
+
+| Area | Status |
+| --- | --- |
+| Orbits, Earth-Moon transfer, free return, entry corridor and entry guidance (Phases 12 to 16) | Implemented and tested (3-DoF analysis) |
+| Two-stage sizing and ascent to orbit (Phases 17, 18; RA re-size and re-stage) | Implemented and tested; the orbit is reached with margin |
+| Booster return to the tower (Phases 19 to 21, 3-DoF; RB-a to RB-c, 6-DoF) | Implemented and tested; **no case reaches the approach gate** (entry dynamic pressure and the landing engines' minimum throttle): `RECOVERY_CLOSURE_P19_P21.md`, `RB_c_GUIDED_PART2.md` |
+| Catch tower with two independent arms (DC-1): capture guidance, CAP-1 to CAP-8 for booster and spacecraft, the reset between the two catches, every failure scenario | Implemented and tested on Linux and Windows, **from prescribed approach states** (no flown return reaches the gate yet): `DC1_INC1_TOWER_MECHANICS.md` to `DC1_INC3_CRITERIA_SEQUENCE.md` |
+| 3D preview (`python -m vtvl.preview_earth_moon`): launch, Moon flyby, tower catch | Positions, attitudes and events computed; shapes, flames, pad and smoke illustrative |
 
 Software tests and physical-model validation are separate: every result here is from the model,
 whose vehicle data are placeholders (`docs/MATHEMATICAL_MODEL.md` section 18). See `docs/DECISIONS.md` for every decision and `docs/MATHEMATICAL_MODEL.md` for

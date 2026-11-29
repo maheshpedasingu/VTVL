@@ -80,16 +80,19 @@ def equirect(path: Path, width: int = 2048, lon0_deg: float = 0.0):
         a, b, c = tri[t, 0], tri[t, 1], tri[t, 2]
         n = np.cross(b - a, c - a)
         dd = d[todo]
-        s = np.einsum("ij,ij->i", n, a) / np.einsum("ij,ij->i", n, dd)   # the ray d s meets the triangle's plane
-        x = dd * s[:, None]
-        v0, v1, v2 = b - a, c - a, x - a
-        d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
-        d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
-        den = d00 * d11 - d01 * d01
-        w1 = (d11 * d20 - d01 * d21) / den
-        w2 = (d00 * d21 - d01 * d20) / den
-        w0 = 1 - w1 - w2
-        ok = (w0 >= -1e-9) & (w1 >= -1e-9) & (w2 >= -1e-9) & (s > 0)
+        # Degenerate (zero-area) triangles and rays parallel to a triangle give inf or nan here; every comparison
+        # with nan is False, so `ok` already rejects them. numpy's warnings about it are therefore silenced.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s = np.einsum("ij,ij->i", n, a) / np.einsum("ij,ij->i", n, dd)   # the ray d s meets the triangle's plane
+            x = dd * s[:, None]
+            v0, v1, v2 = b - a, c - a, x - a
+            d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+            d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+            den = d00 * d11 - d01 * d01
+            w1 = (d11 * d20 - d01 * d21) / den
+            w2 = (d00 * d21 - d01 * d20) / den
+            w0 = 1 - w1 - w2
+            ok = (w0 >= -1e-9) & (w1 >= -1e-9) & (w2 >= -1e-9) & (s > 0)
         f = F[t[ok]]
         uvi = w0[ok, None] * U[f[:, 0]] + w1[ok, None] * U[f[:, 1]] + w2[ok, None] * U[f[:, 2]]
         idx = np.flatnonzero(todo)[ok]

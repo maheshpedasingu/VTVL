@@ -1463,3 +1463,13 @@ Draco-compressed, which cannot be decoded here.
 replace the drawn tower in the preview as a credited visual stand-in. It is only a picture: the arms, the hardpoints and
 every number stay the simulation's. Waiting on an export without Draco compression (the supplied file requires
 KHR_draco_mesh_compression, which cannot be decoded here).
+
+**DC-1 increment 3 on Windows (2026-11-29):** MSVC Release, 301 of 301 C++ tests and 350 Python tests pass (owner's
+log). DC-1 is complete on both platforms.
+
+**Housekeeping (2026-11-29):** (1) `preview_planets.py`: numpy's divide warnings from degenerate triangles are silenced
+inside the barycentric lookup; those values were already rejected by the inside test, so no result changes (the 12
+test warnings). (2) CI's Windows job now also passes `VTVL_FSW_EXE` and `VTVL_TOWER_EXE`: its build folder is not one the
+tests search, so the tower tests would have failed there (as with `VTVL_ORBIT_EXE` in Phase 18). (3) The CI text in
+`ci.yml` and the README no longer claims a result either way ("not yet run" in one, "green" in the other); the Actions
+page is the record. (4) README: a short status section for the work since v0.10.
