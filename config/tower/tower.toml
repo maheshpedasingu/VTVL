@@ -1,0 +1,35 @@
+# DC-1 (docs/specs/DC1_TOWER_CAPTURE.md; approved 2026-11-29): the catch tower, its two arms and contact.
+# EVERY VALUE IS AN UNRESOLVED PLACEHOLDER for a hypothetical tower (E3), to be set by analysis in DC-1;
+# none is taken from a real tower. Frame T: origin at the tower base, z up, x toward the catch side.
+
+[tower]
+carriage_height_m = 100.0        # arm axes at the S-08 catch height
+catch_x_m = 12.0                 # the catch axis is the vertical line x = catch_x, y = 0
+gravity_m_s2 = 9.80665
+column_box_m = [-10.0, 0.0, -10.0, 10.0, 0.0, 150.0]   # x0 x1 y0 y1 z0 z1 of the tower column
+
+[arm]                            # both arms (arm 0 at +y, arm 1 at -y), each controlled on its own
+pivot_x_m = 2.0
+pivot_y_m = 6.0
+length_m = 20.0
+radius_m = 0.5                   # the arm's contact surface is a capsule of this radius
+angle_min_deg = -20.0            # fully open (tips away from the catch axis)
+angle_max_deg = 40.0
+rate_deg_s = 6.0                 # closing-angle actuator (Phase 6 law: lag, then rate limit)
+tau_s = 0.3
+mass_kg = 20000.0                # effective mass of each arm's vertical shock-absorber motion
+spring_n_m = 2.0e6
+damper_n_s_m = 6.2e5
+stroke_m = 1.5
+bump_factor = 50.0               # end-of-stroke stop, times the spring
+rated_load_n = 3.0e6             # each arm (CAP-5)
+
+[contact]                        # hardpoint-arm and structure contact (the M-15 law family of the legs)
+stiffness_n_m = 5.0e8
+damping_n_s_m = 3.7e6
+ramp_m = 0.01
+friction = 0.3
+friction_velocity_m_s = 0.05
+
+[numerics]
+dt_s = 0.001                     # fixed-step RK4 (E4-A1); convergence checked against dt/2 in the tests

@@ -1386,3 +1386,9 @@ needs its own approved specification. H3 to H5 (Part 3) must be approved before 
 `docs/specs/DC1_TOWER_CAPTURE.md`. With it **H3, H4 and H5 are approved as amended** (two independently controlled
 arms; vehicle-specific capture interfaces; CAP-1 to CAP-8 per vehicle with separate placeholder limits). Part 3
 section 2 carries a dated note. DC-1 is built in increments with a check-in after each.
+
+**DC-1 increment 1 complete on Linux (2026-11-29):** the tower, two independent arms (actuator, shock absorber,
+load cell each), hardpoint and structural contact with friction, the placeholder files for the tower and both capture
+interfaces, `vtvl_tower`, and an independent Python reference. Every DC1-12 check passes (static hang to 1e-9,
+lossless energy at RK4 order, friction laws within 5 %, independent arms, strike, C++ against Python to 1e-7 m).
+Report: `docs/reports/DC1_INC1_TOWER_MECHANICS.md`. Windows build not yet run. Increment 2 waits for the owner.

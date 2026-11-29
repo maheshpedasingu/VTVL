@@ -135,6 +135,13 @@ add_executable(vtvl_orbit_cli src/apps/vtvl_orbit.cpp)
 set_target_properties(vtvl_orbit_cli PROPERTIES OUTPUT_NAME vtvl_orbit)
 target_link_libraries(vtvl_orbit_cli PRIVATE vtvl_orbit vtvl_warnings)
 
+# DC-1: the catch tower and capture mechanics (docs/specs/DC1_TOWER_CAPTURE.md). Depends on core only.
+add_library(vtvl_tower src/tower/tower.cpp)
+target_link_libraries(vtvl_tower PUBLIC vtvl_core PRIVATE vtvl_warnings)
+add_executable(vtvl_tower_cli src/apps/vtvl_tower.cpp)
+set_target_properties(vtvl_tower_cli PROPERTIES OUTPUT_NAME vtvl_tower)
+target_link_libraries(vtvl_tower_cli PRIVATE vtvl_tower vtvl_warnings)
+
 # Prints core-math results for the independent Python reference (QA-02).
 add_executable(vtvl_core_crosscheck src/apps/core_crosscheck.cpp)
 target_link_libraries(vtvl_core_crosscheck PRIVATE vtvl_core vtvl_warnings)
@@ -188,7 +195,7 @@ function(vtvl_source_manifest target)
     VERBATIM)
 endfunction()
 
-foreach(program IN ITEMS vtvl_sim_cli vtvl_fsw_cli vtvl_orbit_cli vtvl_core_crosscheck)
+foreach(program IN ITEMS vtvl_sim_cli vtvl_fsw_cli vtvl_orbit_cli vtvl_tower_cli vtvl_core_crosscheck)
   vtvl_source_manifest(${program})
 endforeach()
 

@@ -1,0 +1,26 @@
+# DC-1 capture interface of the booster VTVL-B1 (DC1-03). UNRESOLVED PLACEHOLDERS (E3).
+# Mass properties: the RB-a model (config/recovery/booster_6dof.toml) at the dry mass + 15 t of residual
+# propellant (placeholder); a test checks they agree.
+[vehicle]
+name = "VTVL-B1 booster"
+mass_kg = 150031.770695
+length_m = 70.0
+diameter_m = 9.0
+x_cg_m = 25.214793841308772      # from the base, along the body axis
+i_axial_kg_m2 = 2886268.3565737503
+i_trans_kg_m2 = 67058345.31314738
+
+[[hardpoint]]                    # two pins below the grid fins, one over each arm
+station_m = 62.0
+azimuth_deg = 0.0
+protrusion_m = 1.2
+radius_m = 0.4
+
+[[hardpoint]]
+station_m = 62.0
+azimuth_deg = 180.0
+protrusion_m = 1.2
+radius_m = 0.4
+
+[approach]
+clearance_m = 0.1                # arm surface to body at the pre-catch gap

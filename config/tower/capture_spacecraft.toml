@@ -1,0 +1,27 @@
+# DC-1 capture interface of the spacecraft VTVL-S1 (DC1-03). UNRESOLVED PLACEHOLDERS (E3).
+# Different from the booster on purpose (DC1-03): mass, length, hardpoint station and size.
+# Mass: the sized dry mass (expansion_sized.toml, 53,814.67 kg) + 16 t residual propellant (placeholder);
+# inertias of a thin shell of radius 4.5 m and length 52 m (placeholder).
+[vehicle]
+name = "VTVL-S1 spacecraft"
+mass_kg = 69814.672629
+length_m = 52.0
+diameter_m = 9.0
+x_cg_m = 20.0
+i_axial_kg_m2 = 1413747.1207372502
+i_trans_kg_m2 = 16438446.459436627
+
+[[hardpoint]]                    # two pins near the forward flaps
+station_m = 40.0
+azimuth_deg = 0.0
+protrusion_m = 1.4
+radius_m = 0.3
+
+[[hardpoint]]
+station_m = 40.0
+azimuth_deg = 180.0
+protrusion_m = 1.4
+radius_m = 0.3
+
+[approach]
+clearance_m = 0.1
