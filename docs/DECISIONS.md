@@ -1483,3 +1483,18 @@ look (its brightness follows the computed heat flux), and the belly-first attitu
 computed bank; the model is a 3-DoF point mass at constant L/D). The flip, landing burn and tower catch after 25 km are
 DC-6 and are not shown. To feed the scene, the guided entry's `--log` gains columns: inertial position and velocity
 and the heat flux at each step (the logged peak equals the reported peak, tested). The existing columns are unchanged.
+
+**Preview mission-control redesign (2026-11-29; the owner's brief; answers "Redesign the preview (Recommended)" and "Show
+'not available' (Recommended)").** The Earth–Moon preview keeps its WebGL engine and gains:
+- a seven-stage mission bar with honest status dots (simulated / fails here / separate start);
+- a broadcast strip of gauges, an event arc and a clock;
+- telemetry tagged SIM, DERIVED or N/A;
+- a playback console (step, restart, 0.1× to 10×, clickable markers) and an event log;
+- eased camera transitions and presets, and a highlight on the followed vehicle;
+- phone and tablet layouts, a clean view, keyboard help, and loading and error screens.
+
+It remains a presentation layer only. No physics, simulation output or data interface changed.
+
+Two display errors were found and fixed. The panel showed T+0 values (1.40 g, engine burning) before liftoff, which is
+not simulated; those rows are now N/A. The 409 m/s inertial speed on the pad is correct (ωR cos φ). It is now shown with
+the ground-relative speed and explained, and the value is unchanged. Report: `docs/reports/PREVIEW_REDESIGN.md`.

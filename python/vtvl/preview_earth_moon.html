@@ -5,96 +5,232 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VTVL two-stage Earth–Moon</title>
 <style>
-/* VOICE: mission-control cinematic, calm and exact. IDEA: a flight-replay console over a live 3D scene.
-   PICTURE: the two original vehicles in WebGL, full screen. COLOUR: deep space, steel, engine fire, one cyan accent.
-   TYPE: system UI, tabular numbers. LAYOUT: scene edge to edge; HUD top right, events top centre, controls bottom. */
-:root { --panel:rgba(8,13,24,.82); --line:rgba(120,160,220,.18); --ink:#eef3fb; --ink2:#a7b3c8; --muted:#6c7891;
-  --accent:#5fd4ff; --warn:#ffb454; --bad:#ff6b6b; --good:#8fe3b0; }
+/* VTVL mission replay. VOICE: mission control, calm and exact; the 3D scene is the subject.
+   DESIGN: deep space charcoal; graphite panels with thin technical borders and slight transparency; white and muted-grey
+   type with tabular numbers; one restrained blue for the active control; green = nominal/simulated, amber = caution or a
+   separate/prescribed start, red = failed. Small radii, no decorative chrome. */
+:root { --bg:#05070b; --panel:rgba(14,17,22,.80); --panel2:rgba(20,24,31,.92); --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+  --ink:#f2f4f7; --ink2:#a9b1bd; --muted:#6b7482; --accent:#4c8dff; --accentbg:rgba(76,141,255,.16);
+  --good:#3ecf8e; --warn:#f5a524; --bad:#ef4444; --mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;
+  --top:52px; --r:6px; }
 * { box-sizing:border-box; min-width:0 }
-html,body { margin:0; height:100%; background:#02040a; color:var(--ink); overflow:hidden;
-  font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+html,body { margin:0; height:100%; background:var(--bg); color:var(--ink); overflow:hidden;
+  font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; -webkit-font-smoothing:antialiased }
 canvas.layer { position:fixed; inset:0; width:100%; height:100% }
 #veh { touch-action:none; cursor:grab } #veh:active { cursor:grabbing }
-.panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:12px; backdrop-filter:blur(8px) }
-header { position:fixed; top:12px; left:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; max-width:calc(100% - 300px) }
-h1 { font-size:15px; margin:0; font-weight:650; text-shadow:0 1px 6px #000 }
-.badge { font-size:11px; font-weight:700; color:#1a1205; background:#ffcf70; border-radius:4px; padding:2px 6px }
-.seg { display:flex; padding:3px; gap:2px; border-radius:9px }
-.seg button { background:none; border:0; color:var(--ink2); padding:7px 12px; border-radius:7px; font:inherit; cursor:pointer; min-height:34px }
-.seg button[aria-pressed=true], .seg button[aria-selected=true] { background:#1b2a44; color:var(--ink) }
+.panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:var(--r); backdrop-filter:blur(10px) saturate(1.1) }
+.cap { font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); font-weight:600 }
+button { font:inherit; color:inherit }
 button:focus-visible, select:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
-#hud { top:12px; right:12px; width:268px; padding:12px 14px; font-variant-numeric:tabular-nums }
-#hud .clock { font-size:26px; font-weight:700; letter-spacing:.5px }
-#hud .who { color:var(--accent); font-size:12.5px; margin:2px 0 8px; font-weight:600 }
-.m { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; font-size:13px }
-.m span { color:var(--muted) } .m b { text-align:right; font-weight:600 }
-.bar { height:6px; background:#1a2438; border-radius:3px; overflow:hidden; margin-top:4px }
-.bar i { display:block; height:100%; background:linear-gradient(90deg,#ff7a2a,#ffd36b); width:0 }
-.lbl { font-size:11.5px; color:var(--muted); margin-top:8px; display:flex; justify-content:space-between }
-.lights { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap }
-.lights em { font-style:normal; font-size:11px; padding:3px 7px; border-radius:5px; border:1px solid var(--line); color:var(--muted) }
-.lights em.on { color:#081018; background:var(--good); border-color:transparent }
-.lights em.burn { color:#1a0d02; background:var(--warn); border-color:transparent }
+/* top bar: brand, mission phases, mission clock */
+#topbar { position:fixed; left:0; right:0; top:0; height:var(--top); display:flex; align-items:center; gap:16px; padding:0 14px;
+  background:linear-gradient(180deg,rgba(5,7,11,.92),rgba(5,7,11,.55)); border-bottom:1px solid var(--line); z-index:5 }
+#brand { display:flex; flex-direction:column; line-height:1.15; white-space:nowrap }
+#brand b { font-size:13px; letter-spacing:.14em; font-weight:700 }
+#brand span { font-size:10px; color:var(--muted); letter-spacing:.06em }
+#phases { flex:1; display:flex; gap:2px; justify-content:center; overflow-x:auto; scrollbar-width:none }
+#phases::-webkit-scrollbar { display:none }
+#phases button { display:flex; align-items:center; gap:7px; background:none; border:1px solid transparent; border-radius:var(--r);
+  padding:6px 10px; color:var(--ink2); cursor:pointer; white-space:nowrap; font-size:12px; min-height:34px; transition:background .2s,color .2s,border-color .2s }
+#phases button:hover { background:rgba(255,255,255,.04); color:var(--ink) }
+#phases button[aria-current=step] { background:var(--accentbg); border-color:rgba(76,141,255,.45); color:var(--ink) }
+#phases button[disabled] { opacity:.35; cursor:not-allowed }
+#phases .n { font:600 10px var(--mono); color:var(--muted) }
+#phases .dot { width:7px; height:7px; border-radius:50%; background:var(--muted); flex:none }
+#phases .dot.sim { background:var(--good) } #phases .dot.sep { background:var(--warn) } #phases .dot.fail { background:var(--bad) }
+#phases .sep2 { width:10px; height:1px; background:var(--line2); align-self:center; flex:none }
+#util { display:flex; gap:4px; flex:none }
+#util button { background:rgba(255,255,255,.04); border:1px solid var(--line2); border-radius:var(--r); padding:5px 9px; cursor:pointer; font-size:12px; min-height:30px; color:var(--ink2) }
+#util button:hover { color:var(--ink); background:rgba(255,255,255,.08) }
+#util button[aria-expanded=true] { color:var(--ink); border-color:rgba(76,141,255,.55) }
+#clock { text-align:right; white-space:nowrap; line-height:1.1 }
+#clock b { display:block; font:600 22px var(--mono); letter-spacing:.02em; font-variant-numeric:tabular-nums }
+#clock span { font-size:10.5px; color:var(--muted); letter-spacing:.08em; text-transform:uppercase }
+/* telemetry */
+#whobar { top:calc(var(--top) + 10px); right:12px; width:320px; padding:7px 10px; display:flex; align-items:center; gap:10px }
+#whobar .seg { flex:1 } #whobar button { flex:1; background:rgba(255,255,255,.04); border:1px solid var(--line2); border-radius:var(--r); padding:5px 6px; cursor:pointer; font-size:12px; min-height:30px }
+#whobar button[aria-pressed=true] { background:var(--accentbg); border-color:rgba(76,141,255,.55) }
+body.no-who #whobar { display:none } body:not(.no-who) #hud { top:calc(var(--top) + 60px) }
+#hud { top:calc(var(--top) + 10px); right:12px; width:320px; padding:12px 14px; font-variant-numeric:tabular-nums; max-height:calc(100% - var(--top) - 262px); overflow:auto }
+#hud .clock { display:none }
+#hud .who { color:var(--ink); font-size:13.5px; margin:0 0 4px; font-weight:650; letter-spacing:.02em }
+#hud .who small { display:block; font-weight:400; font-size:11px; color:var(--ink2); letter-spacing:0; margin-top:1px }
+.tg { margin-top:10px; padding-top:8px; border-top:1px solid var(--line) }
+.tg .cap { margin-bottom:5px }
+.m3 { display:grid; grid-template-columns:1fr auto auto; gap:3px 8px; align-items:center; font-size:12px }
+.m3 span { color:var(--ink2); cursor:default } .m3 b { text-align:right; font:600 12px var(--mono); white-space:nowrap }
+.tag { font:600 8.5px var(--mono); letter-spacing:.06em; padding:1px 4px; border-radius:3px; font-style:normal; border:1px solid; text-align:center; min-width:46px; display:inline-block }
+.t-SIM { color:var(--good); border-color:rgba(62,207,142,.45) } .t-DERIVED { color:#8fb6ff; border-color:rgba(76,141,255,.5) } .t-NA { color:var(--muted); border-color:var(--line2) }
+.m3 .t-NA ~ b, .m3 b:has(+ .t-NA) { color:var(--muted) }
+.note { margin-top:10px; padding:7px 9px; font-size:11.5px; color:var(--ink2); background:rgba(76,141,255,.08); border-left:2px solid var(--accent); border-radius:3px }
+.legend { margin-top:8px; font-size:10.5px; color:var(--muted); display:flex; gap:5px; align-items:center; flex-wrap:wrap }
+.legend .tag { min-width:0 }
+.m { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:12.5px }
+.m span { color:var(--ink2) } .m b { text-align:right; font-weight:600; font-family:var(--mono); font-size:12.5px }
+.bar { height:4px; background:rgba(255,255,255,.07); border-radius:2px; overflow:hidden; margin-top:5px }
+.bar i { display:block; height:100%; background:linear-gradient(90deg,#d9682a,#f5b44a); width:0 }
+.lbl { font-size:11px; color:var(--muted); margin-top:10px; display:flex; justify-content:space-between }
+.lights { display:flex; gap:5px; margin-top:12px; flex-wrap:wrap }
+.lights em { font-style:normal; font:600 10px var(--mono); letter-spacing:.06em; padding:3px 7px; border-radius:3px; border:1px solid var(--line2); color:var(--muted) }
+.lights em.on { color:#04140c; background:var(--good); border-color:transparent }
+.lights em.burn { color:#1a1102; background:var(--warn); border-color:transparent }
 .lights em.lost { color:#fff; background:var(--bad); border-color:transparent }
-#toast { position:fixed; top:64px; left:50%; transform:translateX(-50%); padding:10px 18px; font-weight:650; font-size:15px;
-  border-radius:10px; background:rgba(8,13,24,.88); border:1px solid rgba(95,212,255,.45); opacity:0; transition:opacity .35s; pointer-events:none; text-align:center; max-width:min(560px,90vw) }
-#toast small { display:block; font-weight:400; color:var(--ink2); font-size:12.5px; margin-top:2px }
-#controls { left:50%; transform:translateX(-50%); bottom:12px; width:min(980px,calc(100% - 24px)); padding:10px 12px; display:grid; gap:8px }
+/* event notification */
+#toast { position:fixed; top:calc(var(--top) + 12px); left:50%; transform:translate(-50%,-4px); padding:9px 16px; font:600 13px var(--mono);
+  letter-spacing:.04em; border-radius:var(--r); background:var(--panel2); border:1px solid var(--line2); border-left:3px solid var(--accent);
+  opacity:0; transition:opacity .35s,transform .35s; pointer-events:none; text-align:left; max-width:min(560px,90vw); z-index:4 }
+#toast.show { opacity:1; transform:translate(-50%,0) }
+#toast small { display:block; font:400 12px system-ui,sans-serif; color:var(--ink2); letter-spacing:0; margin-top:3px }
+/* playback console */
+#controls { left:50%; transform:translateX(-50%); bottom:12px; width:clamp(560px,calc(100% - 660px),980px); padding:10px 12px; display:grid; gap:8px }
 .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
-#controls button, #controls select { background:#16223a; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:6px 11px; font:inherit; cursor:pointer; min-height:34px }
-#play { width:44px; font-size:16px }
-.track { position:relative; flex:1 1 300px; height:34px }
+#controls button, #controls select { background:rgba(255,255,255,.04); color:var(--ink); border:1px solid var(--line2); border-radius:var(--r);
+  padding:5px 10px; cursor:pointer; min-height:32px; font-size:12.5px; transition:background .15s,border-color .15s }
+#controls button:hover, #controls select:hover { background:rgba(255,255,255,.08) }
+#controls .seg button[aria-pressed=true] { background:var(--accentbg); border-color:rgba(76,141,255,.55) }
+.tx { display:flex; gap:4px } .tx button { width:38px; padding:5px 0 !important; font-size:12px !important; letter-spacing:-2px }
+#play { width:44px !important; font-size:14px !important; letter-spacing:0 !important; background:var(--accentbg) !important; border-color:rgba(76,141,255,.55) !important }
+#speed { width:auto; flex:none; max-width:120px }
+#cams { flex:1 1 200px; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin } #cams button { white-space:nowrap; flex:none }
+.tread { font:600 12.5px var(--mono); white-space:nowrap; font-variant-numeric:tabular-nums } .tread span { color:var(--muted); font-weight:400; margin-left:4px }
+#ticks i { pointer-events:auto; cursor:pointer; top:-3px; height:11px; width:3px }
+#ticks i:hover { background:#fff }
+#log { left:12px; top:calc(var(--top) + 62px); width:290px; max-height:calc(100% - var(--top) - 300px); overflow:auto; padding:10px 12px; display:none }
+#log.open { display:block }
+.loghead { display:flex; justify-content:space-between; margin-bottom:6px }
+#logl { list-style:none; margin:0; padding:0; font:11.5px var(--mono) }
+#logl li { display:grid; grid-template-columns:auto 1fr; gap:0 8px; padding:4px 6px; border-radius:3px; cursor:pointer; color:var(--muted); border-left:2px solid transparent }
+#logl li:hover { background:rgba(255,255,255,.05) }
+#logl li.past { color:var(--ink2) } #logl li.now { color:var(--ink); border-left-color:var(--accent); background:var(--accentbg) }
+#logl li b { font-weight:600; letter-spacing:.04em } #logl li small { grid-column:2; font:11px system-ui,sans-serif; color:var(--muted) }
+.seg { display:flex; gap:4px; flex-wrap:wrap }
+.track { position:relative; flex:1 1 300px; height:32px }
 #time { position:absolute; inset:0; width:100%; margin:0; accent-color:var(--accent) }
 #ticks { position:absolute; left:8px; right:8px; top:0; height:8px; pointer-events:none }
 #ticks i { position:absolute; width:2px; height:8px; background:var(--warn); border-radius:1px }
 .sp { flex:1 }
-label.ck { display:flex; gap:6px; align-items:center; color:var(--ink2); font-size:13px }
-#about { left:12px; bottom:118px; width:350px; max-height:calc(100% - 200px); overflow:auto; padding:12px 14px; font-size:12.5px; color:var(--ink2); display:none }
+label.ck { display:flex; gap:6px; align-items:center; color:var(--ink2); font-size:12.5px }
+/* about */
+#about { left:12px; bottom:118px; width:370px; max-height:calc(100% - var(--top) - 150px); overflow:auto; padding:12px 14px; font-size:12.5px; color:var(--ink2); display:none }
 #about.open { display:block }
-#about h2 { font-size:13px; color:var(--ink); margin:0 0 6px }
+#about h2 { font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink); margin:0 0 8px }
 #about dl { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; margin:6px 0 10px }
 #about dt { color:var(--muted) } #about dd { margin:0; color:var(--ink) }
 #about p { margin:6px 0 }
+#about a { color:var(--accent) }
+#credit { position:fixed; left:12px; bottom:auto; top:calc(var(--top) + 8px); max-width:min(460px,50vw); font-size:10px; color:#7d8693; text-shadow:0 1px 2px #000 }
 #nogl { position:fixed; inset:0; display:none; place-items:center; text-align:center; padding:24px; color:var(--ink2) }
-@media (max-width:760px) { header { max-width:100% } #hud { top:auto; bottom:150px; width:220px } #about { bottom:150px; width:calc(100% - 24px) } }
-@media (prefers-reduced-motion:reduce) { #toast { transition:none } }
+#nogl > div { max-width:460px; padding:18px 20px; border:1px solid rgba(239,68,68,.45); border-left:3px solid var(--bad); border-radius:var(--r); background:var(--panel2); text-align:left }
+#loading { position:fixed; inset:0; z-index:40; display:grid; place-items:center; background:var(--bg); grid-auto-flow:column; gap:14px; align-content:center; justify-content:center; transition:opacity .5s }
+#loading b { display:block; font-size:12px; letter-spacing:.14em; text-transform:uppercase } #loading span { font-size:12px; color:var(--ink2) }
+#loading.done { opacity:0; pointer-events:none }
+.spin { width:22px; height:22px; border:2px solid var(--line2); border-top-color:var(--accent); border-radius:50%; animation:sp 0.9s linear infinite }
+@keyframes sp { to { transform:rotate(360deg) } }
+#help { left:50%; top:50%; transform:translate(-50%,-50%); width:min(420px,calc(100% - 24px)); padding:16px 18px; z-index:30; background:var(--panel2) }
+#help h2 { font-size:11px; letter-spacing:.14em; text-transform:uppercase; margin:0 0 10px }
+#help dl { display:grid; grid-template-columns:auto 1fr; gap:5px 14px; margin:0 0 10px; font-size:12.5px }
+#help dt { font:600 11.5px var(--mono); color:var(--ink) } #help dd { margin:0; color:var(--ink2) } #help p { font-size:12px; color:var(--ink2) }
+#help button { background:var(--accentbg); border:1px solid rgba(76,141,255,.55); border-radius:var(--r); padding:6px 14px; cursor:pointer }
+#cleanhint { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); font-size:11px; color:var(--muted); background:rgba(0,0,0,.5); padding:5px 10px; border-radius:var(--r); display:none; cursor:pointer; z-index:6 }
+body.clean #topbar, body.clean #hud, body.clean #whobar, body.clean #log, body.clean #about, body.clean #controls, body.clean #strip, body.clean #toast { display:none !important }
+body.clean #cleanhint { display:block } body.clean #credit { top:8px }
+body.notel #hud, body.notel #whobar { display:none !important }
+/* broadcast strip: gauges, event arc, clock (the bottom of the screen, like a launch feed) */
+#strip { position:fixed; left:0; right:0; bottom:0; height:190px; pointer-events:none; z-index:2;
+  background:linear-gradient(0deg,rgba(0,0,0,.94) 0%,rgba(0,0,0,.78) 45%,rgba(0,0,0,0) 100%) }
+#strip svg { position:absolute; inset:0; width:100%; height:100% }
+#strip .node { pointer-events:auto; cursor:pointer }
+#strip text { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; fill:#fff }
+#strip .lab { font-size:10px; letter-spacing:.12em; font-weight:600; text-transform:uppercase }
+#strip .clk { font:500 34px var(--mono); letter-spacing:.02em }
+#strip .tp { font:500 18px var(--mono); fill:#cfd5de }
+#strip .gv { font:500 19px var(--mono) } #strip .gu { font-size:9px; letter-spacing:.14em; fill:#a9b1bd }
+#strip .gl { font-size:9px; letter-spacing:.14em; fill:#cfd5de; font-weight:600 }
+#strip .stage { font-size:10px; letter-spacing:.16em; font-weight:700 }
+#controls { transition:opacity .4s, bottom .3s }
+body.idle #controls { opacity:0; pointer-events:none }
+body.has-strip #controls { bottom:192px }
+body.has-strip #clock { display:none }
+body.has-strip #about { bottom:300px }
+@media (max-width:1100px) { #phases .lab { display:none } #phases button { padding:6px 8px } }
+@media (max-width:760px) { #util button { padding:5px 6px; font-size:11px } #cleanbtn, #info { display:none } }
+@media (max-width:1280px) { #log { width:250px } }
+@media (max-width:1100px) { #controls { width:calc(100% - 24px) } #log { display:none } #log.open.force { display:block } }
+@media (max-width:900px) {     /* tablet: telemetry over the scene's right side, collapsible; smaller strip */
+  #brand span { display:none } #credit { max-width:60vw }
+  #hud, #whobar { width:min(300px,calc(100% - 24px)) }
+  #strip { height:150px } body.has-strip #controls { bottom:150px } body.has-strip #about { bottom:262px }
+  #controls button, #controls select { min-height:40px }
+}
+@media (max-width:600px) {     /* phone: scene first; telemetry as a sheet under the top bar; compact strip */
+  #strip svg { left:-4px; right:-4px; width:calc(100% + 8px) }
+  :root { --top:46px } #brand { display:none } #topbar { padding:0 8px; gap:8px } #phases { justify-content:flex-start }
+  #phases button { padding:6px 7px; min-height:36px } #phases .sep2 { width:4px }
+  #clock b { font-size:16px } #clock span { display:none }
+  #whobar { left:8px; right:8px; width:auto; top:calc(var(--top) + 6px) } #hud { left:8px; right:8px; width:auto; max-height:42vh }
+  body:not(.no-who) #hud { top:calc(var(--top) + 54px) }
+  #controls { left:8px; right:8px; width:auto; transform:none; padding:8px } .tread span { display:none }
+  #strip { height:118px } body.has-strip #controls { bottom:116px } body.has-strip #about { bottom:240px; left:8px; width:calc(100% - 16px) }
+  #credit { font-size:9px; max-width:calc(100% - 16px) } label.ck { display:none }
+}
+@media (prefers-reduced-motion:reduce) { #toast, #phases button { transition:none } }
 </style>
 </head>
 <body>
 <canvas id="bg" class="layer"></canvas>
 <canvas id="mid" class="layer"></canvas>
 <canvas id="veh" class="layer" aria-label="3D scene of the flight; drag to orbit the camera, scroll or pinch to zoom"></canvas>
-<div id="credit" style="position:fixed;left:12px;top:54px;max-width:min(520px,60vw);font-size:10.5px;color:#8a96ab;text-shadow:0 1px 2px #000;pointer-events:auto"></div>
+<div id="credit"></div>
 <div id="nogl">This preview needs WebGL 2, which this browser did not provide.</div>
-<header>
-  <h1>VTVL two-stage Earth–Moon</h1><span class="badge">PREVIEW</span>
-  <div class="seg panel" role="tablist" style="position:static">
-    <button role="tab" id="tab-launch" aria-selected="true">Launch &amp; separation</button>
-    <button role="tab" id="tab-moon" aria-selected="false">To the Moon and back</button>
-    <button role="tab" id="tab-entry" aria-selected="false" hidden>Re-entry</button>
-    <button role="tab" id="tab-catch" aria-selected="false" hidden>Tower catch</button>
+<div id="loading" role="status" aria-live="polite"><div class="spin" aria-hidden="true"></div><div><b>Preparing the replay</b><span id="loadmsg">Uploading the vehicle models and the flight data…</span></div></div>
+<div id="help" class="panel" role="dialog" aria-modal="false" aria-labelledby="helpt" hidden>
+  <h2 id="helpt">Keyboard shortcuts</h2>
+  <dl><dt>Space</dt><dd>Play / pause</dd><dt>← →</dt><dd>Step back / forward</dd><dt>Home</dt><dd>Restart this scene</dd>
+  <dt>1 – 7</dt><dd>Go to a mission phase</dd><dt>C</dt><dd>Clean view (hide the panels)</dd><dt>T</dt><dd>Show / hide telemetry</dd>
+  <dt>L</dt><dd>Event log</dd><dt>I</dt><dd>About this scene</dd><dt>?</dt><dd>This help</dd><dt>Drag · scroll</dt><dd>Orbit · zoom the camera</dd></dl>
+  <p>Tags in the telemetry: <i class="tag t-SIM">SIM</i> simulation output, <i class="tag t-DERIVED">DERIVED</i> computed here from simulated states, <i class="tag t-NA">N/A</i> not computed by the model.</p>
+  <button id="helpclose">Close</button>
+</div>
+<div id="cleanhint">Clean view · press <b>C</b> or tap here to show the panels</div>
+<div id="topbar">
+  <div id="brand"><b>VTVL · MISSION REPLAY</b><span>Hypothetical two-stage vehicle · preview</span></div>
+  <nav id="phases" aria-label="Mission phases"></nav>
+  <div id="clock" aria-live="off"><b id="mclock">T−00:00:00</b><span id="mscene">Launch</span></div>
+  <div id="util">
+    <button id="telbtn" aria-expanded="true" title="Show or hide telemetry (T)">Telemetry</button>
+    <button id="logbtn" aria-expanded="true" title="Show or hide the event log (L)">Log</button>
+    <button id="cleanbtn" title="Clean view: hide the panels (C)">Clean</button>
+    <button id="info" aria-expanded="false" title="What you are watching (I)">About</button>
+    <button id="helpbtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
   </div>
-</header>
+</div>
+<div id="whobar" class="panel"><span class="cap">Vehicle</span><div class="seg" id="who" aria-label="Which vehicle the telemetry and camera follow"></div></div>
 <div id="hud" class="panel" aria-live="off"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <aside id="about" class="panel"></aside>
+<div id="strip" aria-hidden="true"><svg id="stripsvg" viewBox="0 0 1600 190" preserveAspectRatio="xMidYMax meet"></svg></div>
+<aside id="log" class="panel open" aria-label="Mission event log"><div class="loghead"><span class="cap">Event log</span><span class="cap" id="logsrc"></span></div><ol id="logl"></ol></aside>
 <div id="controls" class="panel">
   <div class="row">
-    <button id="play" aria-label="Play">▶</button>
+    <div class="tx">
+      <button id="restart" title="Restart (Home)" aria-label="Restart">⏮</button>
+      <button id="back" title="Step back (←)" aria-label="Step back">◀◀</button>
+      <button id="play" title="Play / pause (Space)" aria-label="Play">▶</button>
+      <button id="fwd" title="Step forward (→)" aria-label="Step forward">▶▶</button>
+    </div>
+    <div class="tread"><b id="tnow">T+00:00:00</b><span id="tdur">/ 00:00:00</span></div>
     <div class="track"><input id="time" type="range" min="0" max="10000" value="0" aria-label="Mission time"><div id="ticks"></div></div>
-    <select id="speed" aria-label="Playback speed"></select>
   </div>
   <div class="row">
+    <select id="speed" aria-label="Playback speed" title="Playback speed"></select>
     <div class="seg" id="cams" aria-label="Camera"></div>
-    <div class="seg" id="who" aria-label="Follow which vehicle"></div>
     <span class="sp"></span>
-    <label class="ck"><input type="checkbox" id="slowmo" checked> Slow motion at events</label>
-    <button id="info" aria-expanded="false">About</button>
+    <label class="ck" title="Slow the replay near separation and ignition"><input type="checkbox" id="slowmo" checked> Slow-mo at events</label>
   </div>
 </div>
 <script>
 // Show any start-up failure on the page instead of leaving a black screen
-function vtvlFail(msg) { const n = document.getElementById("nogl"); n.style.display = "grid"; n.style.zIndex = 50; n.style.background = "rgba(2,4,10,.92)";
+function vtvlFail(msg) { const ld = document.getElementById("loading"); if (ld) ld.remove(); const n = document.getElementById("nogl"); n.style.display = "grid"; n.style.zIndex = 50; n.style.background = "rgba(2,4,10,.92)";
   n.innerHTML = "<div><b>The 3D view could not start.</b><br><br>" + String(msg).replace(/</g, "&lt;") +
     "<br><br>Try Chrome or Edge with hardware acceleration on (Settings → System), then reload.</div>"; }
 addEventListener("error", e => vtvlFail(e.message || e.error));
@@ -161,11 +297,11 @@ const moonEvents = [[0, "Trans-lunar injection", num(M.facts.tli_dv_mps) + " m/s
   [M.facts.perilune_t_s, "Lunar flyby", M.facts.perilune_alt_km + " km above the Moon, unbound"],
   [M.craft[M.craft.length - 1][0], "Entry interface", num(M.facts.entry_speed_mps) + " m/s at " + M.facts.entry_fpa_deg + "°"]];
 const scenes = {
-  launch: { t0: -8, t1: L.orbit[L.orbit.length - 1][0], speeds: [0.25, 1, 4, 16, 64, 256], speed: 1, events: launchEvents,
-            cams: [["chase", "Chase"], ["side", "Side view"], ["wide", "Wide"], ["pad", "Pad & tower"], ["earth", "Orbit"]], cam: "chase",
+  launch: { t0: -8, t1: L.orbit[L.orbit.length - 1][0], speeds: [0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 100], speed: 1, events: launchEvents,
+            cams: [["chase", "Chase"], ["follow", "Rocket follow"], ["side", "Side"], ["wide", "Wide"], ["pad", "Launch pad"], ["boosterv", "Booster view"], ["shipv", "Spacecraft view"], ["earth", "Orbit view"]], cam: "chase",
             who: [["auto", "Auto"], ["ship", "Spacecraft"], ["booster", "Booster"]], follow: "auto" },
   moon: { t0: 0, t1: M.craft[M.craft.length - 1][0], speeds: [600, 3600, 21600, 86400], speed: 21600, events: moonEvents,
-          cams: [["top", "Top"], ["chase", "Chase"], ["moon", "Moon close"]], cam: "top", who: [], follow: "craft" },
+          cams: [["top", "Earth–Moon view"], ["chase", "Chase"], ["moon", "Moon close"]], cam: "top", who: [], follow: "craft" },
 };
 const C = DATA.catch || null;                 // DC1-13: the tower catch (vtvl_tower), or null
 const CT = C ? C.vehicles.booster.track[C.vehicles.booster.track.length - 1][0] : 0;   // the booster segment's length
@@ -174,16 +310,16 @@ if (C) {
     [t0 + v.events.contact, who + ": hardpoint contact", num(-v.contact.vz, 2) + " m/s down, " + num(v.contact.lateral, 2) + " m off the axis"],
     [t0 + v.events.cutoff, who + ": engine cut-off", "Both arms carry the vehicle; thrusters damp the swing"],
     [t0 + v.track[v.track.length - 1][0] - 0.5, who + ": " + v.outcome.toUpperCase(), v.cap.map((x, i) => "CAP-" + (i + 1) + (x ? " ✓" : " ✗")).join("  ")]];
-  scenes.catch = { t0: 0, t1: 2 * CT, speeds: [0.5, 1, 2, 4, 8], speed: 2,
+  scenes.catch = { t0: 0, t1: 2 * CT, speeds: [0.1, 0.25, 0.5, 1, 2, 5, 10], speed: 2,
     events: [...ev(C.vehicles.booster, 0, "Booster"), [CT, "Tower reset", "Booster lowered and released, arms opened: ready at +" + num(C.sequence.ready_again_s) + " s (skipped here)"],
              ...ev(C.vehicles.ship, CT, "Spacecraft")],
-    cams: [["side", "Side"], ["arms", "Arms close-up"], ["top", "From above"]], cam: "side", who: [], follow: "" };
+    cams: [["side", "Tower catch view"], ["arms", "Arms close-up"], ["top", "From above"]], cam: "side", who: [], follow: "" };
 }
 const EN = DATA.entry || null;                // the spacecraft's guided entry (Phase 16), or null
 if (EN) {
   const T = EN.track, at = k => T.reduce((b, r) => r[k] > b[k] ? r : b, T[0]);
   const pq = at(11), pg = at(8);
-  scenes.entry = { t0: 0, t1: T[T.length - 1][0], speeds: [1, 4, 10, 30], speed: 10,
+  scenes.entry = { t0: 0, t1: T[T.length - 1][0], speeds: [0.1, 0.25, 0.5, 1, 2, 5, 10, 30], speed: 10,
     events: [[0, "Entry interface", num(EN.speed_mps) + " m/s at " + num(EN.fpa_deg, 2) + "°, 120 km up"],
              [pq[0], "Peak heating", num(pq[11] / 1e6, 2) + " MW/m² at the nose (Sutton–Graves), " + num(pq[9], 1) + " km"],
              [pg[0], "Peak deceleration", num(pg[8], 1) + " g at " + num(pg[9], 1) + " km"],
@@ -208,11 +344,27 @@ let W, H, DPR, F, B;
 // level near the ground; the ECI z axis elsewhere, which gives exactly the previous behaviour).
 function camAxes() { const U = cam.U || [0, 0, 1]; let E1 = cross(U, [0, 0, 1]);
   E1 = len(E1) < 1e-6 ? [1, 0, 0] : unit(E1); return { U, E1, E2: cross(U, E1) }; }
+// Camera transitions: the view eases from the last rendered camera to the requested one (target, direction, log-distance),
+// so switching camera, vehicle or phase never jumps. Purely a viewing aid: nothing computed depends on it.
+let lastView = null, camAnim = null;
+const RM_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function startCamAnim(ms = 900) { if (lastView && !RM_MOTION) { camAnim = { from: lastView, t0: performance.now(), dur: ms }; animKick(); } }
+function animKick() { if (!playing && camAnim) requestAnimationFrame(() => { frame(); animKick(); }); }
+const slerp = (a, b, e) => { const c = clamp(dot3(a, b), -1, 1), th = Math.acos(c); if (th < 1e-5) return unit(add(mul(a, 1 - e), mul(b, e)));
+  const s0 = Math.sin((1 - e) * th) / Math.sin(th), s1 = Math.sin(e * th) / Math.sin(th); return unit(add(mul(a, s0), mul(b, s1))); };
 function basis() {
   const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), A = camAxes();
-  const back = add(add(mul(A.E1, cp * cy), mul(A.E2, cp * sy)), mul(A.U, sp)), fwd = mul(back, -1);
-  let right = unit(cross(fwd, A.U)); if (!isFinite(right[0])) right = A.E1;
-  return { fwd, right, up: cross(right, fwd), pos: add(cam.target, mul(back, cam.dist)) };
+  let back = add(add(mul(A.E1, cp * cy), mul(A.E2, cp * sy)), mul(A.U, sp)), target = cam.target, dist = cam.dist, upRef = A.U;
+  if (camAnim) {
+    const k = clamp((performance.now() - camAnim.t0) / camAnim.dur, 0, 1), e = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2, f = camAnim.from;
+    back = slerp(f.back, back, e); target = add(mul(f.target, 1 - e), mul(target, e));
+    dist = Math.exp(Math.log(f.dist) * (1 - e) + Math.log(dist) * e); upRef = unit(add(mul(f.upRef, 1 - e), mul(upRef, e)));
+    if (k >= 1) camAnim = null;
+  }
+  const fwd = mul(back, -1);
+  let right = unit(cross(fwd, upRef)); if (!isFinite(right[0])) right = A.E1;
+  lastView = { back, target, dist, upRef };
+  return { fwd, right, up: cross(right, fwd), pos: add(target, mul(back, dist)) };
 }
 function proj(p) { const d = sub(p, B.pos), z = dot3(d, B.fwd); if (z <= 1e-9) return null;
   return [W / 2 + F * dot3(d, B.right) / z, H / 2 - F * dot3(d, B.up) / z, z]; }
@@ -697,6 +849,14 @@ function separationPuff(p3, axis, t) {       // decorative cold-gas puff at the 
 }
 
 // ================= the scenes =================
+function brackets(p3, sizeM, color) {        // selection highlight when the vehicle is small on screen (up close it is obvious)
+  const q = proj(p3); if (!q || occluded(p3)) return; const px = F * sizeM / 1000 / q[2]; if (px > 220) return;
+  const h = Math.max(16, px * 0.6), k = Math.max(6, h * 0.35);
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.9; ctx.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = q[0] + sx * h, y = q[1] + sy * h;
+    ctx.moveTo(x, y - sy * k); ctx.lineTo(x, y); ctx.lineTo(x - sx * k, y); }
+  ctx.stroke(); ctx.restore();
+}
 function bigEnough(p, lengthM) { const q = proj(p); return q && F * lengthM / 1000 / q[2] > 12 && !occluded(p); }
 function drawLaunch() {
   const tc = Math.max(t, 0), fol = followed(tc);
@@ -704,6 +864,8 @@ function drawLaunch() {
   const mid = fol.kind === "stack" ? (BEXIT * clamp(1 - tc / 15, 0, 1) + (LS - LB) / 2) / 1000 : fol.kind === "ship" ? LS / 2000 : -LB / 2000;
   const twr = towerAt(tc);
   cam.U = S.cam === "earth" ? [0, 0, 1] : unit(S.cam === "pad" ? padAt(tc) : fol.s.p);
+  if (S.cam === "follow") { const up = unit(fol.s.p), sd = unit(cross(fol.s.u, up)); if (isFinite(sd[0]))
+    setCamDirection(add(add(mul(fol.s.u, -0.5), mul(sd, 0.8)), mul(up, 0.15))); }
   cam.target = S.cam === "earth" ? [0, 0, 0] : S.cam === "pad" ? add(mul(add(twr.p, padAt(tc)), 0.5), mul(twr.up, 0.07)) : add(fol.s.p, mul(fol.s.u, mid));
   B = basis(); drawList = [];
   drawBackground(DATA.omega_earth * tc, null);
@@ -736,6 +898,9 @@ function drawLaunch() {
     else marker(s.p, "#5fd4ff", "Spacecraft");
     separationPuff(b.p, b.u, t);
   }
+  { const f2 = followed(tc), Lh = f2.kind === "stack" ? LB + LS : f2.kind === "ship" ? LS : LB;
+    const cpos = f2.kind === "stack" ? add(f2.s.p, mul(f2.s.u, (LS - LB) / 2000)) : f2.kind === "ship" ? add(f2.s.p, mul(f2.s.u, LS / 2000)) : add(f2.s.p, mul(f2.s.u, -LB / 2000));
+    if (S.cam !== "earth" && !(f2.kind === "booster" && t > tBEnd)) brackets(cpos, Lh, "#4c8dff"); }
   drawVehicles();
 }
 function drawMoon() {
@@ -846,62 +1011,240 @@ function drawCatch() {
   drawVehicles();
 }
 
-// ================= HUD, events, loop =================
-function hud() {
-  const tc = Math.max(t, 0); let html;
+// ================= mission phases (navigation) =================
+// Seven stages over the four computed scenes. The status dot says what the data is, never more:
+//   sim  = simulated in this mission's run;  fail = simulated, and the mission fails here;
+//   sep  = simulated, but from its own separate or prescribed start (not a continuation of the run before it).
+const PHASES = [
+  { id: "launch", n: 1, name: "Launch & separation", short: "Launch", scene: "launch", t: () => -8, follow: "auto", st: "sim",
+    tip: "Simulated: ascent, staging and spacecraft ignition (C++ ascent program)." },
+  { id: "recovery", n: 2, name: "Booster recovery", short: "Booster return", scene: "launch", t: () => tSep, follow: "booster", st: "fail",
+    tip: () => "Simulated, and the return fails: " + L.facts.recovery_outcome + " (the booster does not reach the tower's approach gate)." },
+  { id: "orbit", n: 3, name: "Earth orbit", short: "Orbit", scene: "launch", t: () => tSeco, follow: "ship", st: "sim",
+    tip: () => "Simulated: orbit insertion and the J2 coast (" + L.facts.insertion + ")." },
+  { id: "moon", n: 4, name: "To the Moon", short: "To the Moon", scene: "moon", t: () => 0, st: "sep",
+    tip: "Simulated from its own 200 km parking orbit and date (the free-return design), not continued from the launch." },
+  { id: "return", n: 5, name: "Return journey", short: "Return", scene: "moon", t: () => M.facts.perilune_t_s, st: "sep",
+    tip: "The same free-return run after the lunar flyby, back to the entry interface." },
+  { id: "entry", n: 6, name: "Atmospheric entry", short: "Entry", scene: "entry", t: () => 0, st: "sep", need: () => !!EN,
+    tip: "Simulated guided entry at the free return's entry speed and angle, from its own entry point." },
+  { id: "catch", n: 7, name: "Tower catch", short: "Tower catch", scene: "catch", t: () => 0, st: "sep", need: () => !!C,
+    tip: "Simulated catches of both vehicles from prescribed approach states (DC-1); no flown return reaches the gate yet." },
+];
+function currentPhase() {
+  if (key === "launch") return S.follow === "booster" && t >= tSep ? "recovery" : t >= tSeco ? "orbit" : "launch";
+  if (key === "moon") return t >= M.facts.perilune_t_s ? "return" : "moon";
+  return key;
+}
+function renderPhases() {
+  $("phases").innerHTML = PHASES.map((p, i) => {
+    const ok = !p.need || p.need(), tip = typeof p.tip === "function" ? p.tip() : p.tip;
+    const label = { sim: "simulated", fail: "simulated: fails", sep: "separate start" }[p.st];
+    return (i ? '<i class="sep2" aria-hidden="true"></i>' : "") +
+      `<button data-p="${p.id}" ${ok ? "" : "disabled"} title="${(p.name + ": " + (ok ? tip : "Not in this build.")).replace(/"/g, "&quot;")}" aria-label="${p.n}. ${p.name} (${ok ? label : "not available"})">` +
+      `<span class="dot ${ok ? p.st : ""}"></span><span class="n">0${p.n}</span><span class="lab">${p.short}</span></button>`;
+  }).join("");
+  $("phases").querySelectorAll("button").forEach(b => b.onclick = () => goPhase(b.dataset.p));
+}
+function goPhase(id) {
+  const p = PHASES.find(x => x.id === id); if (!p || (p.need && !p.need())) return;
+  if (key !== p.scene) setScene(p.scene); else startCamAnim();
+  if (p.follow) { S.follow = p.follow; $("who").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.w === p.follow)); }
+  t = p.t(); shownEvent = 99; initialCamera(); frame();
+}
+function markPhase() {
+  const cur = currentPhase();
+  $("phases").querySelectorAll("button").forEach(b => b.setAttribute("aria-current", b.dataset.p === cur ? "step" : "false"));
+  const ts = key === "catch" ? catchAt(t).ts : t;
+  $("mclock").textContent = "T" + fmtT(ts).replace("-", "−");
+  $("mscene").textContent = PHASES.find(p => p.id === cur).name + (key === "catch" ? " · " + catchAt(t).v.name.split(" ")[0] : "");
+}
+
+// ================= broadcast strip =================
+// Gauges and the event arc show only computed values (each gauge says what it measures). No engine-by-engine display:
+// the model has a throttle, not individual engines.
+function gauge(x, label, value, unit, frac, stage) {
+  const r = 46, a0 = 0.75 * Math.PI, sweep = 1.5 * Math.PI, f = clamp(isFinite(frac) ? frac : 0, 0, 1);
+  const pt = a => [x + r * Math.cos(a), 118 + r * Math.sin(a)], [x0, y0] = pt(a0), [x1, y1] = pt(a0 + sweep), [xf, yf] = pt(a0 + sweep * f);
+  return `<path d="M${x0} ${y0} A${r} ${r} 0 1 1 ${x1} ${y1}" stroke="rgba(255,255,255,.16)" stroke-width="3" fill="none"/>` +
+    (f > 0.002 ? `<path d="M${x0} ${y0} A${r} ${r} 0 ${sweep * f > Math.PI ? 1 : 0} 1 ${xf} ${yf}" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/>` : "") +
+    `<text x="${x}" y="103" text-anchor="middle" class="gl">${label}</text>` +
+    `<text x="${x}" y="127" text-anchor="middle" class="gv">${value}</text>` +
+    `<text x="${x}" y="141" text-anchor="middle" class="gu">${unit}</text>` + (stage ? `<text x="${x}" y="182" text-anchor="middle" class="stage">${stage}</text>` : "");
+}
+function stripValues() {
+  const kmh = v => num(len(v) * 3600), tc = Math.max(t, 0);
   if (key === "launch") {
-    const fol = followed(tc), s = fol.s, alt = geoAlt(s.p), T = fol.kind !== "booster" && tc <= tSeco ? tel(tc) : null;
-    const thr = t < 0 ? 0 : (fol.kind === "booster" ? s.thr : (T ? T[6] * (fol.kind === "ship" && tc < tIgn ? 0 : 1) : 0));
-    const rows = [["Altitude", num(alt, alt < 100 ? 2 : 1) + " km"], ["Speed (inertial)", num(len(s.v) * 1000) + " m/s"]];
-    if (T && t < 0) rows.push(["Status", "on the pad, engines off"], ["Mass", num(T[5] / 1000, 1) + " t"]);
-    else if (T) rows.push(["Air speed", num(T[4]) + " m/s"], ["Mach", num(T[9], 2)], ["Dynamic pressure", num(T[8] / 1000, 1) + " kPa"], ["Acceleration", num(T[7], 2) + " g"], ["Mass", num(T[5] / 1000, 1) + " t"]);
-    if (fol.kind === "booster") rows.push(["Phase", tc < burnStart ? "flip" : tc < coastStart ? "boostback burn" : tc < tBEnd ? "falling (no propellant)" : "impact"]);
-    if (fol.kind === "ship" && tc < tIgn && tc >= tSep) rows.push(["Clearance to booster", num(len(sub(shipAt(tc).p, boosterAt(tc).p)) * 1000, 2) + " m"]);
+    const pre = t < tSep, b = pre ? stackAt(tc) : boosterAt(t), sp = pre ? stackAt(tc) : shipAt(t), lost = !pre && t >= tBEnd;
+    const thr1 = t < 0 ? 0 : lost ? 0 : b.thr;
+    return { title: "TWO-STAGE ASCENT", left: [["THROTTLE", lost ? "—" : num(thr1 * 100), lost ? "LOST" : "%", thr1, pre ? "STACK" : "STAGE 1"],
+      ["ALTITUDE", lost ? "—" : num(Math.max(geoAlt(b.p), 0), 1), "KM", geoAlt(b.p) / 250]],
+      right: [["SPEED", kmh(sp.v), "KM/H · INERTIAL", len(sp.v) * 3600 / 30000, pre ? "STAGE 2 · ATTACHED" : "STAGE 2"], ["ALTITUDE", num(Math.max(geoAlt(sp.p), 0), 1), "KM", geoAlt(sp.p) / 250]] };
+  }
+  if (key === "moon") {
+    const c = sample(M.craft, t), mo = sample(M.moon, t), de = geoAlt(c.p), dm = len(sub(c.p, mo.p)) - RM;
+    return { title: "FREE RETURN · EARTH–MOON", left: [["FROM EARTH", num(de / 1000, 1), "×1000 KM", de / 400000, "SPACECRAFT"]],
+      right: [["SPEED", kmh(c.v), "KM/H · EARTH", len(c.v) * 3600 / 40000, ""], ["FROM MOON", num(dm / 1000, 1), "×1000 KM", 1 - dm / 400000]] };
+  }
+  if (key === "entry") {
+    const r = entryAt(t);
+    return { title: "GUIDED ATMOSPHERIC ENTRY", left: [["HEAT FLUX", num(r[11] / 1e6, 2), "MW/M²", r[11] / EN.peak_heat_flux, "SPACECRAFT"], ["DECEL", num(r[8], 1), "G", r[8] / 10]],
+      right: [["SPEED", num(r[10] * 3.6), "KM/H · AIR", r[10] * 3.6 / 40000, ""], ["ALTITUDE", num(r[9], 1), "KM", r[9] / 120]] };
+  }
+  const c = catchAt(t), v = c.v, r = c.r, q = r.slice(4, 8), Hc = C.tower.carriage_height_m;
+  const pin = add([r[1], r[2], r[3]], qrot(q, [v.hardpoints[0].station_m - v.x_cg_m, 0, 0])), seat = Hc + C.tower.arms[0].radius + v.hardpoints[0].radius_m;
+  const k = Math.max(0, find(v.track, c.ts)[0]), r0 = v.track[Math.max(0, k - 1)], r1 = v.track[Math.min(v.track.length - 1, k + 1)];
+  const vz = r1[0] > r0[0] ? (r1[3] - r0[3]) / (r1[0] - r0[0]) : 0, thr = r[12] / v.max_thrust_n;
+  return { title: "TOWER CATCH · " + v.name.split(" ")[0], left: [["THROTTLE", num(thr * 100), "%", thr, c.who === "booster" ? "BOOSTER" : "SPACECRAFT"], ["PIN HEIGHT", num(pin[2] - seat, 1), "M", (pin[2] - seat) / 100]],
+    right: [["DESCENT", num(-vz, 2), "M/S", Math.abs(vz) / 12, "TOWER"], ["ARM ANGLE", num(r[8] * 180 / Math.PI, 1), "DEG", (r[8] * 180 / Math.PI + 20) / 30]] };
+}
+function strip() {
+  const narrow = innerWidth < 900, W0 = narrow ? 800 : 1600, cx0 = W0 / 2, sv = stripValues(), ev = S.events, span = S.t1 - S.t0;
+  $("stripsvg").setAttribute("viewBox", `0 0 ${W0} 190`);
+  if (narrow) { sv.left = sv.left.slice(0, 1); sv.right = sv.right.slice(-1); }
+  const P0 = narrow ? [175, 156] : [420, 156], P1 = [cx0, -44], P2 = narrow ? [625, 156] : [1180, 156];   // the event arc, above the clock
+  const bz = f => [(1 - f) ** 2 * P0[0] + 2 * (1 - f) * f * P1[0] + f * f * P2[0], (1 - f) ** 2 * P0[1] + 2 * (1 - f) * f * P1[1] + f * f * P2[1]];
+  // Events evenly spaced along the arc (as broadcast arcs do); between two knots the time is linear. The slider stays linear.
+  const knots = [S.t0, ...ev.map(e => e[0]).filter(x => x > S.t0 && x < S.t1), S.t1].sort((a, b) => a - b).filter((x, i, a) => !i || x > a[i - 1] + 1e-6);
+  const fr = x => { if (x <= knots[0]) return 0; if (x >= knots[knots.length - 1]) return 1;
+    let i = 0; while (x > knots[i + 1]) i++; return (i + (x - knots[i]) / (knots[i + 1] - knots[i])) / (knots.length - 1); }, fn = fr(t);
+  let o = `<path d="M${P0} Q${P1} ${P2}" stroke="rgba(255,255,255,.22)" stroke-width="1.5" fill="none"/>`;
+  const pts = Array.from({ length: 41 }, (_, i) => bz(fn * i / 40));
+  o += `<polyline points="${pts.map(p => p.join(",")).join(" ")}" stroke="#fff" stroke-width="2" fill="none"/>`;
+  let lastX = -1e9, flip = false;
+  ev.forEach((e, i) => { const [x, y] = bz(fr(e[0])), past = e[0] <= t;
+    o += `<g class="node" data-t="${e[0]}"><title>${e[1]} (T${fmtT(e[0])})</title><circle cx="${x}" cy="${y}" r="9" fill="transparent"/>` +
+      `<circle cx="${x}" cy="${y}" r="4.2" fill="${past ? "#fff" : "#05070b"}" stroke="${past ? "#fff" : "rgba(255,255,255,.55)"}" stroke-width="1.5"/></g>`;
+    if (x - lastX > (narrow ? 90 : 64)) { flip = !flip; lastX = x;
+      const lbl = e[1].replace(/^(Booster|Spacecraft): /, "").split(/ and |[:(,]/)[0].trim().toUpperCase().slice(0, 18);
+      o += `<text x="${x}" y="${flip ? y - 12 : y + 18}" text-anchor="middle" class="lab" fill-opacity="${past ? 1 : .5}" style="fill:${past ? "#fff" : "#a9b1bd"}">${lbl}</text>`; } });
+  const [cx, cy] = bz(fn);
+  o += `<circle cx="${cx}" cy="${cy}" r="6" fill="none" stroke="#fff" stroke-width="1.5"/><circle cx="${cx}" cy="${cy}" r="2.5" fill="#fff"/>`;
+  const ts = key === "catch" ? catchAt(t).ts : t, ft = fmtT(ts);
+  o += `<text x="${cx0}" y="150" text-anchor="middle"><tspan class="tp">${ft[0] === "-" ? "T−" : "T+"}</tspan><tspan class="clk" dx="6">${ft.slice(1)}</tspan></text>`;
+  o += `<text x="${cx0}" y="172" text-anchor="middle" class="lab" style="fill:#cfd5de">${sv.title}</text>`;
+  sv.left.forEach((g, i) => o += gauge((narrow ? 70 : 95) + i * 125, ...g));
+  sv.right.forEach((g, i) => o += gauge(W0 - (narrow ? 70 : 95) - (sv.right.length - 1 - i) * 125, ...g));
+  $("stripsvg").innerHTML = o;
+  $("stripsvg").querySelectorAll(".node").forEach(n => n.onclick = () => { t = +n.dataset.t; shownEvent = 99; frame(); });
+}
+
+// ================= event log (from the scene's computed events only) =================
+function renderLog() {
+  $("logsrc").textContent = { launch: "ascent · recovery", moon: "free return", entry: "guided entry", catch: "vtvl_tower" }[key];
+  if (!S.events.length) { $("logl").innerHTML = '<li class="past">No events computed for this scene.</li>'; return; }
+  $("logl").innerHTML = S.events.map((e, i) => `<li data-i="${i}" data-t="${e[0]}" title="Go to this event"><b>T${fmtT(key === "catch" && e[0] >= CT ? e[0] - CT : e[0])}</b>` +
+    `<b>${e[1].toUpperCase()}</b><small>${e[2]}</small></li>`).join("");
+  $("logl").querySelectorAll("li").forEach(li => li.onclick = () => seek(+li.dataset.t));
+}
+function markLog() {
+  let cur = -1; S.events.forEach((e, i) => { if (t >= e[0]) cur = i; });
+  $("logl").querySelectorAll("li").forEach((li, i) => li.className = i === cur ? "now" : i < cur ? "past" : "");
+}
+
+// ================= HUD, events, loop =================
+// ---------- telemetry: every value tagged with where it comes from ----------
+//   SIM     = a simulation output (state or logged quantity) for this time;
+//   DERIVED = computed on this page from simulation states (stated how, in the tooltip);
+//   N/A     = not computed by the model, or not carried into this page's data.
+const TAGS = { SIM: "Simulation output", DERIVED: "Computed here from simulation states", "N/A": "Not computed by this model (or not in this page's data)" };
+function trow(label, value, tag, tip) { return `<span title="${(tip || "").replace(/"/g, "&quot;")}">${label}</span><b>${tag === "N/A" ? "—" : value}</b><i class="tag t-${tag.replace("/", "")}" title="${TAGS[tag]}">${tag}</i>`; }
+function tgroup(name, rows) { return `<div class="tg"><div class="cap">${name}</div><div class="m3">${rows.join("")}</div></div>`; }
+function groundRel(p, v) {     // ground-relative velocity (ECI axes) of a state p [km], v [km/s]: v - omega x r; vertical/horizontal split
+  const w = DATA.omega_earth, vr = sub(v, [-w * p[1], w * p[0], 0]), up = unit(p), vu = dot3(vr, up), vh = len(sub(vr, mul(up, vu)));
+  return { speed: len(vr) * 1000, up: vu * 1000, h: vh * 1000, fpa: Math.atan2(vu, vh) * 180 / Math.PI };
+}
+const ms = x => num(x, Math.abs(x) < 100 ? 1 : 0) + " m/s";
+function hud() {
+  const tc = Math.max(t, 0); let head, groups = [], lights, note = "";
+  if (key === "launch") {
+    const fol = followed(tc), s = fol.s, held = t < 0, T = !held && fol.kind !== "booster" && tc <= tSeco ? tel(tc) : null, g = groundRel(s.p, s.v);
+    const boosterLost = fol.kind === "booster" && tc >= tBEnd, pre = t < tSep;
+    const thr = t < 0 ? 0 : fol.kind === "booster" ? (boosterLost ? 0 : s.thr) : (T ? T[6] * (fol.kind === "ship" && tc < tIgn ? 0 : 1) : 0);
+    const phase = fol.kind === "booster" ? (tc < burnStart ? "flip" : tc < coastStart ? "boostback burn" : tc < tBEnd ? "falling, no propellant" : "impact") :
+      t < 0 ? "on the pad" : T ? T[1] : "orbit coast";
+    head = `${fol.name}<small>${pre ? "Booster + spacecraft, attached" : fol.kind === "booster" ? "Stage 1, separated" : "Stage 2, separated"}</small>`;
+    groups.push(tgroup("Flight", [
+      trow("Altitude", num(Math.max(T ? T[2] / 1000 : geoAlt(s.p), 0), 2) + " km", T ? "SIM" : "DERIVED", T ? "Geodetic altitude, ascent log" : "Geodetic altitude of the simulated position"),
+      trow("Speed · inertial", ms(len(s.v) * 1000), "SIM", "Earth-centred inertial frame: includes the Earth's rotation"),
+      trow("Speed · ground", ms(g.speed), "DERIVED", "v − ω×r: the speed relative to the rotating Earth"),
+      trow("Vertical speed", ms(g.up), "DERIVED", "Ground-relative velocity along the local vertical"),
+      trow("Horizontal speed", ms(g.h), "DERIVED", "Ground-relative velocity along the ground"),
+      trow("Flight-path angle", num(g.fpa, 1) + "°", "DERIVED", "Ground-relative, above the local horizon"),
+      trow("Air speed", T ? ms(T[4]) : "", T ? "SIM" : "N/A"), trow("Mach", T ? num(T[9], 2) : "", T ? "SIM" : "N/A"),
+      trow("Dynamic pressure", T ? num(T[8] / 1000, 1) + " kPa" : "", T ? "SIM" : "N/A"),
+      trow("Acceleration", T ? num(T[7], 2) + " g" : "", T ? "SIM" : "N/A")]));
+    groups.push(tgroup("Propulsion", [
+      trow("Engine", held ? "off" : thr > 0.001 ? "burning" : boosterLost ? "lost" : "off", held ? "N/A" : "SIM"),
+      trow("Throttle", num(thr * 100) + " %", held ? "N/A" : "SIM"),
+      trow("Mass", T || held ? num((T ? T[5] : tel(0)[5]) / 1000, 1) + " t" : "", T || held ? "SIM" : "N/A", held ? "The liftoff mass (the run starts at T+0)" : ""),
+      trow("Thrust", "", "N/A"), trow("Propellant left", "", "N/A"), trow("Specific impulse", "", "N/A")]));
+    groups.push(tgroup("Status", [
+      trow("Phase", phase, held ? "N/A" : "SIM"), trow("Stages", pre ? "attached" : "separated at T+" + num(tSep, 1) + " s", "SIM"),
+      trow("Booster return", fol.kind === "booster" || !pre ? L.facts.recovery_outcome : "—", fol.kind === "booster" || !pre ? "SIM" : "N/A")]));
+    if (held) note = "Before T+0 the stack is only shown waiting on the pad: the simulation starts at T+0 with the engines lit, so nothing before it is computed. ";
+    if (t < tSep && g.speed < 5) note += `Inertial ${num(len(s.v) * 1000)} m/s on the pad is the Earth's rotation: ωR cos φ = ${num(DATA.omega_earth * EA * 1000 * Math.cos(Math.asin(DATA.pad0_km[2] / len(DATA.pad0_km))))} m/s at this latitude. Relative to the ground it is at rest.`;
     const st = k => { if (k === "stack") return t < tSep ? (t >= 0 ? "burn" : "on") : "";
       if (k === "ship") return tc < tSep ? "" : tc >= tIgn && tc < tSeco ? "burn" : "on";
       return tc < tSep ? "" : tc >= tBEnd ? "lost" : tc >= burnStart && tc < coastStart ? "burn" : "on"; };
-    html = `<div class="clock">T${fmtT(t)}</div><div class="who">${fol.name}</div>
-      <div class="m">${rows.map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join("")}</div>
-      <div class="lbl"><span>Engine throttle</span><span>${num(thr * 100)} %</span></div><div class="bar"><i style="width:${clamp(thr, 0, 1) * 100}%"></i></div>
-      <div class="lights"><em class="${st("stack")}">STACK</em><em class="${st("ship")}">SPACECRAFT</em><em class="${st("booster")}">BOOSTER</em></div>`;
+    lights = `<em class="${st("stack")}">STACK</em><em class="${st("ship")}">SPACECRAFT</em><em class="${st("booster")}">BOOSTER</em>`;
   } else if (key === "entry") {
-    const r = entryAt(t), I = clamp(r[11] / EN.peak_heat_flux, 0, 1);
-    html = `<div class="clock">T${fmtT(t)}</div><div class="who">VTVL-S1 spacecraft: guided entry</div>
-      <div class="m"><span>Altitude</span><b>${num(r[9], 1)} km</b><span>Speed (air)</span><b>${num(r[10])} m/s</b>
-      <span>Deceleration</span><b>${num(r[8], 2)} g</b><span>Heat flux (nose)</span><b>${num(r[11] / 1e6, 2)} MW/m²</b>
-      <span>Bank angle</span><b>${num(r[7] * 180 / Math.PI, 0)}°</b><span>Peak so far</span><b>${num(Math.max(...EN.track.filter(x => x[0] <= t).map(x => x[8])), 1)} g</b></div>
-      <div class="lbl"><span>Heating (of the peak)</span><span>${num(I * 100)} %</span></div><div class="bar"><i style="width:${I * 100}%"></i></div>
-      <div class="lights"><em class="${I > 0.1 ? "burn" : ""}">PLASMA</em><em class="${r[8] > 1 ? "on" : ""}">AERO LOAD</em><em class="${t >= S.t1 - 1 ? "on" : ""}">25 KM</em></div>`;
+    const r = entryAt(t), p = [r[1], r[2], r[3]], v = [r[4], r[5], r[6]], g = groundRel(p, v), I = clamp(r[11] / EN.peak_heat_flux, 0, 1);
+    head = `VTVL-S1 spacecraft<small>Guided entry, unpowered</small>`;
+    groups.push(tgroup("Flight", [
+      trow("Altitude", num(r[9], 1) + " km", "SIM"), trow("Speed · air", ms(r[10]), "SIM"), trow("Speed · inertial", ms(len(v) * 1000), "SIM"),
+      trow("Vertical speed", ms(g.up), "DERIVED", "Ground-relative, along the local vertical"),
+      trow("Flight-path angle", num(g.fpa, 2) + "°", "DERIVED", "Ground-relative, above the local horizon"),
+      trow("Deceleration", num(r[8], 2) + " g", "SIM"), trow("Distance to target", "", "N/A")]));
+    groups.push(tgroup("Heating & guidance", [
+      trow("Nose heat flux", num(r[11] / 1e6, 2) + " MW/m²", "SIM", "Sutton–Graves indicator at a 1 m nose radius"),
+      trow("Heat load", num(EN.heat_load / 1e6) + " MJ/m² in all", "SIM", "Whole entry (the per-moment value is not logged)"),
+      trow("Bank angle", num(r[7] * 180 / Math.PI, 0) + "°", "SIM"), trow("Bank reversals", EN.reversals + " in all", "SIM"),
+      trow("Mass", "", "N/A"), trow("Engine", "off · unpowered", "SIM")]));
+    lights = `<em class="${I > 0.1 ? "burn" : ""}">PLASMA</em><em class="${r[8] > 1 ? "on" : ""}">AERO LOAD</em><em class="${t >= S.t1 - 1 ? "on" : ""}">25 KM</em>`;
   } else if (key === "catch") {
     const c = catchAt(t), v = c.v, r = c.r, e = v.events, q = r.slice(4, 8), Hc = C.tower.carriage_height_m;
     const pin = add([r[1], r[2], r[3]], qrot(q, [v.hardpoints[0].station_m - v.x_cg_m, 0, 0])), seat = Hc + C.tower.arms[0].radius + v.hardpoints[0].radius_m;
     const ax = qrot(q, [1, 0, 0]), tilt = Math.acos(clamp(ax[2], -1, 1)) * 180 / Math.PI;
     const k = Math.max(0, find(v.track, c.ts)[0]), r0 = v.track[Math.max(0, k - 1)], r1 = v.track[Math.min(v.track.length - 1, k + 1)];
     const vz = r1[0] > r0[0] ? (r1[3] - r0[3]) / (r1[0] - r0[0]) : 0;
-    const armsState = c.ts < e.arms ? "" : c.ts < e.closed ? "burn" : "on";
-    html = `<div class="clock">T${fmtT(c.ts)}</div><div class="who">${v.name}: tower catch</div>
-      <div class="m"><span>Pins above the seat</span><b>${num(pin[2] - seat, 2)} m</b><span>Off the catch axis</span><b>${num(Math.hypot(pin[0] - C.tower.catch_x_m, pin[1]), 2)} m</b>
-      <span>Vertical speed</span><b>${num(vz, 2)} m/s</b><span>Tilt</span><b>${num(tilt, 2)}°</b>
-      <span>Arm angles</span><b>${num(r[8] * 180 / Math.PI, 1)}° / ${num(r[10] * 180 / Math.PI, 1)}°</b><span>Shock absorbers</span><b>${num(-r[9], 2)} / ${num(-r[11], 2)} m</b>
-      <span>Result</span><b>${v.outcome}</b></div>
-      <div class="lbl"><span>Engine thrust</span><span>${num(r[12] / v.max_thrust_n * 100)} %</span></div><div class="bar"><i style="width:${clamp(r[12] / v.max_thrust_n, 0, 1) * 100}%"></i></div>
-      <div class="lights"><em class="${armsState}">ARMS</em><em class="${c.ts >= e.contact ? "on" : ""}">CONTACT</em><em class="${c.ts >= e.cutoff ? "on" : ""}">ENGINE CUT</em></div>`;
+    head = `${v.name}<small>Tower catch from a prescribed gate state</small>`;
+    groups.push(tgroup("Approach", [
+      trow("Pins above the seat", num(pin[2] - seat, 2) + " m", "DERIVED", "From the simulated position and attitude and the hardpoint geometry"),
+      trow("Off the catch axis", num(Math.hypot(pin[0] - C.tower.catch_x_m, pin[1]), 2) + " m", "DERIVED"),
+      trow("Vertical speed", ms(vz), "DERIVED", "Centre of mass, differenced over 0.1 s trace rows"),
+      trow("Tilt", num(tilt, 2) + "°", "DERIVED", "From the simulated attitude")]));
+    groups.push(tgroup("Propulsion", [trow("Thrust", num(r[12] / 1000) + " kN", "SIM"), trow("Throttle", num(r[12] / v.max_thrust_n * 100) + " %", "SIM"),
+      trow("Propellant left", "", "N/A")]));
+    groups.push(tgroup("Tower", [trow("Arm angles", num(r[8] * 180 / Math.PI, 1) + "° / " + num(r[10] * 180 / Math.PI, 1) + "°", "SIM"),
+      trow("Shock absorbers", [r[9], r[11]].map(z => num(Math.abs(z) < 0.005 ? 0 : -z, 2)).join(" / ") + " m", "SIM", "Compression of each arm's shock absorber"),
+      trow("Result", v.outcome + " · CAP " + v.cap.filter(Boolean).length + "/8", "SIM")]));
+    lights = `<em class="${c.ts < e.arms ? "" : c.ts < e.closed ? "burn" : "on"}">ARMS</em><em class="${c.ts >= e.contact ? "on" : ""}">CONTACT</em><em class="${c.ts >= e.cutoff ? "on" : ""}">ENGINE CUT</em>`;
   } else {
     const c = sample(M.craft, t), mo = sample(M.moon, t), alt = geoAlt(c.p), dm = len(sub(c.p, mo.p)) - RM;
-    html = `<div class="clock">T${fmtT(t)}</div><div class="who">Spacecraft (free return)</div>
-      <div class="m"><span>From Earth's surface</span><b>${num(alt)} km</b><span>From the Moon's surface</span><b>${num(dm)} km</b>
-      <span>Speed (Earth)</span><b>${num(len(c.v) * 1000)} m/s</b><span>Speed (Moon)</span><b>${num(len(sub(c.v, mo.v)) * 1000)} m/s</b></div>
-      <div class="lights"><em class="on">COAST</em><em class="${dm < 20000 ? "burn" : ""}">LUNAR FLYBY</em></div>`;
+    const rr = dot3(c.v, unit(c.p)) * 1000, out = t < M.facts.perilune_t_s;
+    head = `VTVL-S1 spacecraft<small>Free return, from its own parking orbit</small>`;
+    groups.push(tgroup("Flight", [
+      trow("From Earth's surface", num(alt) + " km", "DERIVED", "|r| minus the Earth's radius at that latitude"),
+      trow("From the Moon's surface", num(dm) + " km", "DERIVED", "Distance to the simulated Moon minus its radius"),
+      trow("Speed · Earth inertial", ms(len(c.v) * 1000), "SIM"), trow("Speed · Moon-relative", ms(len(sub(c.v, mo.v)) * 1000), "DERIVED"),
+      trow("Radial speed", ms(rr), "DERIVED", "Away from the Earth (+) or toward it (−)")]));
+    groups.push(tgroup("Status", [trow("Leg", out ? "outbound" : "inbound", "DERIVED", "Before or after the lunar flyby time"),
+      trow("Engine", "off · coast", "SIM", "The free return is a coast after an impulsive TLI"), trow("Mass", "", "N/A"), trow("Propellant left", "", "N/A")]));
+    lights = `<em class="on">COAST</em><em class="${dm < 20000 ? "burn" : ""}">LUNAR FLYBY</em>`;
   }
-  $("hud").innerHTML = html;
+  $("hud").innerHTML = `<div class="who">${head}</div>${groups.join("")}${note ? `<div class="note">${note}</div>` : ""}` +
+    `<div class="lights">${lights}</div><div class="legend"><i class="tag t-SIM">SIM</i> simulation output <i class="tag t-DERIVED">DERIVED</i> from sim states <i class="tag t-NA">N/A</i> not computed</div>` +
+    (key === "launch" ? `<div class="legend">Guidance flies on true states (no navigation filter in these analyses).</div>` : "");
   $("time").value = Math.round((t - S.t0) / (S.t1 - S.t0) * 10000);
+  $("tnow").textContent = "T" + fmtT(key === "catch" ? catchAt(t).ts : t).replace("-", "−"); markLog();
   let idx = -1; S.events.forEach((e, i) => { if (t >= e[0]) idx = i; });
   if (idx !== shownEvent && idx >= 0 && t - S.events[idx][0] < Math.max(4, S.speed * 4)) toast(S.events[idx][1], S.events[idx][2]);
   shownEvent = idx;
 }
 let toastTimer;
-function toast(a, b) { const el = $("toast"); el.innerHTML = a + `<small>${b}</small>`; el.style.opacity = 1; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.style.opacity = 0, 3200); }
-function frame() { if (key === "launch") drawLaunch(); else if (key === "catch") drawCatch(); else if (key === "entry") drawEntry(); else drawMoon(); hud(); }
+function toast(a, b) { const el = $("toast"); el.innerHTML = a + `<small>${b}</small>`; el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 3200); }
+function frame() { markPhase(); if (key === "launch") drawLaunch(); else if (key === "catch") drawCatch(); else if (key === "entry") drawEntry(); else drawMoon(); hud(); strip(); }
 function cameraEase() {
   const fol = followed(Math.max(t, 0)), alt = geoAlt(fol.s.p);
   const want = S.cam === "wide" ? clamp(8 + alt * 6, 8, 3500) : S.cam === "side" ? 0.42 : (t > tSep + 6 && t < tSep + 60 ? 0.45 : 0.24);
@@ -911,10 +1254,10 @@ function loop(now) {
   if (!playing) return; let rate = S.speed;
   if ($("slowmo").checked && key === "launch") for (const e of [tSep, tIgn]) if (Math.abs(t - e) < 4) rate = Math.min(rate, 0.35);
   t = Math.min(S.t1, t + (now - lastNow) / 1000 * rate); lastNow = now;
-  if (key === "launch" && S.cam !== "earth" && S.cam !== "pad") cameraEase();
+  if (key === "launch" && S.cam !== "earth" && S.cam !== "pad" && S.cam !== "follow") cameraEase();
   frame(); if (t >= S.t1) { setPlay(false); return; } requestAnimationFrame(loop);
 }
-function setPlay(v) { playing = v; $("play").textContent = v ? "❚❚" : "▶"; $("play").setAttribute("aria-label", v ? "Pause" : "Play");
+function setPlay(v) { playing = v; if (!v) document.body.classList.remove("idle"); else if (typeof wake === "function") wake(); $("play").textContent = v ? "❚❚" : "▶"; $("play").setAttribute("aria-label", v ? "Pause" : "Play");
   if (v) { if (t >= S.t1) t = S.t0; lastNow = performance.now(); requestAnimationFrame(loop); } }
 function initialCamera() {
   if (key === "entry") { const e = entryPose(entryAt(t)); cam.U = unit(e.p);
@@ -929,20 +1272,30 @@ function initialCamera() {
     else { setCamDirection(add(add(mul(tw.z, -1), mul(tw.x, -0.25)), mul(tw.up, 0.12))); cam.dist = 0.24; } }
   else if (key === "launch" && S.cam === "pad") { const tw = towerAt(Math.max(t, 0)); setCamDirection(add(mul(tw.z, -1), mul(tw.up, 0.22))); cam.dist = 1.25; }
   else if (key === "launch") { const up = unit(DATA.pad0_km), s = sample(L.stack, 40), side = unit(cross(up, unit(s.v)));
-    setCamDirection(add(side, mul(up, 0.12))); cam.dist = S.cam === "earth" ? 4.2 * RE : S.cam === "wide" ? 40 : S.cam === "side" ? 0.42 : 0.24; }
+    setCamDirection(add(side, mul(up, 0.12))); cam.dist = S.cam === "earth" ? 4.2 * RE : S.cam === "wide" ? 40 : S.cam === "side" ? 0.42 : S.cam === "follow" ? 0.11 : 0.24; }
   else { const a = M.craft[0], b = M.craft[Math.floor(M.craft.length / 3)], n = unit(cross(a.slice(1, 4), b.slice(1, 4)));
     if (S.cam === "top") { setCamDirection(n); cam.dist = 8.5e5; } else if (S.cam === "moon") { setCamDirection(add(n, [0.3, 0.2, 0])); cam.dist = 3.2e4; }
     else { setCamDirection(add(n, [0.4, 0.4, 0.2])); cam.dist = 0.25; } }
 }
+function setFollow(w) { startCamAnim(); S.follow = w; $("who").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.w === w)); frame(); }
+function setCam(c) {                 // "boosterv"/"shipv" are presets: follow that vehicle with the chase camera
+  startCamAnim();
+  if (c === "boosterv" || c === "shipv") { if (t < tSep) t = tSep + 1; S.follow = c === "boosterv" ? "booster" : "ship"; c = "chase";
+    $("who").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.w === S.follow)); }
+  S.cam = c; $("cams").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.c === c)); initialCamera(); frame();
+}
 function setScene(k) {
   key = k; S = scenes[k]; t = S.t0; shownEvent = -1; setPlay(false);
-  $("tab-launch").setAttribute("aria-selected", k === "launch"); $("tab-moon").setAttribute("aria-selected", k === "moon"); $("tab-catch").setAttribute("aria-selected", k === "catch"); $("tab-entry").setAttribute("aria-selected", k === "entry");
   $("speed").innerHTML = S.speeds.map(v => `<option value="${v}" ${v === S.speed ? "selected" : ""}>${v >= 3600 ? v / 3600 + " h" : v >= 60 ? v / 60 + " min" : v + "×"} per s</option>`).join("");
   $("cams").innerHTML = S.cams.map(([id, n]) => `<button data-c="${id}" aria-pressed="${id === S.cam}">${n}</button>`).join("");
+  document.body.classList.toggle("no-who", !S.who.length);
   $("who").innerHTML = S.who.map(([id, n]) => `<button data-w="${id}" aria-pressed="${id === S.follow}">${n}</button>`).join("");
-  $("cams").querySelectorAll("button").forEach(b => b.onclick = () => { S.cam = b.dataset.c; $("cams").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); initialCamera(); frame(); });
-  $("who").querySelectorAll("button").forEach(b => b.onclick = () => { S.follow = b.dataset.w; $("who").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); frame(); });
-  $("ticks").innerHTML = S.events.map(e => `<i style="left:calc(${(e[0] - S.t0) / (S.t1 - S.t0) * 100}% - 1px)" title="${e[1]}"></i>`).join("");
+  $("cams").querySelectorAll("button").forEach(b => b.onclick = () => setCam(b.dataset.c));
+  $("who").querySelectorAll("button").forEach(b => b.onclick = () => setFollow(b.dataset.w));
+  $("ticks").innerHTML = S.events.map(e => `<i data-t="${e[0]}" style="left:calc(${(e[0] - S.t0) / (S.t1 - S.t0) * 100}% - 1px)" title="${e[1]} · T${fmtT(e[0])}"></i>`).join("");
+  $("ticks").querySelectorAll("i").forEach(i => i.onclick = () => seek(+i.dataset.t));
+  $("tdur").textContent = "/ " + fmtT(S.t1).slice(1);
+  renderLog();
   about(); initialCamera(); frame();
 }
 function about() {
@@ -976,7 +1329,7 @@ function resize() { DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H 
   for (const c of [bg, mid, veh]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); F = 0.85 * Math.max(W, H * 1.2); }
 let drag = null, pinch = null;
-veh.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY }; veh.setPointerCapture(e.pointerId); });
+veh.addEventListener("pointerdown", e => { camAnim = null; drag = { x: e.clientX, y: e.clientY }; veh.setPointerCapture(e.pointerId); });
 veh.addEventListener("pointermove", e => { if (!drag || pinch) return; cam.yaw -= (e.clientX - drag.x) * 0.005;
   cam.pitch = clamp(cam.pitch + (e.clientY - drag.y) * 0.005, -1.5, 1.5); drag = { x: e.clientX, y: e.clientY }; if (!playing) frame(); });
 veh.addEventListener("pointerup", () => drag = null);
@@ -984,24 +1337,49 @@ veh.addEventListener("wheel", e => { e.preventDefault(); cam.dist = clamp(cam.di
 veh.addEventListener("touchmove", e => { if (e.touches.length !== 2) { pinch = null; return; }
   const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
   if (pinch) cam.dist = clamp(cam.dist * pinch / d, 0.04, 2e6); pinch = d; if (!playing) frame(); }, { passive: true });
-$("tab-launch").onclick = () => setScene("launch"); $("tab-moon").onclick = () => setScene("moon");
-if (C) { $("tab-catch").hidden = false; $("tab-catch").onclick = () => setScene("catch"); }
-if (EN) { $("tab-entry").hidden = false; $("tab-entry").onclick = () => setScene("entry"); }
+renderPhases();
+document.body.classList.add("has-strip");
+let idleTimer; function wake() { document.body.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (playing) document.body.classList.add("idle"); }, 3000); }
+for (const ev of ["pointermove", "pointerdown", "keydown", "touchstart"]) addEventListener(ev, wake, { passive: true });
 $("play").onclick = () => setPlay(!playing);
+const stepSize = () => key === "moon" ? 600 : 1;
+function seek(x) { t = clamp(x, S.t0, S.t1); shownEvent = 99; frame(); }
+$("restart").onclick = () => { setPlay(false); seek(S.t0); };
+$("back").onclick = () => seek(t - stepSize());
+$("fwd").onclick = () => seek(t + stepSize());
+$("logbtn").onclick = () => { const o = $("log").classList.toggle("open"); $("log").classList.toggle("force", o); $("logbtn").setAttribute("aria-expanded", o); };
+$("telbtn").onclick = () => { const off = document.body.classList.toggle("notel"); $("telbtn").setAttribute("aria-expanded", !off); };
+function setClean(v) { document.body.classList.toggle("clean", v); resize(); frame(); }
+$("cleanbtn").onclick = () => setClean(true); $("cleanhint").onclick = () => setClean(false);
+function setHelp(v) { $("help").hidden = !v; if (v) $("helpclose").focus(); }
+$("helpbtn").onclick = () => setHelp($("help").hidden); $("helpclose").onclick = () => setHelp(false);
+// small screens start uncluttered: no event log below 1100 px, telemetry folded on phones (one tap brings it back)
+if (innerWidth < 1100) { $("log").classList.remove("open"); $("logbtn").setAttribute("aria-expanded", false); }
+if (innerWidth < 600) { document.body.classList.add("notel"); $("telbtn").setAttribute("aria-expanded", false); }
 $("time").oninput = e => { t = S.t0 + (S.t1 - S.t0) * e.target.value / 10000; shownEvent = 99; frame(); };
 $("speed").onchange = e => S.speed = +e.target.value;
 $("info").onclick = () => { const o = $("about").classList.toggle("open"); $("info").setAttribute("aria-expanded", o); };
 addEventListener("keydown", e => { if (e.target.tagName === "INPUT" && e.target.type === "range") return;
   if (e.code === "Space") { e.preventDefault(); setPlay(!playing); }
+  if (e.code === "Home") { e.preventDefault(); $("restart").onclick(); }
+  if (e.code === "KeyL") $("logbtn").onclick();
+  if (e.code === "KeyC") setClean(!document.body.classList.contains("clean"));
+  if (e.code === "KeyT") $("telbtn").onclick();
+  if (e.key === "?") setHelp($("help").hidden);
+  if (e.code === "Escape") { setHelp(false); setClean(false); }
+  if (/^Digit[1-7]$/.test(e.code)) goPhase(PHASES[+e.code.slice(5) - 1].id);
+  if (e.code === "KeyI") $("info").onclick();
   if (e.code === "ArrowRight") { t = Math.min(S.t1, t + (key === "moon" ? 3600 : 5)); frame(); }
   if (e.code === "ArrowLeft") { t = Math.max(S.t0, t - (key === "moon" ? 3600 : 5)); frame(); } });
 addEventListener("resize", () => { resize(); frame(); });
 resize(); setScene("launch");
+requestAnimationFrame(() => { $("loading").classList.add("done"); setTimeout(() => $("loading").remove(), 700); });
 const texCredit = DATA.textures ? [DATA.textures.earth ? "Earth surface: NASA 3D model" : "", DATA.textures.moon ? "Moon surface: open-source model (GitHub)" : ""].filter(Boolean).join(". ") : "";
 if (texCredit) $("credit").innerHTML = texCredit + ". ";
 if (MODEL) $("credit").innerHTML += `Visual stand-in: “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, <a style="color:inherit" href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified. Numbers are the hypothetical VTVL vehicle, not SpaceX's.`;
 window.__vtvl = { seek: x => { t = x; shownEvent = 99; frame(); }, scene: setScene, cam: c => { S.cam = c; initialCamera(); frame(); },
-  follow: f => { S.follow = f; frame(); }, view: (y, p, d) => { cam.yaw = y; cam.pitch = p; if (d) cam.dist = d; frame(); }, get t() { return t; } };
+  follow: f => { S.follow = f; frame(); }, view: (y, p, d) => { cam.yaw = y; cam.pitch = p; if (d) cam.dist = d; frame(); }, get t() { return t; },
+  get animating() { return !!camAnim; }, get viewDist() { return lastView ? lastView.dist : null; } };
 }
 </script>
 </body>

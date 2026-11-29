@@ -45,5 +45,5 @@ def test_preview_entry_track(orbit_exe):
 
 def test_page_has_the_entry_scene():
     html = P.PAGE.read_text(encoding="utf-8")
-    for s in ('id="tab-entry"', "function drawEntry()", "function plasmaParticles(", "const ENTRY_AOA", "DC-6 and are not modelled yet"):
+    for s in ('id: "entry"', "function drawEntry()", "function plasmaParticles(", "const ENTRY_AOA", "DC-6 and are not modelled yet"):
         assert s in html

@@ -37,7 +37,7 @@ def test_tracks_are_the_simulated_catches(catch):
 
 def test_page_has_the_capture_scene():
     html = P.PAGE.read_text(encoding="utf-8")
-    for s in ('id="tab-catch"', "function drawCatch()", "scenes.catch", "DATA.catch"):
+    for s in ('data-p="${p.id}"', 'id: "catch"', "function drawCatch()", "scenes.catch", "DATA.catch"):
         assert s in html
 
 
