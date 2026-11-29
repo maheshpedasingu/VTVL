@@ -136,7 +136,7 @@ set_target_properties(vtvl_orbit_cli PROPERTIES OUTPUT_NAME vtvl_orbit)
 target_link_libraries(vtvl_orbit_cli PRIVATE vtvl_orbit vtvl_warnings)
 
 # DC-1: the catch tower and capture mechanics (docs/specs/DC1_TOWER_CAPTURE.md). Depends on core only.
-add_library(vtvl_tower src/tower/tower.cpp)
+add_library(vtvl_tower src/tower/tower.cpp src/tower/capture.cpp)
 target_link_libraries(vtvl_tower PUBLIC vtvl_core PRIVATE vtvl_warnings)
 add_executable(vtvl_tower_cli src/apps/vtvl_tower.cpp)
 set_target_properties(vtvl_tower_cli PROPERTIES OUTPUT_NAME vtvl_tower)

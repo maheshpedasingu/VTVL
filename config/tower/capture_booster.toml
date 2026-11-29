@@ -24,3 +24,46 @@ radius_m = 0.4
 
 [approach]
 clearance_m = 0.1                # arm surface to body at the pre-catch gap
+
+[engines]                        # DC1-05 / DC1-D1, UNRESOLVED. Landing subset = landing_fraction 0.10 (P19-13) x the
+max_thrust_n = 3965953.156       # liftoff-rated 39,659,531.56 N. throttle_min 0.30 = DC1-D1 (catch only; S-08 keeps 0.40
+throttle_min = 0.30              # elsewhere): at 0.40 the minimum is 1.08 x the catch weight and the booster cannot hover.
+throttle_max = 1.0
+thrust_tau_s = 0.2
+torque_max_nm = 8.0e6            # gimbal + RCS lumped (placeholder)
+
+[guidance]                       # DC1-07, booster corridor (placeholders)
+guidance_hz = 50.0
+att_wn = 2.0
+att_zeta = 0.8
+lat_wn = 0.6
+lat_zeta = 1.0
+a_lat_max_m_s2 = 1.5
+v_lat_max_m_s = 1.5
+k_v = 1.5
+h_clear_m = 69.5                # hold until aligned: hardpoint station + body radius (capsule end) + 3 m above the seat
+clear_corridor_m = 0.5
+h_tau_s = 1.0
+h_align_m = 6.0                  # align hold: hardpoints this far above the seat
+v_descent_m_s = 0.5
+v_max_m_s = 12.0
+a_brake_m_s2 = 1.5
+corridor_m = 0.05                # |e_y| toward the arms: inside the 0.1 m pre-catch clearance
+corridor_x_m = 0.3              # |e_x| along the arms (the arms converge: +1 m costs 0.09 m of clearance)
+corridor_v_m_s = 0.05
+tilt_max_deg = 5.0
+abort_height_m = 4.0
+abort_lateral_m = 0.09
+abort_lateral_x_m = 0.4
+abort_tilt_deg = 6.0
+support_fraction = 0.8
+support_s = 0.2
+
+[arms]                           # DC1-08 (placeholders)
+open_deg = -20.0
+lead_s = 2.0
+
+[gate]                           # DC1-01: S-08 gate (100 m above the catch point; <= 5 m, <= 2 m/s, |vz| <= 5 m/s);
+height_above_seat_m = 100.0      # the nominal gate state used by the tests and the report (placeholder)
+offset_m = [2.0, 1.0]
+velocity_m_s = [-0.5, -0.3, -3.0]

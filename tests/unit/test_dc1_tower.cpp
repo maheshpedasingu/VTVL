@@ -1,10 +1,12 @@
-// DC-1 increment 1 (docs/specs/DC1_TOWER_CAPTURE.md): tower geometry and contact, C++ unit level.
+// DC-1 increments 1 and 2 (docs/specs/DC1_TOWER_CAPTURE.md): tower geometry and contact, capture guidance,
+// C++ unit level.
 // The dynamics are tested against closed forms and the Python reference in python/tests/test_tower.py.
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <stdexcept>
 
+#include "tower/capture.hpp"
 #include "tower/tower.hpp"
 
 namespace {
@@ -63,6 +65,46 @@ TEST(DC1Tower, InvalidValuesAreRefused) {
         threw = true;
     }
     EXPECT_TRUE(threw);
+}
+
+TEST(DC1Capture, ReferencePointIsTheHardpointMidpointAndSeatHeightTheArmTop) {
+    Tower tw;
+    Interface v;
+    v.hardpoints[1].azimuth_deg = 180.0;
+    S s{};
+    const double c = std::cos(-0.25 * 3.14159265358979323846), sn = std::sin(-0.25 * 3.14159265358979323846);
+    s[QW] = c;
+    s[QW + 2] = sn;   // body +x up
+    s[RX] = 3.0;
+    s[RX + 1] = -1.0;
+    s[RX + 2] = 50.0;
+    const Vec3 r = reference_point(v, s);
+    EXPECT_NEAR(r.x, 3.0, 1e-9);
+    EXPECT_NEAR(r.y, -1.0, 1e-9);
+    EXPECT_NEAR(r.z, 50.0 + v.hardpoints[0].station_m - v.x_cg_m, 1e-9);
+    EXPECT_NEAR(seat_height(tw, v), tw.carriage_height_m + tw.arms[0].radius + v.hardpoints[0].radius_m, 1e-12);
+}
+
+TEST(DC1Capture, FlightIsDeterministicAndHoverMarginIsWeightOverMinimumThrust) {
+    Tower tw;
+    Interface v;
+    v.hardpoints[1].azimuth_deg = 180.0;
+    v.mass_kg = 1.0e5;
+    Approach ap;
+    Sensing se;
+    ArmLogic arms;
+    S s{};
+    const double c = std::cos(-0.25 * 3.14159265358979323846), sn = std::sin(-0.25 * 3.14159265358979323846);
+    s[QW] = c;
+    s[QW + 2] = sn;
+    s[RX] = tw.catch_x_m;
+    s[RX + 2] = seat_height(tw, v) + 100.0 - (v.hardpoints[0].station_m - v.x_cg_m);
+    s[TH0] = s[TH1] = arms.open_deg * 3.14159265358979323846 / 180.0;
+    const CaptureRun a = fly_capture(tw, v, ap, se, arms, s, 2.0, 1e-3);
+    const CaptureRun b = fly_capture(tw, v, ap, se, arms, s, 2.0, 1e-3);
+    for (std::size_t i = 0; i < a.state_end.size(); ++i) EXPECT_NEAR(a.state_end[i], b.state_end[i], 0.0);
+    EXPECT_NEAR(a.hover_margin, v.mass_kg * tw.gravity / (ap.throttle_min * ap.max_thrust_n), 1e-12);
+    EXPECT_GT(a.trace.size(), 30u);
 }
 
 }  // namespace

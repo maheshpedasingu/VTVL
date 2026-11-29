@@ -1403,3 +1403,21 @@ Moon, a catch-tower model) carry no source or licence: they are used only in loc
 published page until their source and licence are recorded.** The tower model is Draco-compressed and cannot be
 decoded here; an uncompressed export was requested, and its use as a visual stand-in needs the owner's decision
 on extending E3-A1 to the tower.
+
+**DC1-D1 (Approved by the owner, 2026-11-29, via the question "catch engines": "Min throttle 30% (Recommended)"):**
+for the tower catch only, the booster's landing-subset minimum throttle is 0.30 (UNRESOLVED placeholder;
+`config/tower/capture_booster.toml`). Reason: at the S-08 minimum 0.40 the minimum thrust is 1.08 x the catch weight
+(150,031.77 kg), so the booster cannot hover at the gate. At 0.30 it is 0.81 x. The catch thrust is the landing subset,
+0.10 (P19-13) x the liftoff-rated 39,659,531.56 N. S-08's 0.40 stays in force everywhere else. DC-2 trades the
+landing engines properly. The spacecraft gets its own placeholder catch engines (1.4 MN, minimum 0.35).
+
+**DC-1 increment 2 complete on Linux (2026-11-29):** relative sensing, vehicle-specific approach guidance and arm
+timing (DC1-05 to DC1-08), `vtvl_tower capture`, and 2 C++ and 17 Python tests. Both vehicles reach contact from their
+nominal gate states with the arms at the gap before the pins arrive. Report: `docs/reports/DC1_INC2_CAPTURE_GUIDANCE.md`.
+Findings are recorded there and not hidden: 3 of 40 booster seeds abort at the 0.1 m pre-catch clearance; corners of
+the S-08 gate give booster strikes; a ranging bias gives a strike before the abort; the caught vehicle swings about
+its pin axis. The new guidance, engine, arm and gate values are UNRESOLVED placeholders. Windows build not yet run.
+
+**DC1-D2 (Proposed, 2026-11-29; NOT applied):** booster pre-catch clearance 0.2 m, with corridor 0.10 m and abort limit
+0.18 m (now 0.1 / 0.05 / 0.09 m). With 40 seeds this gives 40 of 40 contact instead of 37 (report section 4). It waits for
+the owner.

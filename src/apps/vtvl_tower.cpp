@@ -4,11 +4,18 @@
 //   vtvl_tower run  [--set NAME VALUE ...] --state 19 numbers --cmd TH0 TH1 [--thrust FX FY FZ]
 //                   --dt DT --duration T [--csv FILE]
 //   vtvl_tower gap  [--set NAME VALUE ...] --clearance M
+//   vtvl_tower capture [--set NAME VALUE ...] --state 19 numbers --dt DT --duration T [--csv FILE]
+//                   (DC-1 increment 2: sensing, approach guidance and arm timing; the arms start at arms.open_deg)
 //
 // NAME: tower.carriage_height, tower.catch_x, tower.gravity; contact.{stiffness,damping,ramp,friction,
 // friction_velocity}; arm.{pivot_x,pivot_y,length,radius,angle_min_deg,angle_max_deg,rate_deg_s,tau_s,mass,
 // spring,damper,stroke,bump_factor,rated_load} (both arms) or arm0.* / arm1.* (one arm); vehicle.{mass,length,
 // diameter,x_cg,i_axial,i_trans}; hp0.* / hp1.* {station,azimuth_deg,protrusion,radius}.
+// capture only: approach.{max_thrust,throttle_min,throttle_max,thrust_tau,torque_max,att_wn,att_zeta,guidance_hz,
+// lat_wn,lat_zeta,a_lat_max,v_lat_max,h_clear,clear_corridor,h_tau,corridor_v,k_v,h_align,v_descent,v_max,a_brake,corridor,corridor_x,tilt_max_deg,abort_height,abort_lateral,
+// abort_lateral_x,
+// abort_tilt_deg,support_fraction,support_s}; sensing.{rate_hz,pos_sigma,vel_sigma,bias_x,bias_y,bias_z,att_sigma_deg,
+// rate_sigma_deg_s,filter_tau,seed}; arms.{open_deg,lead_s,clearance,delay0,delay1,enabled0,enabled1}.
 // State: x y z vx vy vz qw qx qy qz wx wy wz th0 z0 zd0 th1 z1 zd1 (T frame; q body->T; angles rad).
 #include <cmath>
 #include <cstdio>
@@ -19,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "tower/capture.hpp"
 #include "tower/tower.hpp"
 
 namespace {
@@ -50,10 +58,67 @@ void set_arm(Arm& a, const std::string& k, double v) {
     else throw std::invalid_argument("unknown arm value: " + k);
 }
 
-void set_value(Tower& tw, Interface& ve, const std::string& name, double v) {
+struct Capture {
+    Approach ap;
+    Sensing se;
+    ArmLogic arms;
+};
+
+bool set_capture(Capture& c, const std::string& g, const std::string& k, double v) {
+    if (g == "approach") {
+        Approach& a = c.ap;
+        const std::map<std::string, double*> m{
+            {"max_thrust", &a.max_thrust_n},   {"throttle_min", &a.throttle_min},     {"throttle_max", &a.throttle_max},
+            {"thrust_tau", &a.thrust_tau_s},   {"torque_max", &a.torque_max_nm},      {"att_wn", &a.att_wn},
+            {"att_zeta", &a.att_zeta},         {"guidance_hz", &a.guidance_hz},       {"lat_wn", &a.lat_wn},
+            {"lat_zeta", &a.lat_zeta},         {"a_lat_max", &a.a_lat_max}, {"v_lat_max", &a.v_lat_max_m_s}, {"h_clear", &a.h_clear_m},
+            {"clear_corridor", &a.clear_corridor_m}, {"h_tau", &a.h_tau_s}, {"corridor_v", &a.corridor_v_m_s},           {"k_v", &a.k_v},
+            {"h_align", &a.h_align_m},         {"v_descent", &a.v_descent_m_s},       {"v_max", &a.v_max_m_s},
+            {"a_brake", &a.a_brake_m_s2},      {"corridor", &a.corridor_m},           {"corridor_x", &a.corridor_x_m}, {"tilt_max_deg", &a.tilt_max_deg},
+            {"abort_height", &a.abort_height_m}, {"abort_lateral", &a.abort_lateral_m}, {"abort_lateral_x", &a.abort_lateral_x_m}, {"abort_tilt_deg", &a.abort_tilt_deg},
+            {"support_fraction", &a.support_fraction}, {"support_s", &a.support_s}};
+        const auto it = m.find(k);
+        if (it == m.end()) throw std::invalid_argument("unknown approach value: " + k);
+        *it->second = v;
+        return true;
+    }
+    if (g == "sensing") {
+        Sensing& s = c.se;
+        if (k == "seed") {
+            if (v < 0.0 || v != std::floor(v)) throw std::invalid_argument("sensing.seed must be a whole number >= 0");
+            s.seed = static_cast<std::uint64_t>(v);
+            return true;
+        }
+        const std::map<std::string, double*> m{{"rate_hz", &s.rate_hz},       {"pos_sigma", &s.pos_sigma_m},
+                                               {"vel_sigma", &s.vel_sigma_m_s}, {"bias_x", &s.pos_bias_m.x},
+                                               {"bias_y", &s.pos_bias_m.y},     {"bias_z", &s.pos_bias_m.z},
+                                               {"att_sigma_deg", &s.att_sigma_deg}, {"rate_sigma_deg_s", &s.rate_sigma_deg_s},
+                                               {"filter_tau", &s.filter_tau_s}};
+        const auto it = m.find(k);
+        if (it == m.end()) throw std::invalid_argument("unknown sensing value: " + k);
+        *it->second = v;
+        return true;
+    }
+    if (g == "arms") {
+        ArmLogic& a = c.arms;
+        if (k == "open_deg") a.open_deg = v;
+        else if (k == "lead_s") a.lead_s = v;
+        else if (k == "clearance") a.clearance_m = v;
+        else if (k == "delay0") a.delay_s[0] = v;
+        else if (k == "delay1") a.delay_s[1] = v;
+        else if (k == "enabled0") a.enabled[0] = v != 0.0;
+        else if (k == "enabled1") a.enabled[1] = v != 0.0;
+        else throw std::invalid_argument("unknown arms value: " + k);
+        return true;
+    }
+    return false;
+}
+
+void set_value(Tower& tw, Interface& ve, const std::string& name, double v, Capture* cap = nullptr) {
     const auto dot = name.find('.');
     if (dot == std::string::npos) throw std::invalid_argument("bad name: " + name);
     const std::string g = name.substr(0, dot), k = name.substr(dot + 1);
+    if (cap && set_capture(*cap, g, k, v)) return;
     if (g == "tower") {
         if (k == "carriage_height") tw.carriage_height_m = v;
         else if (k == "catch_x") tw.catch_x_m = v;
@@ -105,6 +170,7 @@ int run(const std::vector<std::string>& a) {
     Inputs in;
     double dt = 0.0, duration = 0.0, clearance = -1.0;
     std::string csv;
+    Capture cap;
     const std::string mode = a.empty() ? "" : a[0];
     for (std::size_t k = 1; k < a.size(); ++k) {
         const std::string& x = a[k];
@@ -113,7 +179,7 @@ int run(const std::vector<std::string>& a) {
         };
         if (x == "--set") {
             need(2);
-            set_value(tw, ve, a[k + 1], num(a[k + 2]));
+            set_value(tw, ve, a[k + 1], num(a[k + 2]), &cap);
             k += 2;
         } else if (x == "--state") {
             need(19);
@@ -151,7 +217,40 @@ int run(const std::vector<std::string>& a) {
         std::printf("{\"ok\": true, \"gap_angle_rad\": [%.17g, %.17g]}\n", gap_angle(tw, 0, ve, clearance), gap_angle(tw, 1, ve, clearance));
         return 0;
     }
-    if (mode != "run") throw std::invalid_argument("mode must be run or gap");
+    if (mode == "capture") {
+        if (!have_state || !(dt > 0.0) || !(duration > 0.0)) throw std::invalid_argument("capture needs --state, --dt > 0 and --duration > 0");
+        const CaptureRun R = fly_capture(tw, ve, cap.ap, cap.se, cap.arms, s, duration, dt);
+        if (!csv.empty()) {
+            std::ofstream f(csv);
+            f << "t,x,y,z,vx,vy,vz,qw,qx,qy,qz,wx,wy,wz,th0,z0,zd0,th1,z1,zd1,e_damp,e_fric,e_arm,thrust\n";
+            char b[64];
+            for (const auto& r : R.trace) {
+                for (std::size_t i = 0; i < r.size(); ++i) {
+                    std::snprintf(b, sizeof b, "%s%.17g", i ? "," : "", r[i]);
+                    f << b;
+                }
+                f << "\n";
+            }
+        }
+        auto pair = [](const std::array<double, 2>& p) {
+            char b[96];
+            std::snprintf(b, sizeof b, "[%.17g, %.17g]", p[0], p[1]);
+            return std::string(b);
+        };
+        std::printf("{\"ok\": true, \"outcome\": \"%s\", \"t_end\": %.17g, \"state_end\": [", R.outcome.c_str(), R.t_end);
+        for (std::size_t i = 0; i < 22; ++i) std::printf("%s%.17g", i ? ", " : "", R.state_end[i]);
+        std::printf("], \"first_contact_s\": %.17g, \"lateral_error_at_contact_m\": %.17g, \"vertical_speed_at_contact_m_s\": %.17g, "
+                    "\"lateral_speed_at_contact_m_s\": %.17g, \"tilt_at_contact_deg\": %.17g, \"tilt_rate_at_contact_deg_s\": %.17g, "
+                    "\"cutoff_s\": %.17g, \"abort_s\": %.17g, \"first_strike_s\": %.17g, \"arm_command_s\": %s, \"arms_closed_s\": %s, "
+                    "\"max_arm_load_n\": %s, \"min_arm_z_m\": %s, \"hover_margin\": %.17g, \"meas_pos_err_rms_m\": %.17g, "
+                    "\"filt_pos_err_rms_m\": %.17g, \"max_abs_ey_closing_m\": %.17g, \"seat_height_m\": %.17g, \"label\": \"DC-1 increment 2: placeholder sensing, guidance and arm timing (UNRESOLVED)\"}\n",
+                    R.first_contact_s, R.lateral_error_at_contact_m, R.vertical_speed_at_contact_m_s, R.lateral_speed_at_contact_m_s,
+                    R.tilt_at_contact_deg, R.tilt_rate_at_contact_deg_s, R.cutoff_s, R.abort_s, R.first_strike_s, pair(R.arm_command_s).c_str(),
+                    pair(R.arms_closed_s).c_str(), pair(R.max_arm_load_n).c_str(), pair(R.min_arm_z_m).c_str(), R.hover_margin,
+                    R.meas_pos_err_rms_m, R.filt_pos_err_rms_m, R.max_abs_ey_closing_m, seat_height(tw, ve));
+        return 0;
+    }
+    if (mode != "run") throw std::invalid_argument("mode must be run, gap or capture");
     if (!have_state || !(dt > 0.0) || !(duration > 0.0)) throw std::invalid_argument("run needs --state, --dt > 0 and --duration > 0");
     const long n = static_cast<long>(std::llround(duration / dt));
     const double e0 = energy(tw, ve, s);

@@ -25,3 +25,46 @@ radius_m = 0.3
 
 [approach]
 clearance_m = 0.1
+
+[engines]                        # DC1-D1: the spacecraft's own placeholder catch engines, UNRESOLVED
+max_thrust_n = 1.4e6
+throttle_min = 0.35
+throttle_max = 1.0
+thrust_tau_s = 0.2
+torque_max_nm = 4.0e6
+
+[guidance]                       # DC1-07, spacecraft corridor: tighter and slower than the booster's (placeholders)
+guidance_hz = 50.0
+att_wn = 2.0
+att_zeta = 0.8
+lat_wn = 0.7
+lat_zeta = 1.0
+a_lat_max_m_s2 = 1.2
+v_lat_max_m_s = 1.5
+k_v = 1.5
+h_clear_m = 47.5                # hold until aligned: hardpoint station + body radius (capsule end) + 3 m above the seat
+clear_corridor_m = 0.5
+h_tau_s = 1.0
+h_align_m = 5.0
+v_descent_m_s = 0.4
+v_max_m_s = 10.0
+a_brake_m_s2 = 1.2
+corridor_m = 0.05                # |e_y| toward the arms: inside the 0.1 m pre-catch clearance
+corridor_x_m = 0.25              # |e_x| along the arms (the arms converge: +1 m costs 0.09 m of clearance)
+corridor_v_m_s = 0.05
+tilt_max_deg = 4.0
+abort_height_m = 3.5
+abort_lateral_m = 0.09
+abort_lateral_x_m = 0.35
+abort_tilt_deg = 5.0
+support_fraction = 0.8
+support_s = 0.2
+
+[arms]
+open_deg = -20.0
+lead_s = 2.5
+
+[gate]
+height_above_seat_m = 100.0
+offset_m = [-1.5, 1.0]
+velocity_m_s = [0.4, -0.2, -2.5]

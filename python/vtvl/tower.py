@@ -325,3 +325,86 @@ def resting_state(tw: Tower, v: Interface, drop_m: float = 0.0, angles=None):
     th = angles if angles is not None else (gap_angle(tw, 0, v), gap_angle(tw, 1, v))
     s[13], s[16] = th
     return s
+
+
+# --- DC-1 increment 2: sensing, approach guidance and arm timing (front end only; the model is C++) --------
+
+SENSING_DEFAULT = {"rate_hz": 20.0, "pos_sigma": 0.05, "vel_sigma": 0.02, "bias_x": 0.0, "bias_y": 0.0, "bias_z": 0.0,
+                   "att_sigma_deg": 0.1, "rate_sigma_deg_s": 0.05, "filter_tau": 0.5,
+                   "seed": 20261129}   # DC1-06 placeholders (capture.hpp)
+
+_APPROACH_KEYS = {  # config key -> CLI name
+    ("engines", "max_thrust_n"): "max_thrust", ("engines", "throttle_min"): "throttle_min",
+    ("engines", "throttle_max"): "throttle_max", ("engines", "thrust_tau_s"): "thrust_tau",
+    ("engines", "torque_max_nm"): "torque_max", ("guidance", "guidance_hz"): "guidance_hz",
+    ("guidance", "att_wn"): "att_wn", ("guidance", "att_zeta"): "att_zeta", ("guidance", "lat_wn"): "lat_wn",
+    ("guidance", "lat_zeta"): "lat_zeta", ("guidance", "a_lat_max_m_s2"): "a_lat_max", ("guidance", "v_lat_max_m_s"): "v_lat_max",
+    ("guidance", "h_clear_m"): "h_clear", ("guidance", "clear_corridor_m"): "clear_corridor", ("guidance", "h_tau_s"): "h_tau",
+    ("guidance", "corridor_v_m_s"): "corridor_v", ("guidance", "k_v"): "k_v",
+    ("guidance", "h_align_m"): "h_align", ("guidance", "v_descent_m_s"): "v_descent", ("guidance", "v_max_m_s"): "v_max",
+    ("guidance", "a_brake_m_s2"): "a_brake", ("guidance", "corridor_m"): "corridor", ("guidance", "corridor_x_m"): "corridor_x", ("guidance", "tilt_max_deg"): "tilt_max_deg",
+    ("guidance", "abort_height_m"): "abort_height", ("guidance", "abort_lateral_m"): "abort_lateral",
+    ("guidance", "abort_lateral_x_m"): "abort_lateral_x",
+    ("guidance", "abort_tilt_deg"): "abort_tilt_deg", ("guidance", "support_fraction"): "support_fraction",
+    ("guidance", "support_s"): "support_s",
+}
+
+
+@dataclass
+class CaptureSetup:
+    approach: dict            # CLI name -> value
+    arms: dict                # open_deg, lead_s, clearance, delay0/1, enabled0/1
+    gate_height: float
+    gate_offset: tuple
+    gate_velocity: tuple
+
+
+def capture_from_file(path: Path) -> CaptureSetup:
+    d = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    ap = {cli: float(d[g][k]) for (g, k), cli in _APPROACH_KEYS.items()}
+    arms = {"open_deg": float(d["arms"]["open_deg"]), "lead_s": float(d["arms"]["lead_s"]),
+            "clearance": float(d["approach"]["clearance_m"]), "delay0": 0.0, "delay1": 0.0, "enabled0": 1.0, "enabled1": 1.0}
+    g = d["gate"]
+    return CaptureSetup(ap, arms, float(g["height_above_seat_m"]), tuple(g["offset_m"]), tuple(g["velocity_m_s"]))
+
+
+def seat_height(tw: Tower, v: Interface) -> float:
+    return tw.carriage_height + tw.arms[0].radius + v.hardpoints[0].radius
+
+
+def gate_state(tw: Tower, v: Interface, cs: CaptureSetup, height=None, offset=None, velocity=None, tilt_deg=0.0):
+    """The vehicle at the approach gate: upright (or tilted about T y), its reference point (midpoint of the hardpoint
+    roots, on the body axis) `height` above the seat and `offset` from the catch axis; arms at the open angle."""
+    h = cs.gate_height if height is None else height
+    off = cs.gate_offset if offset is None else offset
+    vel = cs.gate_velocity if velocity is None else velocity
+    s = np.zeros(22)
+    q = UPRIGHT
+    if tilt_deg:
+        a = tilt_deg * DEG
+        q = q_mul(np.array([math.cos(a / 2), 0.0, math.sin(a / 2), 0.0]), UPRIGHT)
+    arm_ref = rot(q, np.array([v.hardpoints[0].station - v.x_cg, 0.0, 0.0]))
+    ref = np.array([tw.catch_x + off[0], off[1], seat_height(tw, v) + h])
+    s[0:3] = ref - arm_ref
+    s[3:6] = vel
+    s[6:10] = q
+    s[13] = s[16] = cs.arms["open_deg"] * DEG
+    return s
+
+
+def run_capture(exe: Path, tw: Tower, v: Interface, cs: CaptureSetup, state, duration: float = 90.0, dt: float | None = None,
+                approach=None, arms=None, sensing=None, csv: Path | None = None) -> dict:
+    """vtvl_tower capture with every value passed. approach / arms / sensing: overrides of the file values."""
+    ap = {**cs.approach, **(approach or {})}
+    am = {**cs.arms, **(arms or {})}
+    se = {**SENSING_DEFAULT, **(sensing or {})}
+    extra = []
+    for g, d in (("approach", ap), ("arms", am), ("sensing", se)):
+        for k, x in d.items():
+            extra += ["--set", f"{g}.{k}", repr(float(x))]
+    args = [str(exe), "capture", *cli_args(tw, v), *extra, "--state", *[repr(float(x)) for x in state[:19]],
+            "--dt", repr(dt or tw.dt), "--duration", repr(float(duration))]
+    if csv:
+        args += ["--csv", str(csv)]
+    r = subprocess.run(args, capture_output=True, text=True)
+    return json.loads(r.stdout)
