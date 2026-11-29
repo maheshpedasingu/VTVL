@@ -59,6 +59,8 @@ abort_lateral_x_m = 0.35
 abort_tilt_deg = 5.0
 support_fraction = 0.8
 support_s = 0.2
+hang_damping_nm_s = 1.5e7        # DC1-D3 as amended (2026-11-29): the spacecraft's own thruster damping (without it, 33 of
+hang_torque_max_nm = 2.0e5        # 40 seeds fail CAP-8). Placeholders.
 
 [arms]
 open_deg = -20.0
@@ -68,3 +70,17 @@ lead_s = 2.5
 height_above_seat_m = 100.0
 offset_m = [-1.5, 1.0]
 velocity_m_s = [0.4, -0.2, -2.5]
+
+[criteria]                       # DC1-09: the spacecraft's own placeholder limits, UNRESOLVED - tighter than the
+cap1_lateral_m = 0.3             # booster's on purpose (lighter, smaller pins at 0.3 m radius; the forward flaps nearby)
+cap2_vz_m_s = 0.8
+cap3_vh_m_s = 0.3
+cap4_tilt_deg = 1.5
+cap4_rate_deg_s = 1.5
+settle_s = 5.0
+rest_window_s = 1.0
+rest_speed_m_s = 0.05
+rest_rate_deg_s = 0.2
+hold_s = 30.0
+swing_window_s = 10.0
+swing_decay_max = 0.5

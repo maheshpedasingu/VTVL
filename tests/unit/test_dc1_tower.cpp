@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "tower/capture.hpp"
+#include "tower/sequence.hpp"
 #include "tower/tower.hpp"
 
 namespace {
@@ -100,11 +101,37 @@ TEST(DC1Capture, FlightIsDeterministicAndHoverMarginIsWeightOverMinimumThrust) {
     s[RX] = tw.catch_x_m;
     s[RX + 2] = seat_height(tw, v) + 100.0 - (v.hardpoints[0].station_m - v.x_cg_m);
     s[TH0] = s[TH1] = arms.open_deg * 3.14159265358979323846 / 180.0;
-    const CaptureRun a = fly_capture(tw, v, ap, se, arms, s, 2.0, 1e-3);
-    const CaptureRun b = fly_capture(tw, v, ap, se, arms, s, 2.0, 1e-3);
+    const CaptureRun a = fly_capture(tw, v, ap, se, arms, CaptureLimits{}, s, 2.0, 1e-3);
+    const CaptureRun b = fly_capture(tw, v, ap, se, arms, CaptureLimits{}, s, 2.0, 1e-3);
     for (std::size_t i = 0; i < a.state_end.size(); ++i) EXPECT_NEAR(a.state_end[i], b.state_end[i], 0.0);
     EXPECT_NEAR(a.hover_margin, v.mass_kg * tw.gravity / (ap.throttle_min * ap.max_thrust_n), 1e-12);
     EXPECT_GT(a.trace.size(), 30u);
+}
+
+TEST(DC1Sequence, InvalidValuesAreRefusedAndAFailedFirstCatchRefusesTheSecond) {
+    Tower tw;
+    VehicleCase c;
+    c.v.hardpoints[1].azimuth_deg = 180.0;
+    c.duration_s = 1.0;   // far above the tower: no contact in 1 s, so the first catch is not "captured"
+    const double cq = std::cos(-0.25 * 3.14159265358979323846), sq = std::sin(-0.25 * 3.14159265358979323846);
+    c.gate[QW] = cq;
+    c.gate[QW + 2] = sq;
+    c.gate[RX] = tw.catch_x_m;
+    c.gate[RX + 2] = 300.0;
+    SequenceValues q;
+    q.lower_rate_m_s = 0.0;
+    bool threw = false;
+    try {
+        (void)run_sequence(tw, c, c, q, 1e-3);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+    q.lower_rate_m_s = 1.0;
+    const SequenceRun R = run_sequence(tw, c, c, q, 1e-3);
+    EXPECT_FALSE(R.second_flown);
+    EXPECT_TRUE(R.second_outcome == "refused");
+    EXPECT_TRUE(R.events.back().state == "not_ready");
 }
 
 }  // namespace

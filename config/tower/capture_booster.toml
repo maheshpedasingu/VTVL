@@ -58,6 +58,8 @@ abort_lateral_x_m = 0.4
 abort_tilt_deg = 6.0
 support_fraction = 0.8
 support_s = 0.2
+hang_damping_nm_s = 1.0e8        # DC1-D3 as amended (2026-11-29; first 7.0e7): after cut-off the thrusters damp the swing
+hang_torque_max_nm = 5.0e5        # about the pin axis (torque -c x measured rate, limited); inside torque_max_nm. Placeholders.
 
 [arms]                           # DC1-08 (placeholders)
 open_deg = -20.0
@@ -67,3 +69,17 @@ lead_s = 2.0
 height_above_seat_m = 100.0      # the nominal gate state used by the tests and the report (placeholder)
 offset_m = [2.0, 1.0]
 velocity_m_s = [-0.5, -0.3, -3.0]
+
+[criteria]                       # DC1-09 / Part 3 section 2.4 (H5): the booster's placeholder limits, UNRESOLVED
+cap1_lateral_m = 0.5             # CAP-1 to CAP-4: the Part 3 placeholders as written
+cap2_vz_m_s = 1.0
+cap3_vh_m_s = 0.5
+cap4_tilt_deg = 2.0
+cap4_rate_deg_s = 2.0
+settle_s = 5.0                   # CAP-7: "at rest on both arms within 5 s" (Part 3)
+rest_window_s = 1.0              # CAP-7 "at rest", made measurable (placeholders):
+rest_speed_m_s = 0.05            #   centre-of-mass speed and tilt rate over [cut + 5 s, cut + 6 s]
+rest_rate_deg_s = 0.2
+hold_s = 30.0                    # CAP-8: "hardpoints stay on the arms for 30 s" (Part 3)
+swing_window_s = 10.0            # CAP-8 "residual swing decays", made measurable (placeholders): the peak tilt rate in
+swing_decay_max = 0.5            #   the last 10 s of the hold at most half the peak in the first 10 s after cut-off

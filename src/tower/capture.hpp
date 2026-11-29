@@ -27,6 +27,8 @@
 //   touchdown: once the tower reports hardpoint load on both arms, the engine goes to throttle_min;
 //   cut-off:   when each arm carries more than support_fraction of half of (weight - thrust) for support_s
 //              (the engine cannot go below throttle_min, so the arms cannot see the full weight before cut-off);
+//   hanging:   after cut-off, the thrusters damp the swing about the pin axis (DC1-D3): torque about the body's
+//              transverse axes -hang_damping x the measured rate, each limited to hang_torque_max (0: no torque);
 //   abort:     below abort_height above the seat and before contact, if |e_y| > abort_lateral, |e_x| >
 //              abort_lateral_x or the tilt exceeds abort_tilt: full thrust straight up (the outcome "aborted").
 // Arm timing (DC1-08), on the tower's measurements and the vehicle's "descending" message: once the vehicle is
@@ -49,6 +51,7 @@ struct Sensing {
     double pos_sigma_m{0.05}, vel_sigma_m_s{0.02};
     Vec3 pos_bias_m{0.0, 0.0, 0.0};
     double att_sigma_deg{0.1}, rate_sigma_deg_s{0.05};
+    double att_bias_y_deg{0.0};          // constant navigation attitude error about the body y axis (scenario; 0 = none)
     double filter_tau_s{0.5};            // complementary position filter: p += v_meas dt + (dt/tau)(p_meas - p)
     std::uint64_t seed{20261129};
 };
@@ -73,6 +76,8 @@ struct Approach {                        // vehicle-specific (DC1-07)
     double tilt_max_deg{5.0};
     double abort_height_m{4.0}, abort_lateral_m{0.09}, abort_lateral_x_m{0.4}, abort_tilt_deg{6.0};
     double support_fraction{0.8}, support_s{0.2};
+    double hang_damping_nm_s{0.0};       // DC1-D3: after cut-off the vehicle's thrusters (RCS) damp the hanging swing,
+    double hang_torque_max_nm{0.0};      // torque -c w_transverse (measured rates) limited to this; 0 = none
 };
 
 struct ArmLogic {
@@ -83,8 +88,39 @@ struct ArmLogic {
     std::array<bool, 2> enabled{true, true};
 };
 
+// Capture criteria (DC1-09, Part 3 section 2.4; H5): per vehicle, UNRESOLVED placeholder limits.
+//   CAP-1 lateral error of the reference point at first contact <= cap1_lateral_m
+//   CAP-2 |vertical speed| at first contact <= cap2_vz_m_s;  CAP-3 lateral speed <= cap3_vh_m_s
+//   CAP-4 tilt <= cap4_tilt_deg and tilt rate <= cap4_rate_deg_s at first contact
+//   CAP-5 peak load of each arm <= its rated load; shock-absorber deflection inside its stroke (end stop not reached)
+//   CAP-6 no structural contact (body against an arm or the column) at any time
+//   CAP-7 engine cut off after support; the vehicle at rest within settle_s of cut-off - over the window
+//         [cut + settle_s, cut + settle_s + rest_window_s] the centre-of-mass speed <= rest_speed_m_s and the tilt rate
+//         <= rest_rate_deg_s - and a hardpoint on each arm without a break from cut-off to cut + settle_s (no slip)
+//   CAP-8 a hardpoint on each arm without a break for hold_s after cut-off, and the swing decays: the peak tilt rate
+//         in [cut + hold_s - swing_window_s, cut + hold_s] <= swing_decay_max x the peak in [cut, cut + swing_window_s]
+// Outcome: tower_strike (CAP-6 broken, at any time) > aborted (abort before contact) > captured (all eight hold)
+//          > capture_failed (contact made and a criterion broken, or no contact at all; reasons listed).
+struct CaptureLimits {
+    double cap1_lateral_m{0.5};
+    double cap2_vz_m_s{1.0}, cap3_vh_m_s{0.5};
+    double cap4_tilt_deg{2.0}, cap4_rate_deg_s{2.0};
+    double settle_s{5.0}, rest_window_s{1.0}, rest_speed_m_s{0.05}, rest_rate_deg_s{0.2};
+    double hold_s{30.0}, swing_window_s{10.0}, swing_decay_max{0.5};
+};
+
+struct CapResult {
+    std::array<bool, 8> pass{};          // CAP-1 .. CAP-8
+    double rest_max_speed_m_s{-1.0}, rest_max_rate_deg_s{-1.0};
+    double support_lost_s{-1.0};         // first time after cut-off without a hardpoint on each arm (-1: never)
+    double swing_early_deg_s{-1.0}, swing_late_deg_s{-1.0}, swing_ratio{-1.0};
+    double max_stroke_m{0.0};
+    std::vector<std::string> reasons;    // every broken criterion, in words
+};
+
 struct CaptureRun {
-    std::string outcome;                 // "contact" | "aborted" | "no_contact" (criteria in increment 3)
+    std::string outcome;                 // captured | capture_failed | aborted | tower_strike (DC1-09)
+    CapResult cap;
     double t_end{0.0};
     S state_end{};
     double first_contact_s{-1.0};
@@ -99,12 +135,13 @@ struct CaptureRun {
     double meas_pos_err_rms_m{0.0};      // measured minus true reference position (the sensing check)
     double filt_pos_err_rms_m{0.0};      // filtered minus true (per axis)
     double max_abs_ey_closing_m{0.0};    // true |e_y| while any arm is commanded and before contact
-    std::vector<std::array<double, 24>> trace;   // t, state[22], thrust magnitude (every 0.05 s)
+    std::vector<std::array<double, 27>> trace;   // t, state[22], thrust, then latched since the previous row: hardpoint on arm 0 throughout,
+                                                 // on arm 1 throughout, any strike (every 0.05 s)
 };
 
 // Fly the capture from a prescribed approach state (DC1-01: the vehicle at the gate; arms at open_deg).
 [[nodiscard]] CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, const Sensing& se, const ArmLogic& arms,
-                                     const S& s0, double duration_s, double dt_s);
+                                     const CaptureLimits& lim, const S& s0, double duration_s, double dt_s);
 
 // The reference point (midpoint of the two hardpoint roots) in T, and its height above the seat when the
 // hardpoints rest on the arms at the carriage height.

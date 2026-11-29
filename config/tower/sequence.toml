@@ -1,0 +1,14 @@
+# DC-1 increment 3: the tower sequence and reset between the two catches (DC1-10). UNRESOLVED PLACEHOLDERS (E3).
+# The carriage lowering, release and raising are a kinematic timeline; the arms' opening is simulated on the
+# tower's own dynamics (src/tower/sequence.hpp).
+[sequence]
+mount_height_m = 0.0              # the vehicle is lowered until its base reaches the mount (tower-frame z)
+lower_rate_m_s = 1.0              # carriage, loaded
+raise_rate_m_s = 1.0              # carriage, empty, back to the catch height
+release_s = 30.0                  # load transferred to the mount, hardpoints released
+angle_tol_deg = 0.1               # ready: each arm within this of its open angle
+stroke_tol_m = 0.001              # ready: each shock absorber back to rest
+stroke_rate_tol_m_s = 0.001
+reset_timeout_s = 120.0           # the ready checks must hold within this, or the tower is not ready
+arrival_s = 3600.0                # nominal test: the second vehicle at its gate 1 h after the first run starts
+                                  # (the spacecraft's real return is days later, after its lunar mission)

@@ -1,7 +1,7 @@
 """DC-1 increment 2 (docs/specs/DC1_TOWER_CAPTURE.md, DC1-05 to DC1-08, DC1-11; decision DC1-D1): relative
 sensing, the vehicle-specific approach guidance and the arm closing timing. Placeholders throughout (E3).
-Outcome labels here are increment 2's ("contact" / "aborted" / "no_contact"); the CAP-1..CAP-8 success
-criteria are increment 3's, so these tests check behaviour, not acceptance.
+Increment 3 adds the capture criteria CAP-1..CAP-8 (DC1-09) and their outcomes: captured, capture_failed,
+aborted, tower_strike; DC1-D3 (the booster's thrusters damp its hanging swing).
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def setups():
 def nominal(exe, tw, setups):
     out = {}
     for k, (v, cs) in setups.items():
-        out[k] = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 60.0)
+        out[k] = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 75.0)
     return out
 
 
@@ -60,7 +60,7 @@ def test_booster_cannot_hover_at_the_s08_minimum_throttle(exe, tw, setups):
     v, cs = setups["booster"]
     r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 30.0, approach={"throttle_min": 0.40})
     assert r["hover_margin"] == pytest.approx(1 / 1.0786, rel=1e-3)   # minimum thrust 1.08 x the catch weight
-    assert r["outcome"] == "no_contact"                 # it climbs away from the gate: why DC1-D1 exists
+    assert r["outcome"] == "capture_failed" and r["reasons"] == ["no contact"]   # it climbs away: why DC1-D1 exists
     assert r["state_end"][5] > 10.0
 
 
@@ -68,7 +68,7 @@ def test_booster_cannot_hover_at_the_s08_minimum_throttle(exe, tw, setups):
 def test_nominal_capture_sequence(nominal, setups, name):
     v, cs = setups[name]
     r = nominal[name]
-    assert r["ok"] and r["outcome"] == "contact"
+    assert r["ok"] and r["outcome"] == "captured" and all(r["cap"]) and r["reasons"] == []
     assert r["first_strike_s"] < 0 and r["abort_s"] < 0
     # both arms closed to the gap before the hardpoints arrive (DC1-08)
     assert 0 < r["arm_command_s"][0] < r["arms_closed_s"][0] < r["first_contact_s"]
@@ -77,12 +77,11 @@ def test_nominal_capture_sequence(nominal, setups, name):
     assert -r["vertical_speed_at_contact_m_s"] == pytest.approx(cs.approach["v_descent"], rel=0.1)
     assert r["lateral_error_at_contact_m"] < cs.approach["corridor_x"] + cs.approach["corridor"]
     assert r["max_abs_ey_closing_m"] < cs.arms["clearance"]
-    # engine cut on the tower's message, then the vehicle hangs on both arms: vertically at rest; it still swings
-    # about the pin axis (a lightly damped pendulum, reported in DC1_INC2; settling is increment 3's CAP check)
+    # engine cut on the tower's message, then the vehicle hangs on both arms and settles (CAP-7, CAP-8)
     assert r["first_contact_s"] < r["cutoff_s"] < r["first_contact_s"] + 3.0
+    assert r["support_lost_s"] < 0 and 0 <= r["swing_ratio"] <= cs.criteria["swing_decay_max"]
     s = r["state_end"]
-    assert abs(s[5]) < 0.01 and abs(s[4]) < 0.01
-    assert abs(s[0] - T.tower_from_file().catch_x) < 0.3
+    assert math.hypot(*s[3:6]) < cs.criteria["rest_speed"]
     assert max(r["max_arm_load_n"]) < 3.0e6             # below the arm rated load (placeholder)
 
 
@@ -115,7 +114,7 @@ def test_ranging_bias_beyond_the_clearance_is_not_caught_as_an_abort_in_time(exe
     close on the body (a strike) and the abort comes only afterwards."""
     v, cs = setups[name]
     r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 60.0, sensing={"bias_y": cs.arms["clearance"] + 0.05})
-    assert r["first_strike_s"] > 0
+    assert r["outcome"] == "tower_strike" and r["first_strike_s"] > 0
     assert r["max_abs_ey_closing_m"] > cs.arms["clearance"]
 
 
@@ -134,12 +133,95 @@ def test_one_arm_late_strikes_and_one_arm_failed_never_cuts_off(exe, tw, setups,
     v, cs = setups[name]
     late = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 60.0, arms={"delay1": 5.0})
     assert late["arm_command_s"][1] == pytest.approx(late["arm_command_s"][0] + 5.0, abs=0.01)
-    assert late["first_strike_s"] > 0                   # the late arm closes on the body
+    assert late["outcome"] == "tower_strike"            # the late arm closes on the body
     dead = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 60.0, arms={"enabled1": 0.0})
     assert dead["arm_command_s"][1] < 0 and dead["cutoff_s"] < 0   # never both supported: the engine keeps running
+    assert dead["outcome"] == "capture_failed" and not dead["cap"][6] and not dead["cap"][7]
 
 
 def test_unknown_capture_value_is_refused(exe, tw, setups):
     v, cs = setups["booster"]
     r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 1.0, approach={"no_such_value": 1.0})
     assert r["ok"] is False and "unknown approach value" in r["reason"]
+
+
+# --- increment 3: the capture criteria (DC1-09) ------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["booster", "spacecraft"])
+def test_criteria_recomputed_independently_from_the_trace(exe, tw, setups, name, tmp_path):
+    v, cs = setups[name]
+    for kw in ({}, {"approach": {"v_descent": 1.5}}, {"arms": {"clearance": 1.0}}, {"arms": {"enabled1": 0.0}}):
+        r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 75.0, csv=tmp_path / "t.csv", **kw)
+        assert T.cap_from_trace(tmp_path / "t.csv", r, cs, tw) == r["cap"], kw
+
+
+@pytest.mark.parametrize("name", ["booster", "spacecraft"])
+def test_every_measured_criterion_trips_when_its_limit_is_below_the_measurement(exe, tw, setups, name):
+    v, cs = setups[name]
+    g = T.gate_state(tw, v, cs)
+    r0 = T.run_capture(exe, tw, v, cs, g, 75.0)
+    cases = {0: {"cap1_lateral": 0.5 * r0["lateral_error_at_contact_m"]},
+             1: {"cap2_vz": 0.5 * abs(r0["vertical_speed_at_contact_m_s"])},
+             2: {"cap3_vh": 0.5 * r0["lateral_speed_at_contact_m_s"]},
+             3: {"cap4_tilt_deg": 0.5 * r0["tilt_at_contact_deg"]},
+             6: {"rest_speed": 0.5 * r0["rest_max_speed_m_s"]},
+             7: {"swing_decay_max": 0.5 * r0["swing_ratio"]}}
+    for i, crit in cases.items():
+        r = T.run_capture(exe, tw, v, cs, g, 75.0, criteria=crit)
+        assert r["outcome"] == "capture_failed" and not r["cap"][i] and r["cap"].count(False) == 1, (i, r["reasons"])
+        assert r["reasons"][0].startswith(f"CAP-{i + 1}:")
+
+
+def test_rated_load_criterion(exe, setups):
+    from dataclasses import replace
+    tw = T.tower_from_file()
+    v, cs = setups["booster"]
+    weak = replace(tw, arms=[replace(a, rated_load=0.5e6) for a in tw.arms])
+    r = T.run_capture(exe, weak, v, cs, T.gate_state(weak, v, cs), 75.0)
+    assert not r["cap"][4] and r["outcome"] == "capture_failed"
+
+
+@pytest.mark.parametrize("name", ["booster", "spacecraft"])
+def test_overspeed_at_contact_fails_cap2_and_overloads_the_arms(exe, tw, setups, name):
+    v, cs = setups[name]
+    r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 75.0, approach={"v_descent": 1.5})
+    assert not r["cap"][1] and not r["cap"][4]
+    assert r["outcome"] in ("capture_failed", "tower_strike")
+
+
+@pytest.mark.parametrize("name", ["booster", "spacecraft"])
+def test_hardpoint_slip_when_the_arms_close_to_the_wrong_gap(exe, tw, setups, name):
+    v, cs = setups[name]
+    r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 75.0, arms={"clearance": 1.0})
+    assert r["support_lost_s"] > r["cutoff_s"] > 0       # a pin rolls off its arm after the catch
+    assert not r["cap"][7] and r["outcome"] == "tower_strike"   # and the body falls against the arm
+
+
+@pytest.mark.parametrize("name", ["booster", "spacecraft"])
+def test_attitude_navigation_bias_never_lines_up(exe, tw, setups, name):
+    """The 'excessive tilt' scenario as found: a 2.5 deg attitude bias tilts the vehicle, its lateral loop holds a
+    steady offset outside the corridor, and it never starts the final descent. No case reached contact with excessive
+    tilt; CAP-4 itself is checked by its limit above."""
+    v, cs = setups[name]
+    r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 75.0, sensing={"att_bias_y_deg": 2.5})
+    assert r["first_contact_s"] < 0 and r["arm_command_s"] == [-1, -1]
+    assert r["outcome"] == "capture_failed" and r["reasons"] == ["no contact"]
+
+
+def test_dc1_d3_the_booster_needs_its_swing_damping(exe, tw, setups):
+    v, cs = setups["booster"]
+    r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 75.0, approach={"hang_damping": 0.0, "hang_torque_max": 0.0})
+    assert r["outcome"] == "capture_failed" and not r["cap"][6] and not r["cap"][7] and all(r["cap"][:6])
+    for name in ("booster", "spacecraft"):
+        a = setups[name][1].approach
+        assert 0 < a["hang_torque_max"] < a["torque_max"]
+
+
+@pytest.mark.parametrize("name", ["booster", "spacecraft"])
+def test_dc1_d3_as_amended_captures_every_sensing_seed(exe, tw, setups, name):
+    """DC1-D3 as amended: 40 of 40 seeds in the study; 10 here (the fast suite)."""
+    v, cs = setups[name]
+    g = T.gate_state(tw, v, cs)
+    for seed in range(1, 11):
+        r = T.run_capture(exe, tw, v, cs, g, 75.0, sensing={"seed": seed})
+        assert r["outcome"] == "captured", (seed, r["reasons"])

@@ -175,6 +175,46 @@ def freereturn_track(exe: Path):
     return summary, craft, moon
 
 
+def catch_tracks(tower_exe: Path) -> dict | None:
+    """DC1-13: the tower catch of each vehicle from vtvl_tower (capture + sequence), for the page's capture scene.
+    Rows every 0.1 s: [t, x, y, z (tower frame T, m), qw, qx, qy, qz (body to T), th0, z0, th1, z1, thrust N]."""
+    import csv
+    import tempfile
+    from vtvl import tower as T
+    if not tower_exe.is_file():
+        return None
+    tw = T.tower_from_file()
+    out = {"tower": {"catch_x_m": tw.catch_x, "carriage_height_m": tw.carriage_height, "column_m": list(tw.column),
+                     "arms": [{"pivot_x": a.pivot_x, "pivot_y": (1 if i == 0 else -1) * a.pivot_y, "length": a.length,
+                               "radius": a.radius, "sign": 1 if i == 0 else -1} for i, a in enumerate(tw.arms)]},
+           "vehicles": {}}
+    pair = []
+    for name, f in (("booster", T.BOOSTER_FILE), ("ship", T.SPACECRAFT_FILE)):
+        v, cs = T.interface_from_file(f), T.capture_from_file(f)
+        pair.append((v, cs))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "c.csv"
+            r = T.run_capture(tower_exe, tw, v, cs, T.gate_state(tw, v, cs), 75.0, csv=path)
+            with open(path, newline="") as fh:
+                rows = list(csv.DictReader(fh))
+        keep = ("t", "x", "y", "z", "qw", "qx", "qy", "qz", "th0", "z0", "th1", "z1", "thrust")
+        track = [[round(float(row[k]), 5) for k in keep] for row in rows[::2]]
+        out["vehicles"][name] = {
+            "name": v.name, "length_m": v.length, "max_thrust_n": cs.approach["max_thrust"], "x_cg_m": v.x_cg, "diameter_m": v.diameter,
+            "hardpoints": [{"station_m": h.station, "azimuth_deg": h.azimuth_deg, "protrusion_m": h.protrusion, "radius_m": h.radius}
+                           for h in v.hardpoints],
+            "track": track, "outcome": r["outcome"], "cap": r["cap"], "reasons": r["reasons"],
+            "events": {"arms": min(x for x in r["arm_command_s"] if x >= 0) if max(r["arm_command_s"]) >= 0 else None,
+                       "closed": max(r["arms_closed_s"]) if min(r["arms_closed_s"]) >= 0 else None,
+                       "contact": r["first_contact_s"], "cutoff": r["cutoff_s"]},
+            "contact": {"vz": r["vertical_speed_at_contact_m_s"], "lateral": r["lateral_error_at_contact_m"],
+                        "tilt": r["tilt_at_contact_deg"], "load_mn": max(r["max_arm_load_n"]) / 1e6},
+        }
+    seq = T.run_sequence(tower_exe, tw, *pair)
+    out["sequence"] = {"summary": seq["summary"], "ready_again_s": seq["ready_again_s"], "events": seq["events"]}
+    return out
+
+
 def build(exe: Path) -> dict:
     res, stack, ship, telemetry, events, pad0 = ascent_tracks(exe)
     rec, rec_pts, rec_phases = recovery_track(exe, res)
@@ -243,6 +283,7 @@ def main(argv=None) -> int:
         print(f"missing program: {exe}")
         return 2
     data = build(exe)
+    data["catch"] = catch_tracks(a.build_dir / f"vtvl_tower{EXE}")   # None: no capture scene (vtvl_tower not built)
     if a.glb:
         from vtvl.preview_model import convert
         data["model"] = convert(a.glb)

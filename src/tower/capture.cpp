@@ -36,8 +36,8 @@ double seat_height(const Tower& tw, const Interface& v) {
     return tw.carriage_height_m + tw.arms[0].radius + v.hardpoints[0].radius_m;
 }
 
-CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, const Sensing& se, const ArmLogic& arms, const S& s0,
-                       double duration_s, double dt_s) {
+CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, const Sensing& se, const ArmLogic& arms,
+                       const CaptureLimits& lim, const S& s0, double duration_s, double dt_s) {
     tw.validate();
     v.validate();
     CaptureRun R;
@@ -64,6 +64,8 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
     std::array<double, 2> trigger{-1.0, -1.0};
     double supported_for = 0.0, sq = 0.0;
     long nm = 0;
+    double rest_v = -1.0, rest_w = -1.0, sw_early = -1.0, sw_late = -1.0;
+    bool tr_on0 = true, tr_on1 = true, tr_strike = false;   // latched between trace rows
     for (long k = 0; k <= n; ++k) {
         const double t = static_cast<double>(k) * dt_s;
         const Vec3 rp = reference_point(v, s);
@@ -83,6 +85,8 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
             const Vec3 e{rng.normal(se.att_sigma_deg * kDeg), rng.normal(se.att_sigma_deg * kDeg), rng.normal(se.att_sigma_deg * kDeg)};
             const double a = norm(e);
             mq = a > 0.0 ? core::normalized(q_of(s) * core::from_axis_angle(e / a, a)) : q_of(s);
+            if (se.att_bias_y_deg != 0.0)
+                mq = core::normalized(mq * core::from_axis_angle(Vec3{0.0, 1.0, 0.0}, se.att_bias_y_deg * kDeg));
             mw = at(s, WX) + Vec3{rng.normal(se.rate_sigma_deg_s * kDeg), rng.normal(se.rate_sigma_deg_s * kDeg),
                                   rng.normal(se.rate_sigma_deg_s * kDeg)};
             sq += dot(raw - rp, raw - rp);
@@ -105,6 +109,25 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
             R.tilt_rate_at_contact_deg_s = std::hypot(s[WX + 1], s[WX + 2]) / kDeg;
         }
         if (L.strike && R.first_strike_s < 0.0) R.first_strike_s = t;
+        bool on[2] = {false, false};
+        for (std::size_t i = 0; i < 2; ++i)
+            for (const auto& c : L.hp[i]) on[i] = on[i] || c.active;
+        for (std::size_t i = 0; i < 2; ++i)
+            R.cap.max_stroke_m = std::max(R.cap.max_stroke_m, -s[i == 0 ? Z0 : Z1]);
+        tr_on0 = tr_on0 && on[0];
+        tr_on1 = tr_on1 && on[1];
+        tr_strike = tr_strike || L.strike;
+        if (cut) {   // CAP-7 / CAP-8 measurements, from cut-off
+            const double tc = t - R.cutoff_s;
+            const double w_t = std::hypot(s[WX + 1], s[WX + 2]) / kDeg;
+            if (!(on[0] && on[1]) && R.cap.support_lost_s < 0.0 && tc <= lim.hold_s) R.cap.support_lost_s = t;
+            if (tc >= lim.settle_s && tc <= lim.settle_s + lim.rest_window_s) {
+                rest_v = std::max(rest_v, norm(at(s, VX)));
+                rest_w = std::max(rest_w, w_t);
+            }
+            if (tc <= lim.swing_window_s) sw_early = std::max(sw_early, w_t);
+            if (tc >= lim.hold_s - lim.swing_window_s && tc <= lim.hold_s) sw_late = std::max(sw_late, w_t);
+        }
         if ((R.arm_command_s[0] >= 0.0 || R.arm_command_s[1] >= 0.0) && R.first_contact_s < 0.0)
             R.max_abs_ey_closing_m = std::max(R.max_abs_ey_closing_m, std::abs(rp.y));
         for (std::size_t i = 0; i < 2; ++i) {
@@ -186,15 +209,25 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
             thrust = 0.0;
             in.torque_B = {0.0, 0.0, 0.0};
         }
+        if (cut && ap.hang_damping_nm_s > 0.0) {   // DC1-D3: the thrusters damp the hanging swing
+            Vec3 tq{0.0, -ap.hang_damping_nm_s * mw.y, -ap.hang_damping_nm_s * mw.z};
+            for (double* c : {&tq.y, &tq.z}) *c = std::clamp(*c, -ap.hang_torque_max_nm, ap.hang_torque_max_nm);
+            in.torque_B = tq;
+        }
         in.thrust_T = core::rotate(q_of(s), Vec3{cut ? 0.0 : thrust, 0.0, 0.0});
         if (k % tr_every == 0) {
-            std::array<double, 24> row{};
+            std::array<double, 27> row{};
             row[0] = t;
             for (std::size_t i = 0; i < 22; ++i) row[i + 1] = s[i];
             row[23] = cut ? 0.0 : thrust;
+            row[24] = tr_on0 ? 1.0 : 0.0;     // a hardpoint on arm 0 at every step since the previous row
+            row[25] = tr_on1 ? 1.0 : 0.0;
+            row[26] = tr_strike ? 1.0 : 0.0;  // any structural contact since the previous row
+            tr_on0 = tr_on1 = true;
+            tr_strike = false;
             R.trace.push_back(row);
         }
-        if (k == n || (aborted && t - R.abort_s > 5.0)) {
+        if (k == n || (aborted && !cut && R.first_contact_s < 0.0 && t - R.abort_s > 5.0)) {
             R.t_end = t;
             break;
         }
@@ -203,7 +236,48 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
     R.state_end = s;
     R.meas_pos_err_rms_m = nm ? std::sqrt(sq / static_cast<double>(nm) / 3.0) : 0.0;
     R.filt_pos_err_rms_m = nm ? std::sqrt(sqf / static_cast<double>(nm) / 3.0) : 0.0;
-    R.outcome = aborted ? "aborted" : R.first_contact_s >= 0.0 ? "contact" : "no_contact";
+    // --- capture criteria (DC1-09) ---
+    CapResult& C = R.cap;
+    C.rest_max_speed_m_s = rest_v;
+    C.rest_max_rate_deg_s = rest_w;
+    C.swing_early_deg_s = sw_early;
+    C.swing_late_deg_s = sw_late;
+    C.swing_ratio = (sw_early > 0.0 && sw_late >= 0.0) ? sw_late / sw_early : -1.0;
+    const bool contact = R.first_contact_s >= 0.0;
+    const double tcut = R.cutoff_s;
+    auto fail = [&](std::size_t i, const std::string& why) {
+        C.pass[i] = false;
+        C.reasons.push_back("CAP-" + std::to_string(i + 1) + ": " + why);
+    };
+    C.pass.fill(true);
+    if (!contact) {
+        for (std::size_t i = 0; i < 8; ++i) C.pass[i] = false;
+        C.reasons.push_back(aborted ? "aborted before contact" : "no contact");
+    } else {
+        if (R.lateral_error_at_contact_m > lim.cap1_lateral_m) fail(0, "lateral error at contact above the limit");
+        if (std::abs(R.vertical_speed_at_contact_m_s) > lim.cap2_vz_m_s) fail(1, "vertical speed at contact above the limit");
+        if (R.lateral_speed_at_contact_m_s > lim.cap3_vh_m_s) fail(2, "lateral speed at contact above the limit");
+        if (R.tilt_at_contact_deg > lim.cap4_tilt_deg || R.tilt_rate_at_contact_deg_s > lim.cap4_rate_deg_s)
+            fail(3, "tilt or tilt rate at contact above the limit");
+        for (std::size_t i = 0; i < 2; ++i)
+            if (R.max_arm_load_n[i] > tw.arms[i].rated_load_n) fail(4, "arm " + std::to_string(i) + " above its rated load");
+        if (C.max_stroke_m >= std::min(tw.arms[0].stroke_m, tw.arms[1].stroke_m)) fail(4, "shock absorber at its end stop");
+        if (tcut < 0.0) fail(6, "engine never cut off (both arms never carried their share)");
+        else if (R.t_end < tcut + lim.settle_s + lim.rest_window_s) fail(6, "run too short to judge settling");
+        else {
+            if (rest_v > lim.rest_speed_m_s || rest_w > lim.rest_rate_deg_s) fail(6, "not at rest within the settling time");
+            if (C.support_lost_s >= 0.0 && C.support_lost_s <= tcut + lim.settle_s) fail(6, "a hardpoint left its arm (slip)");
+        }
+        if (tcut < 0.0) fail(7, "no cut-off");
+        else if (R.t_end < tcut + lim.hold_s) fail(7, "run too short for the hold time");
+        else {
+            if (C.support_lost_s >= 0.0) fail(7, "a hardpoint left its arm during the hold");
+            if (C.swing_ratio < 0.0 || C.swing_ratio > lim.swing_decay_max) fail(7, "the swing does not decay");
+        }
+    }
+    if (R.first_strike_s >= 0.0) fail(5, "structural contact (body against an arm or the column)");
+    const bool all = std::all_of(C.pass.begin(), C.pass.end(), [](bool b) { return b; });
+    R.outcome = R.first_strike_s >= 0.0 ? "tower_strike" : (aborted && !contact) ? "aborted" : all ? "captured" : "capture_failed";
     return R;
 }
 

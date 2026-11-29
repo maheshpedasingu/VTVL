@@ -1,5 +1,5 @@
-"""DC-1 increment 2 study: the numbers in docs/reports/DC1_INC2_CAPTURE_GUIDANCE.md, regenerated from the
-command line (no hand-copied values):
+"""DC-1 study: the numbers in docs/reports/DC1_INC2_CAPTURE_GUIDANCE.md and DC1_INC3_CRITERIA_SEQUENCE.md,
+regenerated from the command line (no hand-copied values):
 
     python -m vtvl.dc1_capture_study [--exe build/.../vtvl_tower] [--seeds 40] [--json out.json]
 
@@ -9,7 +9,9 @@ command line (no hand-copied values):
    abort limit scaled with it - the sensitivity behind decision DC1-D2 (approved: booster 0.2 m);
 4. DC1-11 scenarios available in increment 2: gate corners (S-08: <= 5 m, <= 2 m/s, |vz| <= 5 m/s), an initial
    tilt, a ranging bias, one arm late, one arm failed, the S-08 minimum throttle.
-Every value is an UNRESOLVED placeholder (E3). Outcome labels are increment 2's; CAP-1..CAP-8 are increment 3's.
+5. (increment 3) the capture criteria CAP-1..CAP-8 for every run above, the remaining DC1-11 scenarios
+   (overspeed, hardpoint slip, attitude bias), DC1-D3 on and off, and the tower sequence (DC1-10).
+Every value is an UNRESOLVED placeholder (E3). Outcomes: captured, capture_failed, aborted, tower_strike (DC1-09).
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ from pathlib import Path
 
 from vtvl import tower as T
 
-KEYS = ("outcome", "first_contact_s", "cutoff_s", "abort_s", "first_strike_s", "arm_command_s", "arms_closed_s",
+KEYS = ("outcome", "cap", "reasons", "first_contact_s", "cutoff_s", "abort_s", "first_strike_s", "arm_command_s", "arms_closed_s",
         "vertical_speed_at_contact_m_s", "lateral_error_at_contact_m", "tilt_at_contact_deg", "max_abs_ey_closing_m",
         "max_arm_load_n", "hover_margin", "meas_pos_err_rms_m", "filt_pos_err_rms_m")
 
@@ -35,16 +37,16 @@ SCENARIOS = [
     ("arm 1 late 5 s", {}, dict(arms={"delay1": 5.0})),
     ("arm 1 failed", {}, dict(arms={"enabled1": 0.0})),
     ("S-08 minimum throttle 0.40", {}, dict(approach={"throttle_min": 0.40})),
+    ("overspeed: descent at 1.5 m/s", {}, dict(approach={"v_descent": 1.5})),
+    ("hardpoint slip: arms close to a 1.0 m gap", {}, dict(arms={"clearance": 1.0})),
+    ("attitude navigation bias 2.5 deg", {}, dict(sensing={"att_bias_y_deg": 2.5})),
+    ("no swing damping (DC1-D3 off)", {}, dict(approach={"hang_damping": 0.0, "hang_torque_max": 0.0})),
+    ("DC1-D3 as first approved (booster 7e7)", {}, dict(approach={"hang_damping": 7.0e7, "hang_torque_max": 5.0e5})),
 ]
 
 
 def label(r: dict) -> str:
-    o = r["outcome"]
-    if r["first_strike_s"] >= 0:
-        o += "+strike"
-    if r["outcome"] == "contact" and r["cutoff_s"] < 0:
-        o += "+no_cutoff"
-    return o
+    return r["outcome"] + " " + "".join("P" if x else "F" for x in r["cap"])
 
 
 def study(exe: Path, seeds: int = 40) -> dict:
@@ -53,14 +55,14 @@ def study(exe: Path, seeds: int = 40) -> dict:
     for name, f in (("booster", T.BOOSTER_FILE), ("spacecraft", T.SPACECRAFT_FILE)):
         v, cs = T.interface_from_file(f), T.capture_from_file(f)
         g = T.gate_state(tw, v, cs)
-        res = {"nominal": {k: T.run_capture(exe, tw, v, cs, g, 60.0)[k] for k in KEYS}}
+        res = {"nominal": {k: T.run_capture(exe, tw, v, cs, g, 75.0)[k] for k in KEYS}}
         sweep = {}
         for clr in (0.1, 0.2, 0.3):
             scale = clr / cs.arms["clearance"]
             counts: dict = {}
             worst = 0.0
             for seed in range(1, seeds + 1):
-                r = T.run_capture(exe, tw, v, cs, g, 60.0, sensing={"seed": seed}, arms={"clearance": clr},
+                r = T.run_capture(exe, tw, v, cs, g, 75.0, sensing={"seed": seed}, arms={"clearance": clr},
                                   approach={"corridor": cs.approach["corridor"] * scale,
                                             "abort_lateral": cs.approach["abort_lateral"] * scale})
                 counts[label(r)] = counts.get(label(r), 0) + 1
@@ -69,9 +71,15 @@ def study(exe: Path, seeds: int = 40) -> dict:
         res["clearance_sweep"] = sweep
         res["scenarios"] = {}
         for tag, gate_kw, run_kw in SCENARIOS:
-            r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs, **gate_kw), 70.0, **run_kw)
+            r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs, **gate_kw), 130.0, **run_kw)
             res["scenarios"][tag] = {"label": label(r), **{k: r[k] for k in KEYS}}
         out["vehicles"][name] = res
+    pair = [(T.interface_from_file(f), T.capture_from_file(f)) for f in (T.BOOSTER_FILE, T.SPACECRAFT_FILE)]
+    seq = T.run_sequence(exe, tw, *pair)
+    out["sequence"] = {k: seq[k] for k in ("summary", "first_outcome", "second_outcome", "ready_again_s", "events",
+                                           "reset_angle_err_deg", "reset_stroke_m")}
+    early = T.run_sequence(exe, tw, *pair, seq={"arrival": seq["ready_again_s"] - 10.0})
+    out["sequence_early_arrival"] = {k: early[k] for k in ("summary", "second_outcome")}
     return out
 
 

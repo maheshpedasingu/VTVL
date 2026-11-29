@@ -1428,3 +1428,24 @@ the owner.
 clearance 0.2 m (was 0.1 m), corridor 0.10 m (was 0.05 m), abort limit 0.18 m (was 0.09 m), all UNRESOLVED placeholders in
 `config/tower/capture_booster.toml`. The spacecraft keeps 0.1 / 0.05 / 0.09 m. Result: 40 of 40 booster seeds reach contact.
 The bias test now uses a bias 0.05 m beyond each vehicle's clearance. Report updated.
+
+**DC1-D3 (Approved by the owner, 2026-11-29, via the question "Swing fix": "Thrusters damp it (Recommended)"):**
+after engine cut-off, the vehicle's thrusters damp its swing about the pin axis: torque -c x the measured transverse
+rate, limited. Booster c = 7.0e7 N·m·s, limit 0.5 MN·m (its catch control torque is 8 MN·m). UNRESOLVED placeholders.
+Reason: two pins make a hinge, and only pin friction damps it, so the booster failed CAP-7 and CAP-8. The tower-side
+clamp alternative was not chosen.
+
+**DC1-D3 amended (Approved by the owner, 2026-11-29, via the question "DC1-D3 fix": "Amend DC1-D3 (Recommended)"):**
+booster c = 1.0e8 N·m·s (limit unchanged, 0.5 MN·m). The spacecraft gets its own damping: c = 1.5e7 N·m·s, limit
+0.2 MN·m. Reason: a 40-seed check found 2 booster failures of CAP-7 at 7e7, and 33 spacecraft failures of CAP-8
+without damping. The earlier statement that the spacecraft passed every check had rested on one seed only, and was
+corrected to the owner. With the amendment both vehicles are captured in 40 of 40 seeds.
+
+**DC-1 increment 3 complete on Linux (2026-11-29):** CAP-1 to CAP-8 per vehicle with the four DC1-09 outcomes
+(`[criteria]` in each capture file: booster CAP-1 to CAP-4 as Part 3's placeholders, the spacecraft's tighter;
+CAP-7 and CAP-8 made measurable by new placeholders). The tower state machine and reset (DC1-10,
+`config/tower/sequence.toml`; lowering, release and carriage return are a kinematic timeline). Every DC1-11
+scenario. The preview's "Tower catch" scene (DC1-13). An independent Python recomputation of the criteria from the
+trace. Nominal sequence: booster captured, tower ready again at 191.7 s, spacecraft captured. A spacecraft early, a
+failed first catch, or a reset that cannot finish: refused. Report: `docs/reports/DC1_INC3_CRITERIA_SEQUENCE.md`.
+Windows build not yet run.

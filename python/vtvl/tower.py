@@ -331,7 +331,7 @@ def resting_state(tw: Tower, v: Interface, drop_m: float = 0.0, angles=None):
 
 SENSING_DEFAULT = {"rate_hz": 20.0, "pos_sigma": 0.05, "vel_sigma": 0.02, "bias_x": 0.0, "bias_y": 0.0, "bias_z": 0.0,
                    "att_sigma_deg": 0.1, "rate_sigma_deg_s": 0.05, "filter_tau": 0.5,
-                   "seed": 20261129}   # DC1-06 placeholders (capture.hpp)
+                   "att_bias_y_deg": 0.0,                    "seed": 20261129}   # DC1-06 placeholders (capture.hpp)
 
 _APPROACH_KEYS = {  # config key -> CLI name
     ("engines", "max_thrust_n"): "max_thrust", ("engines", "throttle_min"): "throttle_min",
@@ -346,14 +346,22 @@ _APPROACH_KEYS = {  # config key -> CLI name
     ("guidance", "abort_height_m"): "abort_height", ("guidance", "abort_lateral_m"): "abort_lateral",
     ("guidance", "abort_lateral_x_m"): "abort_lateral_x",
     ("guidance", "abort_tilt_deg"): "abort_tilt_deg", ("guidance", "support_fraction"): "support_fraction",
-    ("guidance", "support_s"): "support_s",
+    ("guidance", "support_s"): "support_s", ("guidance", "hang_damping_nm_s"): "hang_damping",
+    ("guidance", "hang_torque_max_nm"): "hang_torque_max",
 }
+
+
+_CRITERIA_KEYS = {"cap1_lateral_m": "cap1_lateral", "cap2_vz_m_s": "cap2_vz", "cap3_vh_m_s": "cap3_vh",
+                  "cap4_tilt_deg": "cap4_tilt_deg", "cap4_rate_deg_s": "cap4_rate_deg_s", "settle_s": "settle",
+                  "rest_window_s": "rest_window", "rest_speed_m_s": "rest_speed", "rest_rate_deg_s": "rest_rate_deg_s",
+                  "hold_s": "hold", "swing_window_s": "swing_window", "swing_decay_max": "swing_decay_max"}
 
 
 @dataclass
 class CaptureSetup:
     approach: dict            # CLI name -> value
     arms: dict                # open_deg, lead_s, clearance, delay0/1, enabled0/1
+    criteria: dict            # CLI name -> value (DC1-09)
     gate_height: float
     gate_offset: tuple
     gate_velocity: tuple
@@ -365,7 +373,8 @@ def capture_from_file(path: Path) -> CaptureSetup:
     arms = {"open_deg": float(d["arms"]["open_deg"]), "lead_s": float(d["arms"]["lead_s"]),
             "clearance": float(d["approach"]["clearance_m"]), "delay0": 0.0, "delay1": 0.0, "enabled0": 1.0, "enabled1": 1.0}
     g = d["gate"]
-    return CaptureSetup(ap, arms, float(g["height_above_seat_m"]), tuple(g["offset_m"]), tuple(g["velocity_m_s"]))
+    crit = {cli: float(d["criteria"][k]) for k, cli in _CRITERIA_KEYS.items()}
+    return CaptureSetup(ap, arms, crit, float(g["height_above_seat_m"]), tuple(g["offset_m"]), tuple(g["velocity_m_s"]))
 
 
 def seat_height(tw: Tower, v: Interface) -> float:
@@ -393,13 +402,14 @@ def gate_state(tw: Tower, v: Interface, cs: CaptureSetup, height=None, offset=No
 
 
 def run_capture(exe: Path, tw: Tower, v: Interface, cs: CaptureSetup, state, duration: float = 90.0, dt: float | None = None,
-                approach=None, arms=None, sensing=None, csv: Path | None = None) -> dict:
-    """vtvl_tower capture with every value passed. approach / arms / sensing: overrides of the file values."""
+                approach=None, arms=None, sensing=None, criteria=None, csv: Path | None = None) -> dict:
+    """vtvl_tower capture with every value passed. approach / arms / sensing / criteria: overrides of the file values."""
     ap = {**cs.approach, **(approach or {})}
     am = {**cs.arms, **(arms or {})}
     se = {**SENSING_DEFAULT, **(sensing or {})}
+    cr = {**cs.criteria, **(criteria or {})}
     extra = []
-    for g, d in (("approach", ap), ("arms", am), ("sensing", se)):
+    for g, d in (("approach", ap), ("arms", am), ("sensing", se), ("criteria", cr)):
         for k, x in d.items():
             extra += ["--set", f"{g}.{k}", repr(float(x))]
     args = [str(exe), "capture", *cli_args(tw, v), *extra, "--state", *[repr(float(x)) for x in state[:19]],
@@ -408,3 +418,82 @@ def run_capture(exe: Path, tw: Tower, v: Interface, cs: CaptureSetup, state, dur
         args += ["--csv", str(csv)]
     r = subprocess.run(args, capture_output=True, text=True)
     return json.loads(r.stdout)
+
+
+# --- DC-1 increment 3: the tower sequence (DC1-10) ----------------------------------------------------------
+
+SEQUENCE_FILE = ROOT / "config" / "tower" / "sequence.toml"
+_SEQ_KEYS = {"mount_height_m": "mount_height", "lower_rate_m_s": "lower_rate", "raise_rate_m_s": "raise_rate",
+             "release_s": "release", "angle_tol_deg": "angle_tol_deg", "stroke_tol_m": "stroke_tol",
+             "stroke_rate_tol_m_s": "stroke_rate_tol", "reset_timeout_s": "reset_timeout", "arrival_s": "arrival"}
+
+
+def sequence_from_file(path: Path = SEQUENCE_FILE) -> dict:
+    d = tomllib.loads(Path(path).read_text(encoding="utf-8"))["sequence"]
+    return {cli: float(d[k]) for k, cli in _SEQ_KEYS.items()}
+
+
+def _vehicle_sets(flag: str, v: Interface, cs: CaptureSetup, approach=None, arms=None, sensing=None, criteria=None) -> list[str]:
+    out = []
+    put = lambda k, x: out.extend([flag, k, repr(float(x))])  # noqa: E731
+    for k in ("mass", "length", "diameter", "x_cg", "i_axial", "i_trans"):
+        put(f"vehicle.{k}", getattr(v, k))
+    for j, h in enumerate(v.hardpoints):
+        put(f"hp{j}.station", h.station)
+        put(f"hp{j}.azimuth_deg", h.azimuth_deg)
+        put(f"hp{j}.protrusion", h.protrusion)
+        put(f"hp{j}.radius", h.radius)
+    groups = (("approach", {**cs.approach, **(approach or {})}), ("arms", {**cs.arms, **(arms or {})}),
+              ("sensing", {**SENSING_DEFAULT, **(sensing or {})}), ("criteria", {**cs.criteria, **(criteria or {})}))
+    for g, d in groups:
+        for k, x in d.items():
+            put(f"{g}.{k}", x)
+    return out
+
+
+def run_sequence(exe: Path, tw: Tower, first: tuple, second: tuple, seq: dict | None = None, dt: float | None = None,
+                 durations=(80.0, 80.0), first_kw=None, second_kw=None) -> dict:
+    """vtvl_tower sequence: first = (Interface, CaptureSetup), second likewise; seq overrides sequence.toml."""
+    (v1, c1), (v2, c2) = first, second
+    q = {**sequence_from_file(), **(seq or {})}
+    args = [str(exe), "sequence", *cli_args(tw, v1), *_vehicle_sets("--set", v1, c1, **(first_kw or {})),
+            *_vehicle_sets("--set2", v2, c2, **(second_kw or {}))]
+    for k, x in q.items():
+        args += ["--seq", k, repr(float(x))]
+    args += ["--state", *[repr(float(x)) for x in gate_state(tw, v1, c1)[:19]],
+             "--state2", *[repr(float(x)) for x in gate_state(tw, v2, c2)[:19]],
+             "--dt", repr(dt or tw.dt), "--duration", repr(float(durations[0])), "--duration2", repr(float(durations[1]))]
+    r = subprocess.run(args, capture_output=True, text=True)
+    return json.loads(r.stdout)
+
+
+def cap_from_trace(trace_csv: Path, r: dict, cs: CaptureSetup, tw: Tower) -> list[bool]:
+    """CAP-1..CAP-8 recomputed independently (from capture.hpp's definitions, not the C++): the contact values from
+    the run's JSON, everything after cut-off from the 0.05 s CSV trace (windows sampled; contact and strike flags
+    latched between rows by the C++, so a brief event is not lost between samples)."""
+    import csv as _csv
+    lim = cs.criteria
+    rows = [{k: float(x) for k, x in row.items()} for row in _csv.DictReader(open(trace_csv, newline=""))]
+    if r["first_contact_s"] < 0:
+        return [False] * 8
+    c = [r["lateral_error_at_contact_m"] <= lim["cap1_lateral"],
+         abs(r["vertical_speed_at_contact_m_s"]) <= lim["cap2_vz"],
+         r["lateral_speed_at_contact_m_s"] <= lim["cap3_vh"],
+         r["tilt_at_contact_deg"] <= lim["cap4_tilt_deg"] and r["tilt_rate_at_contact_deg_s"] <= lim["cap4_rate_deg_s"]]
+    stroke = max(max(-x["z0"], -x["z1"]) for x in rows)
+    c.append(all(r["max_arm_load_n"][i] <= tw.arms[i].rated_load for i in range(2))
+             and stroke < min(a.stroke for a in tw.arms))
+    c.append(not any(x["strike"] for x in rows))
+    tc = r["cutoff_s"]
+    if tc < 0:
+        return c + [False, False]
+    after = [(x["t"] - tc, x) for x in rows if x["t"] >= tc]
+    rate = lambda x: math.hypot(x["wy"], x["wz"]) / DEG  # noqa: E731
+    rest = [x for d, x in after if lim["settle"] <= d <= lim["settle"] + lim["rest_window"]]
+    lost = [d for d, x in after if d <= lim["hold"] and not (x["on0"] and x["on1"])]
+    c.append(bool(rest) and max(math.hypot(x["vx"], x["vy"], x["vz"]) for x in rest) <= lim["rest_speed"]
+             and max(rate(x) for x in rest) <= lim["rest_rate_deg_s"] and not [d for d in lost if d <= lim["settle"]])
+    early = [rate(x) for d, x in after if d <= lim["swing_window"]]
+    late = [rate(x) for d, x in after if lim["hold"] - lim["swing_window"] <= d <= lim["hold"]]
+    c.append(bool(late) and not lost and max(late) <= lim["swing_decay_max"] * max(early))
+    return c

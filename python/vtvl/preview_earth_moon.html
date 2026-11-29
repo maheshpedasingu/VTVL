@@ -71,6 +71,7 @@ label.ck { display:flex; gap:6px; align-items:center; color:var(--ink2); font-si
   <div class="seg panel" role="tablist" style="position:static">
     <button role="tab" id="tab-launch" aria-selected="true">Launch &amp; separation</button>
     <button role="tab" id="tab-moon" aria-selected="false">To the Moon and back</button>
+    <button role="tab" id="tab-catch" aria-selected="false" hidden>Tower catch</button>
   </div>
 </header>
 <div id="hud" class="panel" aria-live="off"></div>
@@ -165,6 +166,18 @@ const scenes = {
   moon: { t0: 0, t1: M.craft[M.craft.length - 1][0], speeds: [600, 3600, 21600, 86400], speed: 21600, events: moonEvents,
           cams: [["top", "Top"], ["chase", "Chase"], ["moon", "Moon close"]], cam: "top", who: [], follow: "craft" },
 };
+const C = DATA.catch || null;                 // DC1-13: the tower catch (vtvl_tower), or null
+const CT = C ? C.vehicles.booster.track[C.vehicles.booster.track.length - 1][0] : 0;   // the booster segment's length
+if (C) {
+  const ev = (v, t0, who) => [[t0 + v.events.arms, who + ": arms closing", "Both arms commanded to the pre-catch gap"],
+    [t0 + v.events.contact, who + ": hardpoint contact", num(-v.contact.vz, 2) + " m/s down, " + num(v.contact.lateral, 2) + " m off the axis"],
+    [t0 + v.events.cutoff, who + ": engine cut-off", "Both arms carry the vehicle; thrusters damp the swing"],
+    [t0 + v.track[v.track.length - 1][0] - 0.5, who + ": " + v.outcome.toUpperCase(), v.cap.map((x, i) => "CAP-" + (i + 1) + (x ? " ✓" : " ✗")).join("  ")]];
+  scenes.catch = { t0: 0, t1: 2 * CT, speeds: [0.5, 1, 2, 4, 8], speed: 2,
+    events: [...ev(C.vehicles.booster, 0, "Booster"), [CT, "Tower reset", "Booster lowered and released, arms opened: ready at +" + num(C.sequence.ready_again_s) + " s (skipped here)"],
+             ...ev(C.vehicles.ship, CT, "Spacecraft")],
+    cams: [["side", "Side"], ["arms", "Arms close-up"], ["top", "From above"]], cam: "side", who: [], follow: "" };
+}
 let key = "launch", S = scenes.launch, t = -8, playing = false, lastNow = 0, shownEvent = -1;
 const cam = { yaw: 0, pitch: 0.2, dist: 0.35, target: [0, 0, 0] };
 
@@ -615,6 +628,70 @@ function drawMoon() {
   drawVehicles();
 }
 
+// ================= the tower catch (DC1-13) =================
+// Tower frame T (vtvl_tower): x toward the catch side, column at x < 0, z up. Page tower frame: origin at the catch axis
+// on the ground, +x toward the column (towerAt().x), +y up, +z = T's y. Geometry and motion from the simulation.
+function catchTowerMesh() {
+  const m = new Mesh(), T = C.tower, cx = T.catch_x_m, k = T.column_m, steel = [0.42, 0.43, 0.45, 0.6, 0], dark = [0.22, 0.23, 0.25, 0.4, 0];
+  const x0 = cx - k[1], x1 = cx - k[0];                              // the column box, as simulated (its x range flipped)
+  m.box([(x0 + x1) / 2, (k[4] + k[5]) / 2, (k[2] + k[3]) / 2], [(x1 - x0) / 2, 0, 0], [0, (k[5] - k[4]) / 2, 0], [0, 0, (k[3] - k[2]) / 2], steel);
+  const Hc = T.carriage_height_m, px = cx - T.arms[0].pivot_x;
+  m.box([(px + x0) / 2, Hc + 0.5, 0], [(x0 - px) / 2 + 0.8, 0, 0], [0, 2.5, 0], [0, 0, Math.abs(T.arms[0].pivot_y) + 1.5], dark);   // carriage
+  for (const a of T.arms) m.box([px, Hc, a.pivot_y], [1.2, 0, 0], [0, 1.6, 0], [0, 0, 1.2], dark);                              // pivots
+  m.lathe([[30, 0.05], [0, 0.05]], [0.5, 0.5, 0.48, 0.05, 0], 40, 0, 2 * Math.PI, [cx / 2, 0, 0]);
+  return m;
+}
+function rodMesh(len, r, col) { const m = new Mesh(); m.lathe([[0, 0], [r, 0], [r, len], [0, len]], col, 20); return m; }
+const meshCT = g2 && C && upload(g2, vP, catchTowerMesh());
+const meshArm = g2 && C && upload(g2, vP, rodMesh(C.tower.arms[0].length, C.tower.arms[0].radius, [0.62, 0.63, 0.66, 0.7, 0]));
+const meshPin = g2 && C && Object.fromEntries(Object.entries(C.vehicles).map(([k, v]) =>
+  [k, upload(g2, vP, rodMesh(v.hardpoints[0].protrusion_m, v.hardpoints[0].radius_m, [0.95, 0.75, 0.25, 0.3, 0]))]));
+function catchAt(tc) {                           // which vehicle, its segment time, and the interpolated row
+  const who = tc < CT ? "booster" : "ship", v = C.vehicles[who], ts = tc < CT ? tc : tc - CT, P = v.track;
+  if (ts <= P[0][0]) return { who, v, ts, r: P[0] }; if (ts >= P[P.length - 1][0]) return { who, v, ts, r: P[P.length - 1] };
+  const [i, j] = find(P, ts), a = P[i], b = P[j], f = (ts - a[0]) / (b[0] - a[0]);
+  const r = a.map((x, k) => x + f * (b[k] - x)), qn = Math.hypot(r[4], r[5], r[6], r[7]); for (let k = 4; k < 8; k++) r[k] /= qn;
+  return { who, v, ts, r };
+}
+function qrot(q, v) { const [w, x, y, z] = q, t = mul(cross([x, y, z], v), 2); return add(add(v, mul(t, w)), cross([x, y, z], t)); }
+function drawCatch() {
+  const tw = towerAt(0), cx = C.tower.catch_x_m;
+  const Td = d => add(add(mul(tw.x, -d[0]), mul(tw.up, d[2])), mul(tw.z, d[1]));                     // a T direction in the world
+  const Tw = p => add(tw.p, mul(add(add(mul(tw.x, cx - p[0]), mul(tw.up, p[2])), mul(tw.z, p[1])), 1 / 1000));   // a T point (m) -> km
+  const c = catchAt(t), v = c.v, r = c.r, q = r.slice(4, 8), Hc = C.tower.carriage_height_m;
+  cam.U = tw.up;
+  cam.target = S.cam === "arms" ? Tw([cx, 0, Hc + 1]) : S.cam === "top" ? Tw([cx, 0, Hc]) : Tw([cx * 0.6, 0, Hc - 15]);
+  B = basis(); drawList = [];
+  drawBackground(0, null); ctx.clearRect(0, 0, W, H);
+  queueBasis(meshCT, tw.p, tw.x, tw.up, tw.z);
+  queueBasis(meshPad, padAt(0), tw.x, tw.up, tw.z);
+  for (let i = 0; i < 2; i++) {                                 // the arms at their simulated angle and shock-absorber travel
+    const a = C.tower.arms[i], th = r[8 + 2 * i], dz = r[9 + 2 * i];
+    const dir = Td([Math.cos(th), -a.sign * Math.sin(th), 0]), X = Td([0, 0, 1]);
+    queueBasis(meshArm, Tw([a.pivot_x, a.pivot_y, Hc + dz]), X, dir, cross(X, dir));
+  }
+  const bx = Td(qrot(q, [1, 0, 0])), by = Td(qrot(q, [0, 1, 0])), bz = Td(qrot(q, [0, 0, 1])), cg = [r[1], r[2], r[3]];
+  const atBody = s => Tw(add(cg, qrot(q, [s - v.x_cg_m, 0, 0])));
+  const thr = clamp(r[12] / v.max_thrust_n, 0, 1);
+  if (c.who === "booster") {
+    const p = atBody(v.length_m), offM = mul(sub(p, B.pos), 1000);
+    drawList.push({ mesh: meshB, rot: [...bz, ...bx, ...by], off: offM, dist: len(offM), glow: thr,
+      plumes: thr > 0.001 ? [{ ...plume(thr, 0, -BEXIT, 4.4, 0), off: add(offM, mul(bx, -BEXIT)) }] : [] });
+  } else {
+    const p = atBody(0), offM = mul(sub(p, B.pos), 1000);
+    drawList.push({ mesh: meshS, rot: [...bz, ...bx, ...by], off: offM, dist: len(offM), glow: thr,
+      plumes: thr > 0.001 ? [{ ...plume(thr, 0, SEXIT, 4.6, 0), off: add(offM, mul(bx, SEXIT)) }] : [] });
+  }
+  for (const h of v.hardpoints) {                                // the hardpoints, where the simulation puts them
+    const az = h.azimuth_deg * Math.PI / 180, er = [0, Math.cos(az), Math.sin(az)];
+    const root = Tw(add(cg, qrot(q, add([h.station_m - v.x_cg_m, 0, 0], mul(er, v.diameter_m / 2)))));
+    const Y = Td(qrot(q, er)); queueBasis(meshPin[c.who], root, bx, Y, cross(bx, Y));
+  }
+  label(atBody(v.length_m), v.name + (MODEL ? " (stand-in shape)" : ""), c.who === "booster" ? "#ff9b9b" : "#9fe2ff");
+  label(Tw([cx - C.tower.column_m[0] / 2, 0, C.tower.column_m[5]]), "Catch tower (simulated geometry)", "#ffcf70");
+  drawVehicles();
+}
+
 // ================= HUD, events, loop =================
 function hud() {
   const tc = Math.max(t, 0); let html;
@@ -633,6 +710,20 @@ function hud() {
       <div class="m">${rows.map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join("")}</div>
       <div class="lbl"><span>Engine throttle</span><span>${num(thr * 100)} %</span></div><div class="bar"><i style="width:${clamp(thr, 0, 1) * 100}%"></i></div>
       <div class="lights"><em class="${st("stack")}">STACK</em><em class="${st("ship")}">SPACECRAFT</em><em class="${st("booster")}">BOOSTER</em></div>`;
+  } else if (key === "catch") {
+    const c = catchAt(t), v = c.v, r = c.r, e = v.events, q = r.slice(4, 8), Hc = C.tower.carriage_height_m;
+    const pin = add([r[1], r[2], r[3]], qrot(q, [v.hardpoints[0].station_m - v.x_cg_m, 0, 0])), seat = Hc + C.tower.arms[0].radius + v.hardpoints[0].radius_m;
+    const ax = qrot(q, [1, 0, 0]), tilt = Math.acos(clamp(ax[2], -1, 1)) * 180 / Math.PI;
+    const k = Math.max(0, find(v.track, c.ts)[0]), r0 = v.track[Math.max(0, k - 1)], r1 = v.track[Math.min(v.track.length - 1, k + 1)];
+    const vz = r1[0] > r0[0] ? (r1[3] - r0[3]) / (r1[0] - r0[0]) : 0;
+    const armsState = c.ts < e.arms ? "" : c.ts < e.closed ? "burn" : "on";
+    html = `<div class="clock">T${fmtT(c.ts)}</div><div class="who">${v.name}: tower catch</div>
+      <div class="m"><span>Pins above the seat</span><b>${num(pin[2] - seat, 2)} m</b><span>Off the catch axis</span><b>${num(Math.hypot(pin[0] - C.tower.catch_x_m, pin[1]), 2)} m</b>
+      <span>Vertical speed</span><b>${num(vz, 2)} m/s</b><span>Tilt</span><b>${num(tilt, 2)}°</b>
+      <span>Arm angles</span><b>${num(r[8] * 180 / Math.PI, 1)}° / ${num(r[10] * 180 / Math.PI, 1)}°</b><span>Shock absorbers</span><b>${num(-r[9], 2)} / ${num(-r[11], 2)} m</b>
+      <span>Result</span><b>${v.outcome}</b></div>
+      <div class="lbl"><span>Engine thrust</span><span>${num(r[12] / v.max_thrust_n * 100)} %</span></div><div class="bar"><i style="width:${clamp(r[12] / v.max_thrust_n, 0, 1) * 100}%"></i></div>
+      <div class="lights"><em class="${armsState}">ARMS</em><em class="${c.ts >= e.contact ? "on" : ""}">CONTACT</em><em class="${c.ts >= e.cutoff ? "on" : ""}">ENGINE CUT</em></div>`;
   } else {
     const c = sample(M.craft, t), mo = sample(M.moon, t), alt = geoAlt(c.p), dm = len(sub(c.p, mo.p)) - RM;
     html = `<div class="clock">T${fmtT(t)}</div><div class="who">Spacecraft (free return)</div>
@@ -648,7 +739,7 @@ function hud() {
 }
 let toastTimer;
 function toast(a, b) { const el = $("toast"); el.innerHTML = a + `<small>${b}</small>`; el.style.opacity = 1; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.style.opacity = 0, 3200); }
-function frame() { if (key === "launch") drawLaunch(); else drawMoon(); hud(); }
+function frame() { if (key === "launch") drawLaunch(); else if (key === "catch") drawCatch(); else drawMoon(); hud(); }
 function cameraEase() {
   const fol = followed(Math.max(t, 0)), alt = geoAlt(fol.s.p);
   const want = S.cam === "wide" ? clamp(8 + alt * 6, 8, 3500) : S.cam === "side" ? 0.42 : (t > tSep + 6 && t < tSep + 60 ? 0.45 : 0.24);
@@ -664,8 +755,12 @@ function loop(now) {
 function setPlay(v) { playing = v; $("play").textContent = v ? "❚❚" : "▶"; $("play").setAttribute("aria-label", v ? "Pause" : "Play");
   if (v) { if (t >= S.t1) t = S.t0; lastNow = performance.now(); requestAnimationFrame(loop); } }
 function initialCamera() {
-  cam.U = key === "launch" && S.cam !== "earth" ? unit(S.cam === "pad" ? padAt(Math.max(t, 0)) : stackAt(Math.max(t, 0)).p) : [0, 0, 1];
-  if (key === "launch" && S.cam === "pad") { const tw = towerAt(Math.max(t, 0)); setCamDirection(add(mul(tw.z, -1), mul(tw.up, 0.22))); cam.dist = 1.25; }
+  cam.U = key === "catch" ? towerAt(0).up : key === "launch" && S.cam !== "earth" ? unit(S.cam === "pad" ? padAt(Math.max(t, 0)) : stackAt(Math.max(t, 0)).p) : [0, 0, 1];
+  if (key === "catch") { const tw = towerAt(0);
+    if (S.cam === "top") { setCamDirection(add(tw.up, mul(tw.z, -0.15))); cam.dist = 0.16; }
+    else if (S.cam === "arms") { setCamDirection(add(add(mul(tw.z, -1), mul(tw.x, -0.6)), mul(tw.up, 0.25))); cam.dist = 0.06; }
+    else { setCamDirection(add(add(mul(tw.z, -1), mul(tw.x, -0.25)), mul(tw.up, 0.12))); cam.dist = 0.24; } }
+  else if (key === "launch" && S.cam === "pad") { const tw = towerAt(Math.max(t, 0)); setCamDirection(add(mul(tw.z, -1), mul(tw.up, 0.22))); cam.dist = 1.25; }
   else if (key === "launch") { const up = unit(DATA.pad0_km), s = sample(L.stack, 40), side = unit(cross(up, unit(s.v)));
     setCamDirection(add(side, mul(up, 0.12))); cam.dist = S.cam === "earth" ? 4.2 * RE : S.cam === "wide" ? 40 : S.cam === "side" ? 0.42 : 0.24; }
   else { const a = M.craft[0], b = M.craft[Math.floor(M.craft.length / 3)], n = unit(cross(a.slice(1, 4), b.slice(1, 4)));
@@ -674,7 +769,7 @@ function initialCamera() {
 }
 function setScene(k) {
   key = k; S = scenes[k]; t = S.t0; shownEvent = -1; setPlay(false);
-  $("tab-launch").setAttribute("aria-selected", k === "launch"); $("tab-moon").setAttribute("aria-selected", k === "moon");
+  $("tab-launch").setAttribute("aria-selected", k === "launch"); $("tab-moon").setAttribute("aria-selected", k === "moon"); $("tab-catch").setAttribute("aria-selected", k === "catch");
   $("speed").innerHTML = S.speeds.map(v => `<option value="${v}" ${v === S.speed ? "selected" : ""}>${v >= 3600 ? v / 3600 + " h" : v >= 60 ? v / 60 + " min" : v + "×"} per s</option>`).join("");
   $("cams").innerHTML = S.cams.map(([id, n]) => `<button data-c="${id}" aria-pressed="${id === S.cam}">${n}</button>`).join("");
   $("who").innerHTML = S.who.map(([id, n]) => `<button data-w="${id}" aria-pressed="${id === S.follow}">${n}</button>`).join("");
@@ -692,7 +787,13 @@ function about() {
     <p><b>Computed, not drawn by hand:</b> every position; the attitude axis (the stack's steering law: vertical, kick, gravity turn; the booster's commanded thrust direction; the spacecraft's linear-tangent law); throttle; telemetry; every event time. From the C++ programs (ascent, recovery, J2 orbit) and their Python references.</p>
     ${MODEL ? `<p><b>Visual stand-in (E3-A1):</b> the 3D vehicles are “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, licensed <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (<a href="${MODEL.credit.source}" target="_blank" rel="noopener">source</a>); changed for this page: logo and serial numbers removed, simplified, scaled to the 9 m diameter, recoloured without textures. <b>It is only a picture.</b> Every number here is the project's hypothetical vehicle (2,889 t, its own engines, staging and recovery result), <b>not Starship's and not SpaceX's</b>; this page is not affiliated with or endorsed by SpaceX or the model's author.</p>` : ""}
     <p><b>${MODEL ? "When no stand-in is loaded" : "Original and illustrative"}:</b> the two 3D vehicles (VTVL-B1 booster: nine engines, grid fins, tower-catch hardpoints; VTVL-S1 spacecraft: windward heat shield, flaps, two sea-level and four vacuum engines) are designed for this page after the general layout in Part 1, not copied from any real vehicle. Only the 9 m diameter is a model value; lengths, flames, the separation puff, sky and lighting are illustrative. Roll about the axis is not modelled (3-DoF): the heat shield is drawn facing the Earth. Hypothetical vehicle; truth-fed guidance. The booster recovery is infeasible: the recorded finding.</p>
-    <p><b>Catch tower:</b> placed at the S-08 position (${DATA.site.tower_e_m} m east, ${DATA.site.tower_n_m} m north of the pad; catch height ${DATA.site.catch_height_m} m, approach gate ${DATA.site.gate_height_m} m: UNRESOLVED placeholders). Its shape, height and arms are illustrative. Capture is not modelled yet (roadmap Phase 26), and this booster does not reach the gate, so no catch is shown.</p>`
+    <p><b>Catch tower:</b> placed at the S-08 position (${DATA.site.tower_e_m} m east, ${DATA.site.tower_n_m} m north of the pad; catch height ${DATA.site.catch_height_m} m, approach gate ${DATA.site.gate_height_m} m: UNRESOLVED placeholders). Its shape, height and arms are illustrative here. This booster does not reach the gate in the launch scene (the return is infeasible); ${C ? "the <b>Tower catch</b> tab shows the DC-1 capture from a prescribed gate state" : "the capture scene needs vtvl_tower"}.</p>`
+  : key === "catch" ? `<h2>What you are watching</h2>
+    <dl><dt>Booster</dt><dd>${C.vehicles.booster.outcome}: contact at ${num(-C.vehicles.booster.contact.vz, 2)} m/s, ${num(C.vehicles.booster.contact.lateral, 2)} m off the axis, ${num(C.vehicles.booster.contact.tilt, 2)}°; peak arm load ${num(C.vehicles.booster.contact.load_mn, 2)} MN</dd>
+    <dt>Spacecraft</dt><dd>${C.vehicles.ship.outcome}: contact at ${num(-C.vehicles.ship.contact.vz, 2)} m/s, ${num(C.vehicles.ship.contact.lateral, 2)} m off the axis, ${num(C.vehicles.ship.contact.tilt, 2)}°; peak arm load ${num(C.vehicles.ship.contact.load_mn, 2)} MN</dd>
+    <dt>Sequence</dt><dd>${C.sequence.summary.replace("_", " ")}; tower ready again ${num(C.sequence.ready_again_s)} s after the booster's run began (the reset is skipped here)</dd></dl>
+    <p><b>Computed, not drawn by hand:</b> every position and attitude, the arm angles and shock-absorber travel, the engine thrust and every event, from <code>vtvl_tower</code> (DC-1, docs/reports/DC1_INC3_CRITERIA_SEQUENCE.md). The tower column, carriage, arm positions and the hardpoints are the simulation's geometry. <b>Each vehicle starts at a prescribed gate state</b> (DC-1): this is not the end of a flown return, and no booster return reaches the gate yet.</p>
+    <p><b>Illustrative:</b> the vehicle shapes${MODEL ? " (the credited stand-in, E3-A1)" : ""}, flames and lighting; the tower's look. Hypothetical tower and vehicles; every value is an UNRESOLVED placeholder.</p>`
   : `<h2>What you are watching</h2><dl><dt>TLI</dt><dd>${m.tli_utc.replace("T", " ").replace(".000Z", " UTC")}, ${num(m.tli_dv_mps)} m/s</dd>
     <dt>Lunar flyby</dt><dd>${m.perilune_alt_km} km at T+${m.perilune_t_h} h; ${m.flyby}</dd><dt>Entry</dt><dd>${num(m.entry_speed_mps)} m/s at ${m.entry_fpa_deg}°</dd>
     <dt>Gravity</dt><dd>${m.gravity}; Moon ${m.moon_model}</dd></dl>
@@ -711,14 +812,15 @@ veh.addEventListener("touchmove", e => { if (e.touches.length !== 2) { pinch = n
   const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
   if (pinch) cam.dist = clamp(cam.dist * pinch / d, 0.04, 2e6); pinch = d; if (!playing) frame(); }, { passive: true });
 $("tab-launch").onclick = () => setScene("launch"); $("tab-moon").onclick = () => setScene("moon");
+if (C) { $("tab-catch").hidden = false; $("tab-catch").onclick = () => setScene("catch"); }
 $("play").onclick = () => setPlay(!playing);
 $("time").oninput = e => { t = S.t0 + (S.t1 - S.t0) * e.target.value / 10000; shownEvent = 99; frame(); };
 $("speed").onchange = e => S.speed = +e.target.value;
 $("info").onclick = () => { const o = $("about").classList.toggle("open"); $("info").setAttribute("aria-expanded", o); };
 addEventListener("keydown", e => { if (e.target.tagName === "INPUT" && e.target.type === "range") return;
   if (e.code === "Space") { e.preventDefault(); setPlay(!playing); }
-  if (e.code === "ArrowRight") { t = Math.min(S.t1, t + (key === "launch" ? 5 : 3600)); frame(); }
-  if (e.code === "ArrowLeft") { t = Math.max(S.t0, t - (key === "launch" ? 5 : 3600)); frame(); } });
+  if (e.code === "ArrowRight") { t = Math.min(S.t1, t + (key === "moon" ? 3600 : 5)); frame(); }
+  if (e.code === "ArrowLeft") { t = Math.max(S.t0, t - (key === "moon" ? 3600 : 5)); frame(); } });
 addEventListener("resize", () => { resize(); frame(); });
 resize(); setScene("launch");
 if (MODEL) $("credit").innerHTML = `Visual stand-in: “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, <a style="color:inherit" href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified. Numbers are the hypothetical VTVL vehicle, not SpaceX's.`;

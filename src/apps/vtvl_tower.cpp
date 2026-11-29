@@ -6,6 +6,11 @@
 //   vtvl_tower gap  [--set NAME VALUE ...] --clearance M
 //   vtvl_tower capture [--set NAME VALUE ...] --state 19 numbers --dt DT --duration T [--csv FILE]
 //                   (DC-1 increment 2: sensing, approach guidance and arm timing; the arms start at arms.open_deg)
+//   vtvl_tower sequence [--set NAME VALUE ...] [--set2 NAME VALUE ...] [--seq NAME VALUE ...] --state 19 numbers
+//                   --state2 19 numbers --dt DT --duration T --duration2 T
+//                   (DC-1 increment 3, DC1-10: first vehicle (--set), tower reset, second vehicle (--set2: vehicle.*,
+//                   hp0.*, hp1.*, approach.*, sensing.*, arms.*, criteria.* only); --seq: mount_height, lower_rate,
+//                   raise_rate, release, angle_tol_deg, stroke_tol, stroke_rate_tol, reset_timeout, arrival)
 //
 // NAME: tower.carriage_height, tower.catch_x, tower.gravity; contact.{stiffness,damping,ramp,friction,
 // friction_velocity}; arm.{pivot_x,pivot_y,length,radius,angle_min_deg,angle_max_deg,rate_deg_s,tau_s,mass,
@@ -15,7 +20,9 @@
 // lat_wn,lat_zeta,a_lat_max,v_lat_max,h_clear,clear_corridor,h_tau,corridor_v,k_v,h_align,v_descent,v_max,a_brake,corridor,corridor_x,tilt_max_deg,abort_height,abort_lateral,
 // abort_lateral_x,
 // abort_tilt_deg,support_fraction,support_s}; sensing.{rate_hz,pos_sigma,vel_sigma,bias_x,bias_y,bias_z,att_sigma_deg,
-// rate_sigma_deg_s,filter_tau,seed}; arms.{open_deg,lead_s,clearance,delay0,delay1,enabled0,enabled1}.
+// rate_sigma_deg_s,filter_tau,att_bias_y_deg,seed}; arms.{open_deg,lead_s,clearance,delay0,delay1,enabled0,enabled1};
+// criteria.{cap1_lateral,cap2_vz,cap3_vh,cap4_tilt_deg,cap4_rate_deg_s,settle,rest_window,rest_speed,rest_rate_deg_s,hold,
+// swing_window,swing_decay_max} (DC1-09).
 // State: x y z vx vy vz qw qx qy qz wx wy wz th0 z0 zd0 th1 z1 zd1 (T frame; q body->T; angles rad).
 #include <cmath>
 #include <cstdio>
@@ -27,6 +34,7 @@
 #include <vector>
 
 #include "tower/capture.hpp"
+#include "tower/sequence.hpp"
 #include "tower/tower.hpp"
 
 namespace {
@@ -62,6 +70,7 @@ struct Capture {
     Approach ap;
     Sensing se;
     ArmLogic arms;
+    CaptureLimits lim;
 };
 
 bool set_capture(Capture& c, const std::string& g, const std::string& k, double v) {
@@ -76,7 +85,8 @@ bool set_capture(Capture& c, const std::string& g, const std::string& k, double 
             {"h_align", &a.h_align_m},         {"v_descent", &a.v_descent_m_s},       {"v_max", &a.v_max_m_s},
             {"a_brake", &a.a_brake_m_s2},      {"corridor", &a.corridor_m},           {"corridor_x", &a.corridor_x_m}, {"tilt_max_deg", &a.tilt_max_deg},
             {"abort_height", &a.abort_height_m}, {"abort_lateral", &a.abort_lateral_m}, {"abort_lateral_x", &a.abort_lateral_x_m}, {"abort_tilt_deg", &a.abort_tilt_deg},
-            {"support_fraction", &a.support_fraction}, {"support_s", &a.support_s}};
+            {"support_fraction", &a.support_fraction}, {"support_s", &a.support_s},
+            {"hang_damping", &a.hang_damping_nm_s}, {"hang_torque_max", &a.hang_torque_max_nm}};
         const auto it = m.find(k);
         if (it == m.end()) throw std::invalid_argument("unknown approach value: " + k);
         *it->second = v;
@@ -93,9 +103,21 @@ bool set_capture(Capture& c, const std::string& g, const std::string& k, double 
                                                {"vel_sigma", &s.vel_sigma_m_s}, {"bias_x", &s.pos_bias_m.x},
                                                {"bias_y", &s.pos_bias_m.y},     {"bias_z", &s.pos_bias_m.z},
                                                {"att_sigma_deg", &s.att_sigma_deg}, {"rate_sigma_deg_s", &s.rate_sigma_deg_s},
-                                               {"filter_tau", &s.filter_tau_s}};
+                                               {"filter_tau", &s.filter_tau_s}, {"att_bias_y_deg", &s.att_bias_y_deg}};
         const auto it = m.find(k);
         if (it == m.end()) throw std::invalid_argument("unknown sensing value: " + k);
+        *it->second = v;
+        return true;
+    }
+    if (g == "criteria") {
+        CaptureLimits& l = c.lim;
+        const std::map<std::string, double*> m{
+            {"cap1_lateral", &l.cap1_lateral_m}, {"cap2_vz", &l.cap2_vz_m_s},           {"cap3_vh", &l.cap3_vh_m_s},
+            {"cap4_tilt_deg", &l.cap4_tilt_deg}, {"cap4_rate_deg_s", &l.cap4_rate_deg_s}, {"settle", &l.settle_s},
+            {"rest_window", &l.rest_window_s},   {"rest_speed", &l.rest_speed_m_s},     {"rest_rate_deg_s", &l.rest_rate_deg_s},
+            {"hold", &l.hold_s},                 {"swing_window", &l.swing_window_s},   {"swing_decay_max", &l.swing_decay_max}};
+        const auto it = m.find(k);
+        if (it == m.end()) throw std::invalid_argument("unknown criteria value: " + k);
         *it->second = v;
         return true;
     }
@@ -160,6 +182,50 @@ void set_value(Tower& tw, Interface& ve, const std::string& name, double v, Capt
     }
 }
 
+std::string cap_json(const CapResult& c) {
+    std::string o = "\"cap\": [";
+    for (std::size_t i = 0; i < 8; ++i) o += std::string(i ? ", " : "") + (c.pass[i] ? "true" : "false");
+    char b[512];
+    std::snprintf(b, sizeof b,
+                  "], \"rest_max_speed_m_s\": %.17g, \"rest_max_rate_deg_s\": %.17g, \"support_lost_s\": %.17g, "
+                  "\"swing_early_deg_s\": %.17g, \"swing_late_deg_s\": %.17g, \"swing_ratio\": %.17g, \"max_stroke_m\": %.17g, \"reasons\": [",
+                  c.rest_max_speed_m_s, c.rest_max_rate_deg_s, c.support_lost_s, c.swing_early_deg_s, c.swing_late_deg_s, c.swing_ratio,
+                  c.max_stroke_m);
+    o += b;
+    for (std::size_t i = 0; i < c.reasons.size(); ++i) o += (i ? ", \"" : "\"") + c.reasons[i] + "\"";
+    return o + "]";
+}
+
+void set_seq(SequenceValues& q, const std::string& k, double v) {
+    const std::map<std::string, double*> m{{"mount_height", &q.mount_height_m}, {"lower_rate", &q.lower_rate_m_s},
+                                           {"raise_rate", &q.raise_rate_m_s},   {"release", &q.release_s},
+                                           {"angle_tol_deg", &q.angle_tol_deg}, {"stroke_tol", &q.stroke_tol_m},
+                                           {"stroke_rate_tol", &q.stroke_rate_tol_m_s}, {"reset_timeout", &q.reset_timeout_s},
+                                           {"arrival", &q.arrival_s}};
+    const auto it = m.find(k);
+    if (it == m.end()) throw std::invalid_argument("unknown sequence value: " + k);
+    *it->second = v;
+}
+
+std::string capture_json(const Tower& tw, const Interface& ve, const CaptureRun& R) {
+    auto pair = [](const std::array<double, 2>& p) {
+        char b[96];
+        std::snprintf(b, sizeof b, "[%.17g, %.17g]", p[0], p[1]);
+        return std::string(b);
+    };
+    char b[2048];
+    std::snprintf(b, sizeof b,
+                  "{\"outcome\": \"%s\", \"t_end\": %.17g, \"first_contact_s\": %.17g, \"lateral_error_at_contact_m\": %.17g, "
+                  "\"vertical_speed_at_contact_m_s\": %.17g, \"lateral_speed_at_contact_m_s\": %.17g, \"tilt_at_contact_deg\": %.17g, "
+                  "\"tilt_rate_at_contact_deg_s\": %.17g, \"cutoff_s\": %.17g, \"abort_s\": %.17g, \"first_strike_s\": %.17g, "
+                  "\"arm_command_s\": %s, \"arms_closed_s\": %s, \"max_arm_load_n\": %s, \"seat_height_m\": %.17g, ",
+                  R.outcome.c_str(), R.t_end, R.first_contact_s, R.lateral_error_at_contact_m, R.vertical_speed_at_contact_m_s,
+                  R.lateral_speed_at_contact_m_s, R.tilt_at_contact_deg, R.tilt_rate_at_contact_deg_s, R.cutoff_s, R.abort_s,
+                  R.first_strike_s, pair(R.arm_command_s).c_str(), pair(R.arms_closed_s).c_str(), pair(R.max_arm_load_n).c_str(),
+                  seat_height(tw, ve));
+    return std::string(b) + cap_json(R.cap) + "}";
+}
+
 int run(const std::vector<std::string>& a) {
     Tower tw;
     Interface ve;
@@ -170,7 +236,15 @@ int run(const std::vector<std::string>& a) {
     Inputs in;
     double dt = 0.0, duration = 0.0, clearance = -1.0;
     std::string csv;
-    Capture cap;
+    Capture cap, cap2;
+    Tower tw_unused;
+    Interface ve2;
+    ve2.name = "vehicle2";
+    ve2.hardpoints[1].azimuth_deg = 180.0;
+    SequenceValues seq;
+    S s2{};
+    bool have_state2 = false;
+    double duration2 = 0.0;
     const std::string mode = a.empty() ? "" : a[0];
     for (std::size_t k = 1; k < a.size(); ++k) {
         const std::string& x = a[k];
@@ -181,6 +255,25 @@ int run(const std::vector<std::string>& a) {
             need(2);
             set_value(tw, ve, a[k + 1], num(a[k + 2]), &cap);
             k += 2;
+        } else if (x == "--set2") {
+            need(2);
+            const std::string g = a[k + 1].substr(0, a[k + 1].find('.'));
+            if (g == "tower" || g == "column" || g == "contact" || g == "arm" || g == "arm0" || g == "arm1")
+                throw std::invalid_argument("--set2 takes vehicle values only: " + a[k + 1]);
+            set_value(tw_unused, ve2, a[k + 1], num(a[k + 2]), &cap2);
+            k += 2;
+        } else if (x == "--seq") {
+            need(2);
+            set_seq(seq, a[k + 1], num(a[k + 2]));
+            k += 2;
+        } else if (x == "--state2") {
+            need(19);
+            for (std::size_t i = 0; i < 19; ++i) s2[i] = num(a[k + 1 + i]);
+            k += 19;
+            have_state2 = true;
+        } else if (x == "--duration2") {
+            need(1);
+            duration2 = num(a[++k]);
         } else if (x == "--state") {
             need(19);
             for (std::size_t i = 0; i < 19; ++i) s[i] = num(a[k + 1 + i]);
@@ -217,12 +310,30 @@ int run(const std::vector<std::string>& a) {
         std::printf("{\"ok\": true, \"gap_angle_rad\": [%.17g, %.17g]}\n", gap_angle(tw, 0, ve, clearance), gap_angle(tw, 1, ve, clearance));
         return 0;
     }
+    if (mode == "sequence") {
+        if (!have_state || !have_state2 || !(dt > 0.0) || !(duration > 0.0) || !(duration2 > 0.0))
+            throw std::invalid_argument("sequence needs --state, --state2, --dt > 0, --duration > 0 and --duration2 > 0");
+        ve2.validate();
+        VehicleCase c1{ve, cap.ap, cap.se, cap.arms, cap.lim, s, duration};
+        VehicleCase c2{ve2, cap2.ap, cap2.se, cap2.arms, cap2.lim, s2, duration2};
+        const SequenceRun R = run_sequence(tw, c1, c2, seq, dt);
+        std::printf("{\"ok\": true, \"summary\": \"%s\", \"first_outcome\": \"%s\", \"second_outcome\": \"%s\", "
+                    "\"second_flown\": %s, \"ready_again_s\": %.17g, \"reset_angle_err_deg\": [%.17g, %.17g], "
+                    "\"reset_stroke_m\": [%.17g, %.17g], \"events\": [",
+                    R.summary.c_str(), R.first_outcome.c_str(), R.second_outcome.c_str(), R.second_flown ? "true" : "false", R.ready_again_s,
+                    R.reset_angle_err_deg[0], R.reset_angle_err_deg[1], R.reset_stroke_m[0], R.reset_stroke_m[1]);
+        for (std::size_t i = 0; i < R.events.size(); ++i)
+            std::printf("%s[\"%s\", %.17g]", i ? ", " : "", R.events[i].state.c_str(), R.events[i].t_s);
+        std::printf("], \"first\": %s, \"second\": %s, \"label\": \"DC-1: placeholder tower sequence and reset (UNRESOLVED)\"}\n",
+                    capture_json(tw, ve, R.first).c_str(), R.second_flown ? capture_json(tw, ve2, R.second).c_str() : "null");
+        return 0;
+    }
     if (mode == "capture") {
         if (!have_state || !(dt > 0.0) || !(duration > 0.0)) throw std::invalid_argument("capture needs --state, --dt > 0 and --duration > 0");
-        const CaptureRun R = fly_capture(tw, ve, cap.ap, cap.se, cap.arms, s, duration, dt);
+        const CaptureRun R = fly_capture(tw, ve, cap.ap, cap.se, cap.arms, cap.lim, s, duration, dt);
         if (!csv.empty()) {
             std::ofstream f(csv);
-            f << "t,x,y,z,vx,vy,vz,qw,qx,qy,qz,wx,wy,wz,th0,z0,zd0,th1,z1,zd1,e_damp,e_fric,e_arm,thrust\n";
+            f << "t,x,y,z,vx,vy,vz,qw,qx,qy,qz,wx,wy,wz,th0,z0,zd0,th1,z1,zd1,e_damp,e_fric,e_arm,thrust,on0,on1,strike\n";
             char b[64];
             for (const auto& r : R.trace) {
                 for (std::size_t i = 0; i < r.size(); ++i) {
@@ -243,14 +354,16 @@ int run(const std::vector<std::string>& a) {
                     "\"lateral_speed_at_contact_m_s\": %.17g, \"tilt_at_contact_deg\": %.17g, \"tilt_rate_at_contact_deg_s\": %.17g, "
                     "\"cutoff_s\": %.17g, \"abort_s\": %.17g, \"first_strike_s\": %.17g, \"arm_command_s\": %s, \"arms_closed_s\": %s, "
                     "\"max_arm_load_n\": %s, \"min_arm_z_m\": %s, \"hover_margin\": %.17g, \"meas_pos_err_rms_m\": %.17g, "
-                    "\"filt_pos_err_rms_m\": %.17g, \"max_abs_ey_closing_m\": %.17g, \"seat_height_m\": %.17g, \"label\": \"DC-1 increment 2: placeholder sensing, guidance and arm timing (UNRESOLVED)\"}\n",
+                    "\"filt_pos_err_rms_m\": %.17g, \"max_abs_ey_closing_m\": %.17g, \"seat_height_m\": %.17g, %s, "
+                    "\"label\": \"DC-1: placeholder sensing, guidance, arm timing and capture criteria (UNRESOLVED)\"}\n",
                     R.first_contact_s, R.lateral_error_at_contact_m, R.vertical_speed_at_contact_m_s, R.lateral_speed_at_contact_m_s,
                     R.tilt_at_contact_deg, R.tilt_rate_at_contact_deg_s, R.cutoff_s, R.abort_s, R.first_strike_s, pair(R.arm_command_s).c_str(),
                     pair(R.arms_closed_s).c_str(), pair(R.max_arm_load_n).c_str(), pair(R.min_arm_z_m).c_str(), R.hover_margin,
-                    R.meas_pos_err_rms_m, R.filt_pos_err_rms_m, R.max_abs_ey_closing_m, seat_height(tw, ve));
+                    R.meas_pos_err_rms_m, R.filt_pos_err_rms_m, R.max_abs_ey_closing_m, seat_height(tw, ve), cap_json(R.cap).c_str());
+
         return 0;
     }
-    if (mode != "run") throw std::invalid_argument("mode must be run, gap or capture");
+    if (mode != "run") throw std::invalid_argument("mode must be run, gap, capture or sequence");
     if (!have_state || !(dt > 0.0) || !(duration > 0.0)) throw std::invalid_argument("run needs --state, --dt > 0 and --duration > 0");
     const long n = static_cast<long>(std::llround(duration / dt));
     const double e0 = energy(tw, ve, s);

@@ -5,6 +5,9 @@
 DC1-D1 (catch minimum throttle 0.30) and DC1-D2 (booster pre-catch clearance 0.2 m, approved after the first
 version of this report) are applied. Windows (MSVC): 300 of 300 C++ and 327 Python tests pass (before DC1-D2). Hypothetical tower and vehicles (E3); every value is an UNRESOLVED placeholder (`config/tower/`).
 
+**Superseded in part by increment 3** (`DC1_INC3_CRITERIA_SEQUENCE.md`): the outcomes are now `captured`,
+`capture_failed`, `aborted` and `tower_strike` (CAP-1 to CAP-8), and finding 5 (the swing) is answered by DC1-D3.
+
 The outcome labels here ("contact", "aborted", "no_contact", plus "strike" and "no_cutoff" flags) are
 increment 2's. **Nothing here is a capture success under CAP-1 to CAP-8**; those criteria, the tower state
 machine and reset, and the remaining scenarios are increment 3.
