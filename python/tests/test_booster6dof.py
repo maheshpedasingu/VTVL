@@ -280,3 +280,48 @@ def test_mission_controlled_replay_is_reported(exe, booster, body):
     assert c["max_gimbal_deg"] <= act.gimbal_limit_deg + 1e-9 and c["max_fin_deg"] <= act.fin_limit_deg + 1e-9
     assert c["max_rcs_nm"] <= act.rcs_torque_max + 1e-6
     assert c["max_error_deg"] > 10.0        # the recorded finding: the 10 deg/s flip outruns the placeholder RCS
+
+
+# --- RB-c: the guided 6-DoF return with the glide ------------------------------------------------
+
+def test_glide_attitude_puts_the_normal_force_along_the_chosen_direction(booster, body):
+    # booster6dof_guided.cpp glide_axis: x_B = -(cos a v + sin a n) gives a normal force along +n.
+    v = np.array([0.3, -0.2, -1.0]) / np.linalg.norm([0.3, -0.2, -1.0]) * 400.0
+    n = np.cross(v, [0.0, 0.0, 1.0])
+    n /= np.linalg.norm(n)
+    a = math.radians(4.0)
+    xb = -(math.cos(a) * v / np.linalg.norm(v) + math.sin(a) * n)
+    q = b6.q_along(xb)
+    mp = b6.mass_properties(booster, body, booster.dry + 30e3)
+    w_b = b6.q_rot(q * [1, -1, -1, -1], v)
+    f_b, _, alpha, _ = b6.aero_load(booster, body, mp, w_b, 0.5, 300.0)
+    f = b6.q_rot(q, f_b)
+    assert alpha == pytest.approx(a, rel=1e-9)
+    lift = f - (f @ v) / (v @ v) * v
+    assert lift @ n > 0 and np.linalg.norm(np.cross(lift, n)) < 1e-6 * np.linalg.norm(lift)
+
+
+def test_guided_and_replay_are_exclusive(exe, booster, body):
+    site, tol = rc.site_from_file(), rc.tolerance_from_file()
+    y0 = rc.descent_test_state(site, booster)
+    args = rc.cpp_args(booster, site, tol, 0.0, y0) + body_args(body) + ["--guided6", "--replay6", "0.05"]
+    out = json.loads(subprocess.run([str(exe), *args], capture_output=True, text=True).stdout)["recovery"]
+    assert out["outcome"] == "INVALID_INPUT"
+
+
+@pytest.mark.full
+def test_guided_baseline_downrange_is_reported_honestly(exe, body):
+    # The baseline vehicle cannot reach the downrange gate (energy, Phase A): the guided 6-DoF flight
+    # must say so, with its reason, the reserve protected and the limits reported.
+    b = rc.booster_from_files(rc.DOWNRANGE_FILE)
+    t0, y0 = rc.separation_state(exe)
+    act = b6.actuation_from_file()
+    args = rc.cpp_args(b, rc.site_from_file(rc.DOWNRANGE_FILE), rc.tolerance_from_file(rc.DOWNRANGE_FILE), t0, y0,
+                       config=rc.DOWNRANGE_FILE) + body_args(body) + act_args(act) + ["--guided6"]
+    out = json.loads(subprocess.run([str(exe), *args], capture_output=True, text=True).stdout)["recovery"]
+    assert out["guided6"] and out["site"] == "downrange"
+    assert out["feasible"] is False and out["reason"]
+    assert out["entry_status"] == "INFEASIBLE"
+    assert out["propellant"]["left_kg"] > 15e3            # the landing reserve was not burned in the entry
+    assert out["glide"]["max_alpha_cmd_deg"] <= out["glide"]["alpha_cap_min_deg"] + 1e-9 <= 10.0 + 1e-9
+    assert out["control"]["max_fin_deg"] <= act.fin_limit_deg + 1e-9

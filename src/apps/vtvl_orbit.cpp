@@ -62,6 +62,7 @@
 #include "orbit/moon.hpp"
 #include "orbit/propagator.hpp"
 #include "orbit/booster6dof.hpp"
+#include "orbit/booster6dof_guided.hpp"
 #include "orbit/recovery.hpp"
 #include "orbit/time.hpp"
 #include "orbit/transfer.hpp"
@@ -564,6 +565,9 @@ int run_recover(const std::vector<std::string>& a) {
     vtvl::orbit::recovery6::Body body6;
     vtvl::orbit::recovery6::Actuation act6;
     bool controlled6 = false;
+    bool guided6 = false;
+    vtvl::orbit::recovery6::Glide glide6;
+    std::string guided6_csv;
     bool aero6_given = false;
     try {
         using Set = std::function<void(const std::vector<double>&)>;
@@ -630,6 +634,19 @@ int run_recover(const std::vector<std::string>& a) {
                 replay6_mode = v == "ideal" ? vtvl::orbit::recovery6::Mode::Ideal
                                : v == "free" || v == "controlled" ? vtvl::orbit::recovery6::Mode::Free
                                                                   : throw std::invalid_argument("--replay6-mode: ideal|free|controlled");
+            } else if (x == "--guided6") {   // Phase RB-c: the guided 6-DoF return (closed loop, glide)
+                guided6 = true;
+            } else if (x == "--guided6-csv") {
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --guided6-csv");
+                guided6_csv = a[++k];
+            } else if (x == "--no-glide6") {
+                glide6.enabled = false;
+            } else if (x == "--glide6") {   // ALPHA_MAX_DEG TRIM_FRACTION UPDATE_S (RB-c-1 placeholders)
+                if (k + 3 >= a.size()) throw std::invalid_argument("missing values after --glide6");
+                glide6.alpha_max_deg = num(a[k + 1].c_str());
+                glide6.trim_fraction = num(a[k + 2].c_str());
+                glide6.update_s = num(a[k + 3].c_str());
+                k += 3;
             } else if (x == "--replay6-csv") {
                 if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --replay6-csv");
                 replay6_csv = a[++k];
@@ -723,6 +740,12 @@ int run_recover(const std::vector<std::string>& a) {
         if (!aero6_given) body6.ca = {{0.0}, {b.cd}};   // RB-08(a): the 3-DoF drag coefficient
         if (replay6_dt > 0.0) body6.validate(0.5 * b.diameter);
         if (replay6_dt > 0.0 && controlled6) act6.validate();
+        if (guided6) {
+            body6.validate(0.5 * b.diameter);
+            act6.validate();
+            glide6.validate();
+            if (replay6_dt > 0.0) throw std::invalid_argument("give --guided6 or --replay6, not both");
+        }
         if (uprange > 0.0 && given_site) throw std::invalid_argument("give --downrange or --downrange-site, not both");
         if (uprange > 0.0 || given_site) {
             if (!start_given) start = rc::Phase::Coast;  // no boostback downrange (P20-02)
@@ -742,6 +765,53 @@ int run_recover(const std::vector<std::string>& a) {
             if (!(uprange > 0.0)) throw std::invalid_argument("--site-only needs --downrange or --downrange-burned");
             r.t_end = t0;
             r.y_end = y0;
+        }
+        if (guided6 && !site_only) {   // Phase RB-c
+            namespace r6 = vtvl::orbit::recovery6;
+            const bool launch_site = !(uprange > 0.0 || given_site);
+            const auto gr = r6::fly_guided(b, body6, act6, glide6, s, tol, lim, g, o, t0, y0, launch_site);
+            const auto& c = gr.control;
+            std::printf("{\"recovery\": {\"ok\": true, \"guided6\": true, \"outcome\": \"%s\", \"reason\": \"%s\", \"feasible\": %s, "
+                        "\"site\": \"%s\", \"entry_status\": \"%s\", \"t_end\": %.17g, ",
+                        rc::to_string(gr.outcome), json_escape(gr.reason).c_str(), gr.feasible() ? "true" : "false",
+                        launch_site ? "launch" : "downrange", gr.entry_status.c_str(), gr.t_end);
+            print_arr("x_end", gr.x_end);
+            std::printf(",\n \"propellant\": {\"start_kg\": %.17g, \"left_kg\": %.17g, \"entry_kg\": %.17g},\n", gr.propellant_start,
+                        gr.propellant_left, gr.entry_propellant);
+            std::printf(" \"flown\": {\"peak_q\": %.17g, \"q_limit\": %.17g, \"peak_heat\": %.17g, \"heat_limit\": %.17g},\n",
+                        gr.peak_q, lim.q_limit, gr.peak_heat, lim.heat_limit);
+            std::printf(" \"glide\": {\"enabled\": %s, \"start\": %.17g, \"landing_ignition\": %.17g, \"max_alpha_cmd_deg\": %.17g, "
+                        "\"alpha_cap_min_deg\": %.17g, \"miss_at_ignition_m\": %.17g, \"impact_distance_m\": %.17g, \"planner_calls\": %ld},\n",
+                        glide6.enabled ? "true" : "false", gr.glide_start, gr.landing_ignition, gr.max_alpha_cmd_deg, gr.alpha_cap_min_deg,
+                        gr.miss_at_ignition_m, gr.impact_distance_m, gr.planner_calls);
+            std::printf(" \"gate\": [");
+            for (std::size_t i = 0; i < gr.gate.size(); ++i) {
+                const auto& gc = gr.gate[i];
+                std::printf("%s{\"name\": \"%s\", \"value\": %.17g, \"limit\": %.17g, \"margin\": %.17g, \"pass\": %s}", i ? ", " : "",
+                            gc.name.c_str(), gc.value, gc.limit, gc.margin, gc.pass ? "true" : "false");
+            }
+            std::printf("],\n \"control\": {\"max_error_deg\": %.17g, \"rms_error_deg\": %.17g, \"max_gimbal_deg\": %.17g, "
+                        "\"max_fin_deg\": %.17g, \"max_fin_hinge_nm\": %.17g, \"max_rcs_nm\": %.17g, \"gimbal_saturated_s\": %.17g, "
+                        "\"fin_saturated_s\": %.17g, \"rcs_saturated_s\": %.17g, \"control_steps\": %ld},\n",
+                        c.max_error_deg, c.rms_error_deg, c.max_gimbal_deg, c.max_fin_deg, c.max_fin_hinge_nm, c.max_rcs_nm,
+                        c.gimbal_saturated_s, c.fin_saturated_s, c.rcs_saturated_s, c.control_steps);
+            std::printf(" \"labels\": {\"model\": \"RB-c: 6-DoF booster, placeholder aerodynamics, actuators and glide values (UNRESOLVED)\", "
+                        "\"capture\": \"reaching the approach gate is NOT tower capture\"}}}\n");
+            if (!guided6_csv.empty()) {
+                std::ofstream f(guided6_csv);
+                f << "t,x,y,z,vx,vy,vz,qw,qx,qy,qz,wx,wy,wz,m,dv\n";
+                char line[64];
+                for (const auto& smp : gr.samples) {
+                    std::snprintf(line, sizeof line, "%.17g", smp.t);
+                    f << line;
+                    for (const double v : smp.x) {
+                        std::snprintf(line, sizeof line, ",%.17g", v);
+                        f << line;
+                    }
+                    f << "\n";
+                }
+            }
+            return 0;
         }
         if (!site_only) r = rc::fly_return(b, s, tol, lim, g, o, t0, y0, !commands_file.empty() || replay6_dt > 0.0, start);
     } catch (const std::exception& e) {

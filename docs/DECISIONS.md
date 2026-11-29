@@ -1327,3 +1327,22 @@ flip of S-08 outruns the placeholder RCS (lag up to 38 deg; 12 deg with 4x the t
 torque placeholder from 2e6 to 8e6 N m per axis (still UNRESOLVED), where the mission flip lags the
 command by at most 12.1 deg (RB-b report, section 2). Applied in `config/recovery/booster_6dof.toml`
 and the C++ and Python defaults.
+
+**RB-c-1 (Approved by the owner, 2026-11-28): the glide guidance is a predictor-corrector.** Every
+guidance update the impact point is predicted with the current angle-of-attack command (point mass with
+the RB-03 normal force as lift), and the angle and its direction are corrected by a Newton step to null
+the predicted miss at the recovery site, capped at 10 deg (UNRESOLVED) and at 90 % of the angle the
+fins can trim. Design choices made with it, labelled in the RB-c report: the entry burn ends on the
+P19-02 objectives (predicted peak q and heating within the limits; the glide, not the burn, removes
+the miss); the landing ignition comes from the approved 3-DoF planner run from the 6-DoF state; the
+landing burn is the approved P19-05 ZEM/ZEV law evaluated on the 6-DoF state.
+
+**RB-c part 1 (2026-11-28):** the guided 6-DoF return with the RB-c-1 glide is built and runs closed loop
+(`--guided6`). Design detail added (labelled in the report): when the approved planner finds no landing
+during the entry burn, the protected reserve is the S-05 sizing landing reserve (400 m/s at sea-level Isp).
+Results for the baseline and the three Phase A near misses, both sites, glide on and off: **no case
+feasible**; the glide moves the impact by 0.1 to 0.4 km, capped by the placeholder fins' trim angle
+(4.0 to 4.8 deg); every entry burn reaches the landing reserve before the predicted peak q is within
+60 kPa. Closest: R2200_S500 downrange (peak q 61.2 kPa; ground 140 m from the site before the gate time).
+Report: `docs/reports/RB_c_GUIDED_PART1.md`. Remaining RB-c items: the P21 grid, placeholder sensitivities,
+dispersions (only for a feasible case).

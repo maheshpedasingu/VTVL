@@ -34,6 +34,7 @@
 
 #include "core/quaternion.hpp"
 #include "core/vec3.hpp"
+#include "orbit/frames.hpp"
 #include "orbit/recovery.hpp"
 
 namespace vtvl::orbit::recovery6 {
@@ -169,5 +170,19 @@ struct ControlledReplay {
 [[nodiscard]] ControlledReplay replay_controlled(const recovery::Booster& b, const Body& body, const Actuation& act,
                                                  const recovery::Environment& env, const std::vector<recovery::Command>& commands,
                                                  double t0, const recovery::Y& y0, double settle_s = 3.0);
+
+// Shared by the guided flight (booster6dof_guided.cpp); defined in booster6dof.cpp.
+namespace detail {
+struct Atmo;
+[[nodiscard]] core::Vec3 gravity_j2(const core::Vec3& r);
+[[nodiscard]] core::Vec3 air_velocity(const recovery::Environment& e, const core::Vec3& r, const core::Vec3& v, const Geodetic& g);
+[[nodiscard]] double thrust_n(const recovery::Booster& b, const Command& c, double m, double p);
+[[nodiscard]] X rk4_inputs(const recovery::Booster& b, const Body& body, const Actuation& act, const recovery::Environment& env,
+                           const Command& c, const Inputs& in, const X& x, double h);
+}  // namespace detail
+// One control period: the attitude controller, the allocation and the actuator law (RB-b).
+[[nodiscard]] Inputs control_step(const recovery::Booster& b, const Body& body, const Actuation& act, const recovery::Environment& env,
+                                  const Command& c, const core::Vec3& u_cmd, const X& x, Inputs in, double h, bool after_settle,
+                                  ControlStats& st, double& sum_sq);
 
 }  // namespace vtvl::orbit::recovery6
