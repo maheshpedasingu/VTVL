@@ -319,7 +319,8 @@ function drawBackground(rot, moonC) {
   gl.uniform1i(u.uEarthTex, 0); gl.uniform1i(u.uMoonTex, 1);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
-// Optional owner-supplied Earth and Moon pictures (DATA.textures; local builds only until their licence is recorded).
+// Optional owner-supplied Earth and Moon pictures (DATA.textures). Provenance as stated by the owner, 2026-11-29:
+// the Earth model from NASA, the Moon model from GitHub, both free to use (docs/DECISIONS.md).
 const texReady = { earth: false, moon: false };
 if (g1 && DATA.textures) for (const [k, unit_] of [["earth", 0], ["moon", 1]]) {
   if (!DATA.textures[k]) continue;
@@ -823,7 +824,9 @@ addEventListener("keydown", e => { if (e.target.tagName === "INPUT" && e.target.
   if (e.code === "ArrowLeft") { t = Math.max(S.t0, t - (key === "moon" ? 3600 : 5)); frame(); } });
 addEventListener("resize", () => { resize(); frame(); });
 resize(); setScene("launch");
-if (MODEL) $("credit").innerHTML = `Visual stand-in: “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, <a style="color:inherit" href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified. Numbers are the hypothetical VTVL vehicle, not SpaceX's.`;
+const texCredit = DATA.textures ? [DATA.textures.earth ? "Earth surface: NASA 3D model" : "", DATA.textures.moon ? "Moon surface: open-source model (GitHub)" : ""].filter(Boolean).join(". ") : "";
+if (texCredit) $("credit").innerHTML = texCredit + ". ";
+if (MODEL) $("credit").innerHTML += `Visual stand-in: “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, <a style="color:inherit" href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified. Numbers are the hypothetical VTVL vehicle, not SpaceX's.`;
 window.__vtvl = { seek: x => { t = x; shownEvent = 99; frame(); }, scene: setScene, cam: c => { S.cam = c; initialCamera(); frame(); },
   follow: f => { S.follow = f; frame(); }, view: (y, p, d) => { cam.yaw = y; cam.pitch = p; if (d) cam.dist = d; frame(); }, get t() { return t; } };
 }

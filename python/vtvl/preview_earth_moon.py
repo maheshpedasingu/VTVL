@@ -275,8 +275,8 @@ def main(argv=None) -> int:
     ap.add_argument("--glb", type=Path, default=None,
                     help="optional visual stand-in model (E3-A1): a .glb with 'Starship' and 'Superheavy' nodes; "
                          "credited on the page; nothing computed depends on it")
-    ap.add_argument("--earth-glb", type=Path, default=None, help="optional Earth surface picture from a textured-sphere .glb (local builds)")
-    ap.add_argument("--moon-glb", type=Path, default=None, help="optional Moon surface picture from a textured-sphere .glb (local builds)")
+    ap.add_argument("--earth-glb", type=Path, default=None, help="optional Earth surface picture from a textured-sphere .glb (owner-stated: NASA)")
+    ap.add_argument("--moon-glb", type=Path, default=None, help="optional Moon surface picture from a textured-sphere .glb (owner-stated: GitHub)")
     a = ap.parse_args(argv)
     exe = a.build_dir / f"vtvl_orbit{EXE}"
     if not exe.is_file():
@@ -287,7 +287,7 @@ def main(argv=None) -> int:
     if a.glb:
         from vtvl.preview_model import convert
         data["model"] = convert(a.glb)
-    if a.earth_glb or a.moon_glb:   # local builds only until the models' source and licence are recorded
+    if a.earth_glb or a.moon_glb:   # owner-stated provenance (2026-11-29): Earth from NASA, Moon from GitHub, free to use
         from vtvl.preview_planets import data_url, equirect
         data["textures"] = {"earth": data_url(equirect(a.earth_glb, 2048, EARTH_LON0)) if a.earth_glb else None,
                             "moon": data_url(equirect(a.moon_glb, 1024, MOON_LON0)) if a.moon_glb else None}

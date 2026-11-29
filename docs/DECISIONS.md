@@ -1449,3 +1449,17 @@ scenario. The preview's "Tower catch" scene (DC1-13). An independent Python reco
 trace. Nominal sequence: booster captured, tower ready again at 191.7 s, spacecraft captured. A spacecraft early, a
 failed first catch, or a reset that cannot finish: refused. Report: `docs/reports/DC1_INC3_CRITERIA_SEQUENCE.md`.
 Windows build not yet run.
+
+**Earth and Moon models: provenance stated by the owner (2026-11-29).** The owner states that the Earth model
+(`Earth_1_12756.glb`) is from NASA, and that the Moon (`moon.glb`) and catch-tower (`mechazilla_t1.glb`) models are from
+GitHub, all free to use (shared with him by a friend). On this statement the Earth and Moon pictures (`--earth-glb`,
+`--moon-glb`) are no longer limited to local builds. The page credits "Earth surface: NASA 3D model" and "Moon surface:
+open-source model (GitHub)". The exact source pages and licence texts have not been seen: this is recorded as the
+owner's statement, not as a verified licence. The tower model is not used: E3-A1 covers the vehicles only, and the file is
+Draco-compressed, which cannot be decoded here.
+
+**E3-A1 extended to the catch tower (Approved by the owner, 2026-11-29, via the question "Tower model": "Yes, use it
+(Recommended)"):** the owner's Mechazilla tower model (`mechazilla_t1.glb`, from GitHub as stated by the owner) may
+replace the drawn tower in the preview as a credited visual stand-in. It is only a picture: the arms, the hardpoints and
+every number stay the simulation's. Waiting on an export without Draco compression (the supplied file requires
+KHR_draco_mesh_compression, which cannot be decoded here).
