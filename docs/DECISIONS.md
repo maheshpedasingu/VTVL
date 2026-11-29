@@ -1392,3 +1392,14 @@ load cell each), hardpoint and structural contact with friction, the placeholder
 interfaces, `vtvl_tower`, and an independent Python reference. Every DC1-12 check passes (static hang to 1e-9,
 lossless energy at RK4 order, friction laws within 5 %, independent arms, strike, C++ against Python to 1e-7 m).
 Report: `docs/reports/DC1_INC1_TOWER_MECHANICS.md`. Windows build not yet run. Increment 2 waits for the owner.
+
+**Preview update (2026-11-29):** (1) the catch tower at the S-08 site with its two arms and the approach-gate
+marker, and a "Pad & tower" camera (illustrative shapes; values from `config/recovery/expansion_recovery.toml`);
+(2) the launch-scene camera now measures yaw and pitch about the local vertical, so the horizon is level near the
+ground (the other scenes are unchanged); (3) optional owner-supplied Earth and Moon surface pictures
+(`--earth-glb`, `--moon-glb`, `python/vtvl/preview_planets.py`: resampled from the models' cube-cross textures to
+equirectangular maps, tested on a synthetic sphere). **The three models the owner supplied on 2026-11-29 (Earth,
+Moon, a catch-tower model) carry no source or licence: they are used only in local builds and are not in the
+published page until their source and licence are recorded.** The tower model is Draco-compressed and cannot be
+decoded here; an uncompressed export was requested, and its use as a visual stand-in needs the owner's decision
+on extending E3-A1 to the tower.

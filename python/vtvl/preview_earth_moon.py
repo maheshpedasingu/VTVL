@@ -186,6 +186,7 @@ def build(exe: Path) -> dict:
     return {
         "earth_radius_km": O.R_EARTH / 1e3, "moon_radius_km": 1737.4,
         "omega_earth": A.OMEGA_EARTH, "pad0_km": pad0,
+        "site": {k: v for k, v in rc_site().items() if k in ("tower_e_m", "tower_n_m", "catch_height_m", "gate_height_m")},
         "diameter_m": 9.0,      # config/recovery/expansion_recovery.toml [aero] diameter_m (UNRESOLVED placeholder)
         "launch": {
             "stack": stack, "ship": ship, "booster": rec_pts, "orbit": orb, "telemetry": telemetry, "events": events,
@@ -213,6 +214,17 @@ def build(exe: Path) -> dict:
     }
 
 
+# Longitude offsets of the owner's models (measured on their pictures): Greenwich and the lunar near side at the map centre.
+EARTH_LON0 = 90.0
+MOON_LON0 = 58.0
+
+
+def rc_site() -> dict:
+    """S-08 tower and gate geometry (config/recovery/expansion_recovery.toml [site]): UNRESOLVED placeholders."""
+    from vtvl import recovery
+    return recovery.load_config(recovery.RECOVERY_FILE)["site"]
+
+
 PAGE = Path(__file__).with_name("preview_earth_moon.html")
 
 
@@ -223,6 +235,8 @@ def main(argv=None) -> int:
     ap.add_argument("--glb", type=Path, default=None,
                     help="optional visual stand-in model (E3-A1): a .glb with 'Starship' and 'Superheavy' nodes; "
                          "credited on the page; nothing computed depends on it")
+    ap.add_argument("--earth-glb", type=Path, default=None, help="optional Earth surface picture from a textured-sphere .glb (local builds)")
+    ap.add_argument("--moon-glb", type=Path, default=None, help="optional Moon surface picture from a textured-sphere .glb (local builds)")
     a = ap.parse_args(argv)
     exe = a.build_dir / f"vtvl_orbit{EXE}"
     if not exe.is_file():
@@ -232,6 +246,10 @@ def main(argv=None) -> int:
     if a.glb:
         from vtvl.preview_model import convert
         data["model"] = convert(a.glb)
+    if a.earth_glb or a.moon_glb:   # local builds only until the models' source and licence are recorded
+        from vtvl.preview_planets import data_url, equirect
+        data["textures"] = {"earth": data_url(equirect(a.earth_glb, 2048, EARTH_LON0)) if a.earth_glb else None,
+                            "moon": data_url(equirect(a.moon_glb, 1024, MOON_LON0)) if a.moon_glb else None}
     html = PAGE.read_text(encoding="utf-8").replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":")))
     a.out.write_text(html, encoding="utf-8")
     print(f"wrote {a.out} ({len(html) // 1024} KB). Open it in a browser (no server needed).")
