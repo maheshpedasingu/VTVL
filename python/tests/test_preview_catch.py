@@ -39,3 +39,10 @@ def test_page_has_the_capture_scene():
     html = P.PAGE.read_text(encoding="utf-8")
     for s in ('id="tab-catch"', "function drawCatch()", "scenes.catch", "DATA.catch"):
         assert s in html
+
+
+def test_page_has_the_launch_mount_and_the_launch_smoke():
+    """Illustrative pad and smoke: present, and labelled as not computed."""
+    html = P.PAGE.read_text(encoding="utf-8")
+    for s in ("const PAD_H", "function padMesh()", "function smokeParticles(", "function drawSmoke(", "launch smoke and deluge steam (not computed)"):
+        assert s in html

@@ -401,16 +401,26 @@ function shipMesh() {                  // origin at the base, extends to y = +LS
   for (let i = 0; i < 4; i++) { const th = i * Math.PI / 2; m.box([Math.cos(th) * (R + 0.12), 3, Math.sin(th) * (R + 0.12)], [Math.cos(th) * 0.12, 0, Math.sin(th) * 0.12], [0, 2.8, 0], [-Math.sin(th) * 0.45, 0, Math.cos(th) * 0.45], COL.dark); }   // folded legs
   return m;
 }
-function padMesh() {                  // ILLUSTRATIVE launch mount and pad; origin at the pad surface, +y up
-  const m = new Mesh(), C = [0.55, 0.55, 0.53, 0.05, 0], C2 = [0.36, 0.36, 0.36, 0.2, 0];
-  m.lathe([[70, -0.2], [70, 0], [0, 0]], C, 64);
-  m.lathe([[95, -1.5], [95, -0.4], [70, -0.2]], [0.30, 0.36, 0.26, 0.0, 0], 64);
-  m.lathe([[R + 3, 0], [R + 3, 1.2], [R + 0.6, 1.2], [R + 0.6, 0.5]], C2, 48);      // ring mount (flush; the engines sit at pad level)
-  for (let i = 0; i < 6; i++) { const th = i * Math.PI / 3; m.box([Math.cos(th) * (R + 6), 1.5, Math.sin(th) * (R + 6)], [Math.cos(th) * 3, 0, Math.sin(th) * 3], [0, 1.5, 0], [-Math.sin(th) * 1.2, 0, Math.cos(th) * 1.2], C2); }
+const PAD_H = 20;                      // ILLUSTRATIVE launch-mount height: the table top is the simulated pad point
+function padMesh() {                  // ILLUSTRATIVE launch mount on six legs over a deluge plate; origin at the table top, +y up
+  const m = new Mesh(), concrete = [0.55, 0.55, 0.53, 0.05, 0], steel = [0.36, 0.37, 0.39, 0.55, 0], dark = [0.22, 0.23, 0.25, 0.4, 0];
+  const G = -PAD_H, rIn = R + 0.4, rOut = R + 7;
+  m.lathe([[160, G - 0.3], [160, G], [0, G]], concrete, 72);                                   // apron
+  m.lathe([[230, G - 1.2], [230, G - 0.5], [160, G - 0.3]], [0.30, 0.34, 0.25, 0.0, 0], 72);   // ground beyond
+  m.lathe([[rIn, -3.2], [rOut, -3.2], [rOut + 0.6, -1.6], [rOut, 0], [rIn, 0], [rIn, -3.2]], steel, 64);   // the ring table
+  m.lathe([[rOut + 0.6, -1.9], [rOut + 1.4, -1.9], [rOut + 1.4, -1.3], [rOut + 0.6, -1.3]], dark, 64);       // its rim band
+  for (let i = 0; i < 6; i++) {                                                                // six legs, splayed
+    const th = (i + 0.5) * Math.PI / 3, c = Math.cos(th), sn = Math.sin(th), top = [c * (R + 5), -3.2, sn * (R + 5)], bot = [c * (R + 9), G, sn * (R + 9)];
+    const mid = mul(add(top, bot), 0.5), half = mul(sub(top, bot), 0.5);
+    m.box(mid, mul([c, 0, sn], 1.6), half, mul([-sn, 0, c], 1.6), steel);
+    m.box(add(bot, [0, 0.8, 0]), [2.6, 0, 0], [0, 0.8, 0], [0, 0, 2.6], dark);                  // footings
+  }
+  m.lathe([[R + 4, G + 0.6], [R + 4, G + 1.4], [0, G + 1.4]], steel, 48);                      // deluge plate under the engines
+  for (let i = 0; i < 24; i++) { const th = i * Math.PI / 12; m.box([Math.cos(th) * (R + 3.4), G + 1.6, Math.sin(th) * (R + 3.4)], [0.25, 0, 0], [0, 0.25, 0], [0, 0, 0.25], dark); }  // nozzles
   return m;
 }
 function towerMesh() {               // ILLUSTRATIVE catch tower: origin at the catch axis on the ground, +y up, column along +x
-  const m = new Mesh(), S = DATA.site, Hc = S.catch_height_m, Ht = Hc + 45, cx = 22, w = 6;
+  const m = new Mesh(), S = DATA.site, Hc = S.catch_height_m + PAD_H, Ht = Hc + 45, cx = 22, w = 6;   // origin on the apron
   const steel = [0.42, 0.43, 0.45, 0.6, 0], dark = [0.20, 0.21, 0.23, 0.4, 0], arm = [0.55, 0.56, 0.58, 0.7, 0];
   for (const [sx, sz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) m.box([cx + sx * w, Ht / 2, sz * w], [0.6, 0, 0], [0, Ht / 2, 0], [0, 0, 0.6], steel);
   for (let y = 0; y <= Ht; y += 12) {          // horizontal frames and X-bracing on every face
@@ -472,6 +482,59 @@ void main(){
   c = mix(c, vec3(0.9, 0.3, 0.12), smoothstep(0.35, 1.0, vF));
   o = vec4(c * a * 1.25, 0.0);
 }`;
+// ILLUSTRATIVE launch smoke and deluge steam (not computed): deterministic particles, a function of time since liftoff.
+const SM_VS = `#version 300 es
+in vec3 aC; in vec2 aK; in vec4 aS;           // centre (m, camera-relative); corner; size, alpha, glow, seed
+uniform mat3 uView; uniform mat4 uProj; uniform vec3 uRight, uUpV;
+out vec2 vK; out vec3 vS;
+void main(){ vK = aK; vS = aS.yzw; vec3 w = aC + (uRight * aK.x + uUpV * aK.y) * aS.x; gl_Position = uProj * vec4(uView * w, 1.0); }`;
+const SM_FS = `#version 300 es
+precision highp float;
+in vec2 vK; in vec3 vS; out vec4 o;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+void main(){
+  float r = length(vK); if (r > 1.0) discard;
+  vec2 q = vK * 2.2 + vS.z * 17.0;
+  float b = 0.55 * n(q) + 0.28 * n(q * 2.1 + 3.0) + 0.17 * n(q * 4.3 + 7.0);
+  float a = smoothstep(1.0, 0.25, r + 0.35 * (b - 0.5)) * vS.x;
+  float lit = 0.62 + 0.38 * clamp(0.5 + 0.6 * vK.y + 0.5 * (b - 0.5), 0.0, 1.0);
+  vec3 c = vec3(0.93, 0.92, 0.90) * lit + vS.y * vec3(1.0, 0.45, 0.12) * (1.0 - 0.5 * vK.y);
+  o = vec4(c * a, a);
+}`;
+const smokeP = g2 && program(g2, SM_VS, SM_FS);
+const SMOKE = (() => {                         // seeded once: two lobes along the pad's north-south axis (toward and away from the tower), a few all round
+  let z = 20261129; const rnd = () => { z = (z + 0x6D2B79F5) | 0; let t = Math.imul(z ^ (z >>> 15), 1 | z); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  return Array.from({ length: 520 }, (_, i) => { const all = rnd() < 0.1, lobe = i % 2 ? 1 : -1;
+    return { az: all ? rnd() * 2 * Math.PI : (lobe > 0 ? 0.5 : 1.5) * Math.PI + (rnd() - 0.5) * 0.9, t0: 16 * Math.pow(rnd(), 1.5),
+      dmax: 70 + 400 * Math.pow(rnd(), 0.7), tau: 3 + 7 * rnd(), h0: 1 + 4 * rnd(), rise: 0.3 + 1.6 * rnd(), s0: 9 + 12 * rnd(),
+      grow: 2 + 3.5 * rnd(), smax: 55 + 75 * rnd(), life: 90 + 100 * rnd(), seed: rnd() }; });
+})();
+let smokeQ = null;                             // the smoke to draw this frame (set by the launch scene)
+function smokeParticles(padP, tSince, glowAlt) {
+  const up = unit(padP), east = unit(cross([0, 0, 1], up)), north = cross(up, east), out = [];
+  for (const q of SMOKE) { const a = tSince - q.t0; if (a <= 0 || a > q.life) continue;
+    const d = q.dmax * (1 - Math.exp(-a / q.tau)) + R + 10, hgt = -PAD_H + q.h0 + q.rise * a + 0.2 * d;   // billows climb as they roll out
+    const drift = 0.5 * a;                                                    // a light breeze to the east (illustrative)
+    const loc = add(add(mul(east, Math.cos(q.az) * d + drift), mul(north, Math.sin(q.az) * d)), mul(up, hgt));
+    const alpha = clamp(a / 0.8, 0, 1) * (1 - clamp((a - 0.55 * q.life) / (0.45 * q.life), 0, 1)) * 0.8;
+    const glow = 0.9 * Math.exp(-glowAlt / 120) * Math.exp(-Math.max(d - R - 10, 0) / 70) * Math.exp(-Math.max(hgt + PAD_H, 0) / 40);
+    out.push({ p: add(padP, mul(loc, 1 / 1000)), size: Math.min(q.smax, q.s0 + q.grow * a), alpha, glow, seed: q.seed }); }
+  return out;
+}
+function drawSmoke(gl, V, P) {
+  if (!smokeQ || !smokeQ.length) return;
+  const items = smokeQ.map(q => { const off = mul(sub(q.p, B.pos), 1000); return { ...q, off, d: len(off) }; }).sort((x, y) => y.d - x.d);
+  const v = new Float32Array(items.length * 6 * 9); let k = 0;
+  for (const q of items) for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+    v[k++] = q.off[0]; v[k++] = q.off[1]; v[k++] = q.off[2]; v[k++] = cx; v[k++] = cy; v[k++] = q.size; v[k++] = q.alpha; v[k++] = q.glow; v[k++] = q.seed; }
+  if (!drawSmoke.vao) { drawSmoke.vao = gl.createVertexArray(); drawSmoke.buf = gl.createBuffer(); gl.bindVertexArray(drawSmoke.vao); gl.bindBuffer(gl.ARRAY_BUFFER, drawSmoke.buf);
+    for (const [nm, sz, off] of [["aC", 3, 0], ["aK", 2, 3], ["aS", 4, 5]]) { const loc = gl.getAttribLocation(smokeP.p, nm); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 36, off * 4); } }
+  gl.useProgram(smokeP.p); gl.bindVertexArray(drawSmoke.vao); gl.bindBuffer(gl.ARRAY_BUFFER, drawSmoke.buf); gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
+  gl.uniformMatrix3fv(smokeP.u.uView, false, V); gl.uniformMatrix4fv(smokeP.u.uProj, false, P); gl.uniform3fv(smokeP.u.uRight, B.right); gl.uniform3fv(smokeP.u.uUpV, B.up);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, items.length * 6);
+}
 const vP = g2 && program(g2, V_VS, V_FS), plP = g2 && program(g2, PL_VS, PL_FS);
 function upload(gl, prog, mesh) {
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -508,12 +571,14 @@ let drawList = [];
 function drawVehicles() {
   if (!g2) return; const gl = g2;
   gl.viewport(0, 0, veh.width, veh.height); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  if (!drawList.length) return;
-  const near = Math.max(0.3, Math.min(...drawList.map(d => d.dist)) * 0.08), far = Math.max(...drawList.map(d => d.dist)) * 4 + 600;
+  if (!drawList.length && !(smokeQ && smokeQ.length)) return;
+  const dists = drawList.map(d => d.dist).concat((smokeQ || []).map(q => len(sub(q.p, B.pos)) * 1000));
+  const near = Math.max(0.3, Math.min(...dists) * 0.08), far = Math.max(...dists) * 4 + 600;
   const P = projMat(near, far), V = view3(), air = clamp(Math.exp(-Math.max(geoAlt(B.pos), 0) / 9), 0, 1), up = unit(B.pos);
   gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true); gl.useProgram(vP.p);
   gl.uniformMatrix3fv(vP.u.uView, false, V); gl.uniformMatrix4fv(vP.u.uProj, false, P); gl.uniform3fv(vP.u.uSun, SUN); gl.uniform3fv(vP.u.uUp, up); gl.uniform1f(vP.u.uAir, air);
   for (const d of drawList) { gl.bindVertexArray(d.mesh.vao); gl.uniformMatrix3fv(vP.u.uModel, false, d.rot); gl.uniform3fv(vP.u.uOff, d.off); gl.uniform1f(vP.u.uGlow, d.glow); d.mesh.indexed ? gl.drawElements(gl.TRIANGLES, d.mesh.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(gl.TRIANGLES, 0, d.mesh.n); }
+  drawSmoke(gl, V, P);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.useProgram(plP.p); gl.bindVertexArray(meshPl.vao);
   gl.uniformMatrix3fv(plP.u.uView, false, V); gl.uniformMatrix4fv(plP.u.uProj, false, P); gl.uniform1f(plP.u.uTime, performance.now() / 1000);
   for (const d of drawList) for (const pl of d.plumes || []) {
@@ -589,9 +654,11 @@ function drawLaunch() {
   ctx.clearRect(0, 0, W, H);
   trail(L.stack, tc, "#ffb454"); trail(L.ship, tc, "#5fd4ff"); trail(L.booster, tc, "#ff6b6b"); trail(L.orbit, tc, "#8fe3b0");
   const padNow = (() => { const w = DATA.omega_earth * tc, c = Math.cos(w), s = Math.sin(w), p = DATA.pad0_km; return [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]]; })();
-  if (bigEnough(padNow, 60)) queue(meshPad, padNow, unit(padNow), 0, []);
+  smokeQ = null;
+  if (bigEnough(padNow, 60)) { queue(meshPad, padNow, unit(padNow), 0, []);
+    if (t > 0) smokeQ = smokeParticles(padNow, t, t < tSep ? Math.max(geoAlt(stackAt(tc).p) * 1000, 0) : 1e9); }
   const tw = towerAt(tc);
-  if (bigEnough(tw.p, 60)) { queueBasis(meshTower, tw.p, tw.x, tw.up, tw.z);
+  if (bigEnough(tw.p, 60)) { queueBasis(meshTower, sub(tw.p, mul(tw.up, PAD_H / 1000)), tw.x, tw.up, tw.z);
     label(add(tw.p, mul(tw.up, (DATA.site.catch_height_m + 50) / 1000)), "Catch tower (illustrative)", "#ffcf70");
     const g = proj(add(tw.p, mul(tw.up, DATA.site.gate_height_m / 1000)));
     if (g) { ctx.save(); ctx.strokeStyle = "rgba(143,227,176,.8)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5; const r = Math.max(4, F * 0.01 / g[2]);
@@ -616,6 +683,7 @@ function drawLaunch() {
   drawVehicles();
 }
 function drawMoon() {
+  smokeQ = null;
   const c = sample(M.craft, t), mo = sample(M.moon, t).p;
   cam.U = [0, 0, 1];
   cam.target = S.cam === "top" ? [0, 0, 0] : S.cam === "moon" ? mo : c.p;
@@ -656,6 +724,7 @@ function catchAt(tc) {                           // which vehicle, its segment t
 }
 function qrot(q, v) { const [w, x, y, z] = q, t = mul(cross([x, y, z], v), 2); return add(add(v, mul(t, w)), cross([x, y, z], t)); }
 function drawCatch() {
+  smokeQ = null;
   const tw = towerAt(0), cx = C.tower.catch_x_m;
   const Td = d => add(add(mul(tw.x, -d[0]), mul(tw.up, d[2])), mul(tw.z, d[1]));                     // a T direction in the world
   const Tw = p => add(tw.p, mul(add(add(mul(tw.x, cx - p[0]), mul(tw.up, p[2])), mul(tw.z, p[1])), 1 / 1000));   // a T point (m) -> km
@@ -787,7 +856,7 @@ function about() {
     <dt>Booster</dt><dd>${f.recovery_outcome}: ${num(f.booster_propellant_used_kg / 1000, 1)} t used in the boostback, impact ${num(f.booster_impact_zone_km, 1)} km from the abort zone</dd></dl>
     <p><b>Computed, not drawn by hand:</b> every position; the attitude axis (the stack's steering law: vertical, kick, gravity turn; the booster's commanded thrust direction; the spacecraft's linear-tangent law); throttle; telemetry; every event time. From the C++ programs (ascent, recovery, J2 orbit) and their Python references.</p>
     ${MODEL ? `<p><b>Visual stand-in (E3-A1):</b> the 3D vehicles are “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, licensed <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (<a href="${MODEL.credit.source}" target="_blank" rel="noopener">source</a>); changed for this page: logo and serial numbers removed, simplified, scaled to the 9 m diameter, recoloured without textures. <b>It is only a picture.</b> Every number here is the project's hypothetical vehicle (2,889 t, its own engines, staging and recovery result), <b>not Starship's and not SpaceX's</b>; this page is not affiliated with or endorsed by SpaceX or the model's author.</p>` : ""}
-    <p><b>${MODEL ? "When no stand-in is loaded" : "Original and illustrative"}:</b> the two 3D vehicles (VTVL-B1 booster: nine engines, grid fins, tower-catch hardpoints; VTVL-S1 spacecraft: windward heat shield, flaps, two sea-level and four vacuum engines) are designed for this page after the general layout in Part 1, not copied from any real vehicle. Only the 9 m diameter is a model value; lengths, flames, the separation puff, sky and lighting are illustrative. Roll about the axis is not modelled (3-DoF): the heat shield is drawn facing the Earth. Hypothetical vehicle; truth-fed guidance. The booster recovery is infeasible: the recorded finding.</p>
+    <p><b>${MODEL ? "When no stand-in is loaded" : "Original and illustrative"}:</b> the two 3D vehicles (VTVL-B1 booster: nine engines, grid fins, tower-catch hardpoints; VTVL-S1 spacecraft: windward heat shield, flaps, two sea-level and four vacuum engines) are designed for this page after the general layout in Part 1, not copied from any real vehicle. Only the 9 m diameter is a model value; lengths, flames, the separation puff, sky and lighting are illustrative, and so are the launch mount (its table is the simulated pad point; the ground is drawn ${PAD_H} m below it) and the launch smoke and deluge steam (not computed). Roll about the axis is not modelled (3-DoF): the heat shield is drawn facing the Earth. Hypothetical vehicle; truth-fed guidance. The booster recovery is infeasible: the recorded finding.</p>
     <p><b>Catch tower:</b> placed at the S-08 position (${DATA.site.tower_e_m} m east, ${DATA.site.tower_n_m} m north of the pad; catch height ${DATA.site.catch_height_m} m, approach gate ${DATA.site.gate_height_m} m: UNRESOLVED placeholders). Its shape, height and arms are illustrative here. This booster does not reach the gate in the launch scene (the return is infeasible); ${C ? "the <b>Tower catch</b> tab shows the DC-1 capture from a prescribed gate state" : "the capture scene needs vtvl_tower"}.</p>`
   : key === "catch" ? `<h2>What you are watching</h2>
     <dl><dt>Booster</dt><dd>${C.vehicles.booster.outcome}: contact at ${num(-C.vehicles.booster.contact.vz, 2)} m/s, ${num(C.vehicles.booster.contact.lateral, 2)} m off the axis, ${num(C.vehicles.booster.contact.tilt, 2)}°; peak arm load ${num(C.vehicles.booster.contact.load_mn, 2)} MN</dd>
