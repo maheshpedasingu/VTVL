@@ -1,9 +1,9 @@
 # DC-1 increment 2: sensing, approach guidance and arm timing
 
 **Status: COMPLETE ON LINUX, FOR OWNER CHECK-IN (2026-11-29).** Specification `docs/specs/DC1_TOWER_CAPTURE.md`
-(approved 2026-11-29): DC1-05 to DC1-08 and the DC1-11 scenarios that need no tower state machine. Decision
-DC1-D1 (catch minimum throttle 0.30) applied; **DC1-D2 is proposed, not applied** (section 4). Windows (MSVC) not
-yet run. Hypothetical tower and vehicles (E3); every value is an UNRESOLVED placeholder (`config/tower/`).
+(approved 2026-11-29): DC1-05 to DC1-08 and the DC1-11 scenarios that need no tower state machine. Decisions
+DC1-D1 (catch minimum throttle 0.30) and DC1-D2 (booster pre-catch clearance 0.2 m, approved after the first
+version of this report) are applied. Windows (MSVC): 300 of 300 C++ and 327 Python tests pass (before DC1-D2). Hypothetical tower and vehicles (E3); every value is an UNRESOLVED placeholder (`config/tower/`).
 
 The outcome labels here ("contact", "aborted", "no_contact", plus "strike" and "no_cutoff" flags) are
 increment 2's. **Nothing here is a capture success under CAP-1 to CAP-8**; those criteria, the tower state
@@ -43,47 +43,47 @@ S-08's 0.40 stays in force everywhere else; DC-2 trades the landing engines prop
 
 | | Booster | Spacecraft |
 | --- | --- | --- |
-| Arms commanded / at the gap / first pin contact | 22.2 s / 26.9 s / 29.6 s | 19.9 s / 24.7 s / 28.1 s |
-| Engine cut-off | 30.0 s | 28.7 s |
-| Vertical speed at contact | -0.51 m/s | -0.40 m/s |
-| Worst true \|e_y\| while the arms close (clearance 0.1 m) | 0.057 m | 0.049 m |
-| Tilt at contact | 0.14 deg | 0.17 deg |
-| Peak arm load (rated 3 MN) | 1.45 MN | 1.08 MN |
+| Arms commanded / at the gap / first pin contact | 20.7 s / 25.4 s / 27.7 s | 19.9 s / 24.7 s / 28.1 s |
+| Engine cut-off | 28.1 s | 28.7 s |
+| Vertical speed at contact | -0.50 m/s | -0.40 m/s |
+| Worst true \|e_y\| while the arms close (clearance: booster 0.2 m, spacecraft 0.1 m) | 0.062 m | 0.049 m |
+| Tilt at contact | 0.32 deg | 0.17 deg |
+| Peak arm load (rated 3 MN) | 1.44 MN | 1.08 MN |
 | Ranging error, raw / filtered (per axis, rms) | 0.050 / 0.013 m | 0.050 / 0.013 m |
 
-**Sensing seeds 1 to 40 at the nominal gate, current files (clearance 0.1 m):** booster 37 contact, **3 aborted**
-(the lateral error left the 0.09 m abort limit during the final descent; no strike); spacecraft 40 contact.
+**Sensing seeds 1 to 40 at the nominal gate, current files:** booster 40 contact (with the earlier 0.1 m clearance:
+37 contact, 3 aborted); spacecraft 40 contact.
 
 **DC1-11 scenarios available in increment 2**
 
 | Scenario | Booster | Spacecraft |
 | --- | --- | --- |
 | Gate corner, 5 m and 2 m/s outward along x | contact | contact |
-| Gate corner, 5 m and 2 m/s outward along y | **strike, then abort**: the 5 deg tilt limit cannot stop it before it is over an open arm | contact |
-| Gate corner moving toward the column | **strike** (column) at 1.7 s, then abort | strike, then abort |
+| Gate corner, 5 m and 2 m/s outward along y | **strike**, no contact: the 5 deg tilt limit cannot stop it before it is over an open arm | contact |
+| Gate corner moving toward the column | **column strike** at about 2 s, then contact (a damaged vehicle) | strike, then abort |
 | Gate centre at rest | contact | contact |
 | Initial tilt 3 deg | contact | contact |
-| Ranging bias 0.15 m in y | **strike, then abort**: the filter passes a bias; the guidance centres the wrong point | same |
+| Ranging bias 0.15 m in y | contact (inside the 0.2 m clearance) | **strike, then abort** (0.1 m clearance) |
+| Ranging bias 0.25 m in y | **strike**, then contact | **strike, then abort** |
 | Arm 1 late by 5 s | contact, then **strike** (the late arm closes on the body) | same |
 | Arm 1 failed | contact on one arm, **no cut-off** | same |
 | S-08 minimum throttle 0.40 | **no contact** (cannot hover) | contact (own engines) |
 
 ## 4. Findings for the owner
 
-1. **The 0.1 m pre-catch clearance (increment 1 placeholder) is tight for the booster.** The arms close while
+1. **The 0.1 m pre-catch clearance (increment 1 placeholder) was tight for the booster.** The arms close while
    the body is between them, and the pins sit 37 m above the booster's centre of mass, so 0.1 deg of tilt moves
-   them 0.06 m. With 20 Hz ranging at 0.05 m noise, 3 of 40 seeds abort. Same seeds, corridor and abort limit
+   them 0.06 m. With 20 Hz ranging at 0.05 m noise, 3 of 40 seeds aborted. Same seeds, corridor and abort limit
    scaled with the clearance:
 
    | Clearance | Booster | Spacecraft |
    | --- | --- | --- |
-   | 0.1 m (current) | 37 contact, 3 aborted | 40 contact |
-   | 0.2 m | 40 contact | 40 contact |
+   | 0.1 m | 37 contact, 3 aborted | 40 contact (current) |
+   | 0.2 m | 40 contact (current, DC1-D2) | 40 contact |
    | 0.3 m | 40 contact | 40 contact |
 
-   **Proposed DC1-D2 (not applied):** a booster pre-catch clearance of 0.2 m, with corridor 0.10 m and abort
-   limit 0.18 m. The pins protrude 1.2 m, so they would still overlap the arm. The files keep 0.1 m until you
-   decide.
+   **DC1-D2 (approved 2026-11-29, applied):** booster pre-catch clearance 0.2 m, corridor 0.10 m, abort limit
+   0.18 m. The pins protrude 1.2 m and still overlap the arm. The spacecraft keeps 0.1 m.
 2. **The arms converge.** At the gap angle the arm surface moves 0.09 m toward the body per metre of x error
    away from the tower, so the x corridor (0.3 m booster, 0.25 m spacecraft) uses part of the clearance too.
 3. **The S-08 gate is wider than this tower allows for the booster.** At catch_x 12 m with a 4.5 m radius, the
@@ -91,7 +91,8 @@ S-08's 0.40 stays in force everywhere else; DC-2 trades the landing engines prop
    column within 2 s. A 2 m/s outward drift at 5 m offset carries it over an open arm, because a 5 deg tilt gives
    only 0.86 m/s². Either the gate, the tilt limit or the tower geometry needs to change. That is DC-3's input,
    recorded here and not hidden.
-4. **A ranging bias is not caught by the abort logic.** A bias larger than the clearance gives a strike first.
+4. **A ranging bias is not caught by the abort logic.** A bias larger than the clearance (0.25 m for the booster,
+   0.15 m for the spacecraft) gives a strike first.
    Increment 3 needs a second, independent lateral measurement (for example from the vehicle's navigation) or
    an arm-proximity sensor. Its CAP limits must include a sensing-bias case.
 5. **The caught vehicle swings about its pin axis.** Two pins at azimuth 0 and 180 deg make a hinge. The booster

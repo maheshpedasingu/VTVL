@@ -1421,3 +1421,10 @@ its pin axis. The new guidance, engine, arm and gate values are UNRESOLVED place
 **DC1-D2 (Proposed, 2026-11-29; NOT applied):** booster pre-catch clearance 0.2 m, with corridor 0.10 m and abort limit
 0.18 m (now 0.1 / 0.05 / 0.09 m). With 40 seeds this gives 40 of 40 contact instead of 37 (report section 4). It waits for
 the owner.
+
+**DC-1 increment 2 on Windows (2026-11-29):** MSVC Release, 300 of 300 C++ tests and 327 Python tests pass (owner's log).
+
+**DC1-D2 (Approved by the owner, 2026-11-29, via the question "DC1-D2": "0.2 m gap (Recommended)"):** booster pre-catch
+clearance 0.2 m (was 0.1 m), corridor 0.10 m (was 0.05 m), abort limit 0.18 m (was 0.09 m), all UNRESOLVED placeholders in
+`config/tower/capture_booster.toml`. The spacecraft keeps 0.1 / 0.05 / 0.09 m. Result: 40 of 40 booster seeds reach contact.
+The bias test now uses a bias 0.05 m beyond each vehicle's clearance. Report updated.

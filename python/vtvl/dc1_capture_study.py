@@ -6,7 +6,7 @@ command line (no hand-copied values):
 1. nominal capture of each vehicle from its gate state (config/tower/capture_*.toml);
 2. sensing seeds 1..N at the nominal gate;
 3. the pre-catch clearance (arm surface to body) 0.1 / 0.2 / 0.3 m over the same seeds, the corridor and the
-   abort limit scaled with it - the sensitivity behind proposed decision DC1-D2 (the files are NOT changed);
+   abort limit scaled with it - the sensitivity behind decision DC1-D2 (approved: booster 0.2 m);
 4. DC1-11 scenarios available in increment 2: gate corners (S-08: <= 5 m, <= 2 m/s, |vz| <= 5 m/s), an initial
    tilt, a ranging bias, one arm late, one arm failed, the S-08 minimum throttle.
 Every value is an UNRESOLVED placeholder (E3). Outcome labels are increment 2's; CAP-1..CAP-8 are increment 3's.
@@ -31,6 +31,7 @@ SCENARIOS = [
     ("gate centre at rest", dict(offset=(0.0, 0.0), velocity=(0.0, 0.0, 0.0)), {}),
     ("initial tilt 3 deg", dict(tilt_deg=3.0), {}),
     ("ranging bias y 0.15 m", {}, dict(sensing={"bias_y": 0.15})),
+    ("ranging bias y 0.25 m", {}, dict(sensing={"bias_y": 0.25})),
     ("arm 1 late 5 s", {}, dict(arms={"delay1": 5.0})),
     ("arm 1 failed", {}, dict(arms={"enabled1": 0.0})),
     ("S-08 minimum throttle 0.40", {}, dict(approach={"throttle_min": 0.40})),

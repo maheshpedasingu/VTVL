@@ -23,7 +23,7 @@ protrusion_m = 1.2
 radius_m = 0.4
 
 [approach]
-clearance_m = 0.1                # arm surface to body at the pre-catch gap
+clearance_m = 0.2                # arm surface to body at the pre-catch gap (DC1-D2, 2026-11-29; was 0.1)
 
 [engines]                        # DC1-05 / DC1-D1, UNRESOLVED. Landing subset = landing_fraction 0.10 (P19-13) x the
 max_thrust_n = 3965953.156       # liftoff-rated 39,659,531.56 N. throttle_min 0.30 = DC1-D1 (catch only; S-08 keeps 0.40
@@ -48,12 +48,12 @@ h_align_m = 6.0                  # align hold: hardpoints this far above the sea
 v_descent_m_s = 0.5
 v_max_m_s = 12.0
 a_brake_m_s2 = 1.5
-corridor_m = 0.05                # |e_y| toward the arms: inside the 0.1 m pre-catch clearance
+corridor_m = 0.10                # |e_y| toward the arms: inside the 0.2 m pre-catch clearance (DC1-D2)
 corridor_x_m = 0.3              # |e_x| along the arms (the arms converge: +1 m costs 0.09 m of clearance)
 corridor_v_m_s = 0.05
 tilt_max_deg = 5.0
 abort_height_m = 4.0
-abort_lateral_m = 0.09
+abort_lateral_m = 0.18           # DC1-D2
 abort_lateral_x_m = 0.4
 abort_tilt_deg = 6.0
 support_fraction = 0.8

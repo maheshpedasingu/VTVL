@@ -114,7 +114,7 @@ def test_ranging_bias_beyond_the_clearance_is_not_caught_as_an_abort_in_time(exe
     """A bias the filter cannot see: the guidance centres the wrong point. Reported, not hidden: the arms
     close on the body (a strike) and the abort comes only afterwards."""
     v, cs = setups[name]
-    r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 60.0, sensing={"bias_y": 0.15})
+    r = T.run_capture(exe, tw, v, cs, T.gate_state(tw, v, cs), 60.0, sensing={"bias_y": cs.arms["clearance"] + 0.05})
     assert r["first_strike_s"] > 0
     assert r["max_abs_ey_closing_m"] > cs.arms["clearance"]
 
