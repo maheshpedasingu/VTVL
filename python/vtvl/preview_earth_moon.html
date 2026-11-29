@@ -71,6 +71,7 @@ label.ck { display:flex; gap:6px; align-items:center; color:var(--ink2); font-si
   <div class="seg panel" role="tablist" style="position:static">
     <button role="tab" id="tab-launch" aria-selected="true">Launch &amp; separation</button>
     <button role="tab" id="tab-moon" aria-selected="false">To the Moon and back</button>
+    <button role="tab" id="tab-entry" aria-selected="false" hidden>Re-entry</button>
     <button role="tab" id="tab-catch" aria-selected="false" hidden>Tower catch</button>
   </div>
 </header>
@@ -177,6 +178,17 @@ if (C) {
     events: [...ev(C.vehicles.booster, 0, "Booster"), [CT, "Tower reset", "Booster lowered and released, arms opened: ready at +" + num(C.sequence.ready_again_s) + " s (skipped here)"],
              ...ev(C.vehicles.ship, CT, "Spacecraft")],
     cams: [["side", "Side"], ["arms", "Arms close-up"], ["top", "From above"]], cam: "side", who: [], follow: "" };
+}
+const EN = DATA.entry || null;                // the spacecraft's guided entry (Phase 16), or null
+if (EN) {
+  const T = EN.track, at = k => T.reduce((b, r) => r[k] > b[k] ? r : b, T[0]);
+  const pq = at(11), pg = at(8);
+  scenes.entry = { t0: 0, t1: T[T.length - 1][0], speeds: [1, 4, 10, 30], speed: 10,
+    events: [[0, "Entry interface", num(EN.speed_mps) + " m/s at " + num(EN.fpa_deg, 2) + "°, 120 km up"],
+             [pq[0], "Peak heating", num(pq[11] / 1e6, 2) + " MW/m² at the nose (Sutton–Graves), " + num(pq[9], 1) + " km"],
+             [pg[0], "Peak deceleration", num(pg[8], 1) + " g at " + num(pg[9], 1) + " km"],
+             [T[T.length - 1][0] - 1, "End of entry guidance", num(T[T.length - 1][9], 1) + " km, " + num(EN.miss_m / 1000, 2) + " km from the target. Flip, landing burn and catch: DC-6, not modelled yet"]],
+    cams: [["chase", "Chase"], ["plasma", "Plasma close-up"], ["wide", "Wide"]], cam: "chase", who: [], follow: "" };
 }
 let key = "launch", S = scenes.launch, t = -8, playing = false, lastNow = 0, shownEvent = -1;
 const cam = { yaw: 0, pitch: 0.2, dist: 0.35, target: [0, 0, 0] };
@@ -535,6 +547,49 @@ function drawSmoke(gl, V, P) {
   gl.uniformMatrix3fv(smokeP.u.uView, false, V); gl.uniformMatrix4fv(smokeP.u.uProj, false, P); gl.uniform3fv(smokeP.u.uRight, B.right); gl.uniform3fv(smokeP.u.uUpV, B.up);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, items.length * 6);
 }
+// ILLUSTRATIVE entry plasma: additive streaks whose brightness follows the computed heat flux (Phase 16 log).
+const PZ_VS = `#version 300 es
+in vec3 aC; in vec3 aE1; in vec3 aE2; in vec2 aK; in vec4 aS;     // centre (m, camera-relative), half axes, corner, colour rgb + alpha
+uniform mat3 uView; uniform mat4 uProj; out vec2 vK; out vec4 vS;
+void main(){ vK = aK; vS = aS; vec3 w = aC + aE1 * aK.x + aE2 * aK.y; gl_Position = uProj * vec4(uView * w, 1.0); }`;
+const PZ_FS = `#version 300 es
+precision highp float;
+in vec2 vK; in vec4 vS; out vec4 o;
+void main(){ float r = length(vK); if (r > 1.0) discard; float a = pow(1.0 - r, 1.6) * vS.a; o = vec4(vS.rgb * a, 0.0); }`;
+const plasmaP = g2 && program(g2, PZ_VS, PZ_FS);
+const PLASMA = (() => { let z = 20261130; const rnd = () => { z = (z + 0x6D2B79F5) | 0; let t = Math.imul(z ^ (z >>> 15), 1 | z); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  return Array.from({ length: 300 }, (_, i) => ({ wake: i >= 150, s: rnd(), ang: (rnd() - 0.5) * 2.4, h: rnd(), len: rnd(), w: rnd(), c: rnd(), seed: rnd() })); })();
+let plasmaQ = null;
+function plasmaParticles(p, u, wind, side, vhat, I, tNow) {    // p: ship centre (km); u axis; wind: windward unit; vhat: velocity unit
+  const out = [], L = LS, Rr = R; if (I < 0.02) return out;
+  for (const q of PLASMA) {
+    const along = (q.s - 0.5) * L * 0.95, dir = add(mul(wind, Math.cos(q.ang)), mul(side, Math.sin(q.ang)));
+    const base = add(add(p, mul(u, along / 1000)), mul(dir, (Rr + 0.4 + 1.6 * q.h) / 1000));
+    const flick = 0.75 + 0.25 * Math.sin(tNow * (7 + 9 * q.seed) + q.seed * 40);
+    if (!q.wake) {                                      // the sheath on the windward belly: white-pink
+      const col = [1.0, 0.72 + 0.2 * q.c, 0.95], sz = (2.2 + 3.5 * q.w) * (0.6 + 0.4 * I);
+      out.push({ p: base, e1: mul(B.right, sz), e2: mul(B.up, sz), col, a: 0.55 * I * flick });
+    } else {                                            // the wake: long streaks behind, orange to violet
+      const Lw = (25 + 110 * q.len) * Math.pow(I, 0.6), back = mul(vhat, -1), c = add(base, mul(back, Lw / 2000));
+      const e1 = mul(back, Lw / 2), e2 = mul(unit(cross(back, sub(c, B.pos))), 1.2 + 2.5 * q.w);
+      const col = q.c < 0.5 ? [1.0, 0.45 + 0.3 * q.c, 0.2] : [0.62, 0.38, 1.0];
+      out.push({ p: c, e1, e2, col, a: 0.35 * I * flick });
+    }
+  }
+  return out;
+}
+function drawPlasma(gl, V, P) {
+  if (!plasmaQ || !plasmaQ.length) return;
+  const v = new Float32Array(plasmaQ.length * 6 * 15); let k = 0;
+  for (const q of plasmaQ) { const off = mul(sub(q.p, B.pos), 1000);
+    for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+      v.set([...off, ...q.e1, ...q.e2, cx, cy, ...q.col, q.a], k); k += 15; } }
+  if (!drawPlasma.vao) { drawPlasma.vao = gl.createVertexArray(); drawPlasma.buf = gl.createBuffer(); gl.bindVertexArray(drawPlasma.vao); gl.bindBuffer(gl.ARRAY_BUFFER, drawPlasma.buf);
+    for (const [nm, sz, off] of [["aC", 3, 0], ["aE1", 3, 3], ["aE2", 3, 6], ["aK", 2, 9], ["aS", 4, 11]]) { const loc = gl.getAttribLocation(plasmaP.p, nm); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 60, off * 4); } }
+  gl.useProgram(plasmaP.p); gl.bindVertexArray(drawPlasma.vao); gl.bindBuffer(gl.ARRAY_BUFFER, drawPlasma.buf); gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
+  gl.uniformMatrix3fv(plasmaP.u.uView, false, V); gl.uniformMatrix4fv(plasmaP.u.uProj, false, P);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, plasmaQ.length * 6);
+}
 const vP = g2 && program(g2, V_VS, V_FS), plP = g2 && program(g2, PL_VS, PL_FS);
 function upload(gl, prog, mesh) {
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -571,7 +626,7 @@ let drawList = [];
 function drawVehicles() {
   if (!g2) return; const gl = g2;
   gl.viewport(0, 0, veh.width, veh.height); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  if (!drawList.length && !(smokeQ && smokeQ.length)) return;
+  if (!drawList.length && !(smokeQ && smokeQ.length) && !(plasmaQ && plasmaQ.length)) return;
   const dists = drawList.map(d => d.dist).concat((smokeQ || []).map(q => len(sub(q.p, B.pos)) * 1000));
   const near = Math.max(0.3, Math.min(...dists) * 0.08), far = Math.max(...dists) * 4 + 600;
   const P = projMat(near, far), V = view3(), air = clamp(Math.exp(-Math.max(geoAlt(B.pos), 0) / 9), 0, 1), up = unit(B.pos);
@@ -579,6 +634,7 @@ function drawVehicles() {
   gl.uniformMatrix3fv(vP.u.uView, false, V); gl.uniformMatrix4fv(vP.u.uProj, false, P); gl.uniform3fv(vP.u.uSun, SUN); gl.uniform3fv(vP.u.uUp, up); gl.uniform1f(vP.u.uAir, air);
   for (const d of drawList) { gl.bindVertexArray(d.mesh.vao); gl.uniformMatrix3fv(vP.u.uModel, false, d.rot); gl.uniform3fv(vP.u.uOff, d.off); gl.uniform1f(vP.u.uGlow, d.glow); d.mesh.indexed ? gl.drawElements(gl.TRIANGLES, d.mesh.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(gl.TRIANGLES, 0, d.mesh.n); }
   drawSmoke(gl, V, P);
+  drawPlasma(gl, V, P);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.useProgram(plP.p); gl.bindVertexArray(meshPl.vao);
   gl.uniformMatrix3fv(plP.u.uView, false, V); gl.uniformMatrix4fv(plP.u.uProj, false, P); gl.uniform1f(plP.u.uTime, performance.now() / 1000);
   for (const d of drawList) for (const pl of d.plumes || []) {
@@ -683,7 +739,7 @@ function drawLaunch() {
   drawVehicles();
 }
 function drawMoon() {
-  smokeQ = null;
+  smokeQ = null; plasmaQ = null;
   const c = sample(M.craft, t), mo = sample(M.moon, t).p;
   cam.U = [0, 0, 1];
   cam.target = S.cam === "top" ? [0, 0, 0] : S.cam === "moon" ? mo : c.p;
@@ -695,6 +751,34 @@ function drawMoon() {
   const mq = proj(mo); if (mq && F * RM / mq[2] < 30) { ctx.font = "600 12px system-ui"; ctx.fillStyle = "#e8e3d6"; ctx.fillText("Moon", mq[0] + 10, mq[1] + 18); }
   if (bigEnough(c.p, LS)) queue(meshS, sub(c.p, mul(unit(c.v), LS / 2000)), unit(c.v), 0, []); else marker(c.p, "#c7a6ff", "Spacecraft");
   drawVehicles();
+}
+
+// ================= the re-entry (Phase 16 guided entry) =================
+const ENTRY_AOA = 60 * Math.PI / 180;           // ILLUSTRATIVE belly-first attitude (the model flies a point mass at constant L/D)
+function entryAt(tc) { const T = EN.track; if (tc <= T[0][0]) return T[0]; if (tc >= T[T.length - 1][0]) return T[T.length - 1];
+  const [i, j] = find(T, tc), a = T[i], b = T[j], f = (tc - a[0]) / (b[0] - a[0]); return a.map((x, k) => x + f * (b[k] - x)); }
+function entryPose(r) {                          // ship centre, axis, windward, side, velocity unit, heating 0..1
+  const p = [r[1], r[2], r[3]], vh = unit([r[4], r[5], r[6]]), up = unit(p);
+  const n0 = unit(sub(up, mul(vh, dot3(up, vh)))), s0 = cross(vh, n0), bank = r[7];
+  const n = add(mul(n0, Math.cos(bank)), mul(s0, Math.sin(bank)));                     // the lift direction, rolled by the computed bank
+  const u = add(mul(vh, Math.cos(ENTRY_AOA)), mul(n, Math.sin(ENTRY_AOA)));              // nose ahead and up
+  const wind = sub(mul(vh, Math.sin(ENTRY_AOA)), mul(n, Math.cos(ENTRY_AOA)));          // the belly, into the flow
+  return { p, u, wind, side: cross(wind, u), vh, I: Math.pow(clamp(r[11] / EN.peak_heat_flux, 0, 1), 0.7) };
+}
+function drawEntry() {
+  smokeQ = null;
+  const r = entryAt(t), e = entryPose(r);
+  cam.U = unit(e.p);
+  cam.target = e.p;
+  B = basis(); drawList = [];
+  drawBackground(DATA.omega_earth * t, null); ctx.clearRect(0, 0, W, H);
+  trail(EN.track, t, "#ff9a5c");
+  const base = sub(e.p, mul(e.u, LS / 2000)), offM = mul(sub(base, B.pos), 1000);
+  drawList.push({ mesh: meshS, rot: [...e.wind, ...e.u, ...e.side], off: offM, dist: len(offM), glow: 0, plumes: [] });
+  plasmaQ = plasmaParticles(e.p, e.u, e.wind, e.side, e.vh, e.I, t);
+  if (!bigEnough(e.p, LS)) marker(e.p, "#ff9a5c", "Spacecraft", "entering");
+  drawVehicles();
+  plasmaQ = null;
 }
 
 // ================= the tower catch (DC1-13) =================
@@ -780,6 +864,14 @@ function hud() {
       <div class="m">${rows.map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join("")}</div>
       <div class="lbl"><span>Engine throttle</span><span>${num(thr * 100)} %</span></div><div class="bar"><i style="width:${clamp(thr, 0, 1) * 100}%"></i></div>
       <div class="lights"><em class="${st("stack")}">STACK</em><em class="${st("ship")}">SPACECRAFT</em><em class="${st("booster")}">BOOSTER</em></div>`;
+  } else if (key === "entry") {
+    const r = entryAt(t), I = clamp(r[11] / EN.peak_heat_flux, 0, 1);
+    html = `<div class="clock">T${fmtT(t)}</div><div class="who">VTVL-S1 spacecraft: guided entry</div>
+      <div class="m"><span>Altitude</span><b>${num(r[9], 1)} km</b><span>Speed (air)</span><b>${num(r[10])} m/s</b>
+      <span>Deceleration</span><b>${num(r[8], 2)} g</b><span>Heat flux (nose)</span><b>${num(r[11] / 1e6, 2)} MW/m²</b>
+      <span>Bank angle</span><b>${num(r[7] * 180 / Math.PI, 0)}°</b><span>Peak so far</span><b>${num(Math.max(...EN.track.filter(x => x[0] <= t).map(x => x[8])), 1)} g</b></div>
+      <div class="lbl"><span>Heating (of the peak)</span><span>${num(I * 100)} %</span></div><div class="bar"><i style="width:${I * 100}%"></i></div>
+      <div class="lights"><em class="${I > 0.1 ? "burn" : ""}">PLASMA</em><em class="${r[8] > 1 ? "on" : ""}">AERO LOAD</em><em class="${t >= S.t1 - 1 ? "on" : ""}">25 KM</em></div>`;
   } else if (key === "catch") {
     const c = catchAt(t), v = c.v, r = c.r, e = v.events, q = r.slice(4, 8), Hc = C.tower.carriage_height_m;
     const pin = add([r[1], r[2], r[3]], qrot(q, [v.hardpoints[0].station_m - v.x_cg_m, 0, 0])), seat = Hc + C.tower.arms[0].radius + v.hardpoints[0].radius_m;
@@ -809,7 +901,7 @@ function hud() {
 }
 let toastTimer;
 function toast(a, b) { const el = $("toast"); el.innerHTML = a + `<small>${b}</small>`; el.style.opacity = 1; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.style.opacity = 0, 3200); }
-function frame() { if (key === "launch") drawLaunch(); else if (key === "catch") drawCatch(); else drawMoon(); hud(); }
+function frame() { if (key === "launch") drawLaunch(); else if (key === "catch") drawCatch(); else if (key === "entry") drawEntry(); else drawMoon(); hud(); }
 function cameraEase() {
   const fol = followed(Math.max(t, 0)), alt = geoAlt(fol.s.p);
   const want = S.cam === "wide" ? clamp(8 + alt * 6, 8, 3500) : S.cam === "side" ? 0.42 : (t > tSep + 6 && t < tSep + 60 ? 0.45 : 0.24);
@@ -825,6 +917,11 @@ function loop(now) {
 function setPlay(v) { playing = v; $("play").textContent = v ? "❚❚" : "▶"; $("play").setAttribute("aria-label", v ? "Pause" : "Play");
   if (v) { if (t >= S.t1) t = S.t0; lastNow = performance.now(); requestAnimationFrame(loop); } }
 function initialCamera() {
+  if (key === "entry") { const e = entryPose(entryAt(t)); cam.U = unit(e.p);
+    if (S.cam === "wide") { setCamDirection(add(unit(e.p), mul(e.side, 0.6))); cam.dist = 900; }
+    else if (S.cam === "plasma") { setCamDirection(add(add(mul(e.side, 1), mul(e.vh, 0.35)), mul(e.wind, -0.2))); cam.dist = 0.075; }
+    else { setCamDirection(add(add(mul(e.vh, -0.8), mul(e.side, 0.7)), mul(unit(e.p), 0.35))); cam.dist = 0.16; }
+    return; }
   cam.U = key === "catch" ? towerAt(0).up : key === "launch" && S.cam !== "earth" ? unit(S.cam === "pad" ? padAt(Math.max(t, 0)) : stackAt(Math.max(t, 0)).p) : [0, 0, 1];
   if (key === "catch") { const tw = towerAt(0);
     if (S.cam === "top") { setCamDirection(add(tw.up, mul(tw.z, -0.15))); cam.dist = 0.16; }
@@ -839,7 +936,7 @@ function initialCamera() {
 }
 function setScene(k) {
   key = k; S = scenes[k]; t = S.t0; shownEvent = -1; setPlay(false);
-  $("tab-launch").setAttribute("aria-selected", k === "launch"); $("tab-moon").setAttribute("aria-selected", k === "moon"); $("tab-catch").setAttribute("aria-selected", k === "catch");
+  $("tab-launch").setAttribute("aria-selected", k === "launch"); $("tab-moon").setAttribute("aria-selected", k === "moon"); $("tab-catch").setAttribute("aria-selected", k === "catch"); $("tab-entry").setAttribute("aria-selected", k === "entry");
   $("speed").innerHTML = S.speeds.map(v => `<option value="${v}" ${v === S.speed ? "selected" : ""}>${v >= 3600 ? v / 3600 + " h" : v >= 60 ? v / 60 + " min" : v + "×"} per s</option>`).join("");
   $("cams").innerHTML = S.cams.map(([id, n]) => `<button data-c="${id}" aria-pressed="${id === S.cam}">${n}</button>`).join("");
   $("who").innerHTML = S.who.map(([id, n]) => `<button data-w="${id}" aria-pressed="${id === S.follow}">${n}</button>`).join("");
@@ -858,6 +955,12 @@ function about() {
     ${MODEL ? `<p><b>Visual stand-in (E3-A1):</b> the 3D vehicles are “${MODEL.credit.title}” by ${MODEL.credit.author.replace(/ \(.*/, "")}, licensed <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (<a href="${MODEL.credit.source}" target="_blank" rel="noopener">source</a>); changed for this page: logo and serial numbers removed, simplified, scaled to the 9 m diameter, recoloured without textures. <b>It is only a picture.</b> Every number here is the project's hypothetical vehicle (2,889 t, its own engines, staging and recovery result), <b>not Starship's and not SpaceX's</b>; this page is not affiliated with or endorsed by SpaceX or the model's author.</p>` : ""}
     <p><b>${MODEL ? "When no stand-in is loaded" : "Original and illustrative"}:</b> the two 3D vehicles (VTVL-B1 booster: nine engines, grid fins, tower-catch hardpoints; VTVL-S1 spacecraft: windward heat shield, flaps, two sea-level and four vacuum engines) are designed for this page after the general layout in Part 1, not copied from any real vehicle. Only the 9 m diameter is a model value; lengths, flames, the separation puff, sky and lighting are illustrative, and so are the launch mount (its table is the simulated pad point; the ground is drawn ${PAD_H} m below it) and the launch smoke and deluge steam (not computed). Roll about the axis is not modelled (3-DoF): the heat shield is drawn facing the Earth. Hypothetical vehicle; truth-fed guidance. The booster recovery is infeasible: the recorded finding.</p>
     <p><b>Catch tower:</b> placed at the S-08 position (${DATA.site.tower_e_m} m east, ${DATA.site.tower_n_m} m north of the pad; catch height ${DATA.site.catch_height_m} m, approach gate ${DATA.site.gate_height_m} m: UNRESOLVED placeholders). Its shape, height and arms are illustrative here. This booster does not reach the gate in the launch scene (the return is infeasible); ${C ? "the <b>Tower catch</b> tab shows the DC-1 capture from a prescribed gate state" : "the capture scene needs vtvl_tower"}.</p>`
+  : key === "entry" ? `<h2>What you are watching</h2>
+    <dl><dt>Entry</dt><dd>${num(EN.speed_mps)} m/s at ${num(EN.fpa_deg, 2)}° (the free return's entry), 120 km up, toward a target ${num(EN.range_km)} km away</dd>
+    <dt>Result</dt><dd>${EN.reached ? "reached the end of entry guidance at 25 km" : "did not reach 25 km"}, ${num(EN.miss_m / 1000, 2)} km from the target; ${EN.reversals} bank reversals</dd>
+    <dt>Peaks</dt><dd>${num(EN.peak_g, 1)} g; ${num(EN.peak_heat_flux / 1e6, 2)} MW/m² at the nose; heat load ${num(EN.heat_load / 1e6)} MJ/m²</dd></dl>
+    <p><b>Computed, not drawn by hand:</b> the path, speed, deceleration, bank angle and nose heat flux, from the Phase 16 guided entry (<code>vtvl_orbit guided</code>; bank-angle predictor-corrector), flown at the free return's entry speed and angle from an equatorial entry point (its own start, not the free return's position). The plasma's brightness follows the computed heat flux.</p>
+    <p><b>Illustrative:</b> the plasma's colours and shape, and the belly-first attitude (${num(ENTRY_AOA * 180 / Math.PI)}° to the flow, rolled by the computed bank angle): the model is a point mass at constant lift-to-drag (3-DoF), with placeholder aerodynamics and no radiative heating (H7). The flip, landing burn and tower catch after 25 km are DC-6 and are not modelled yet.</p>`
   : key === "catch" ? `<h2>What you are watching</h2>
     <dl><dt>Booster</dt><dd>${C.vehicles.booster.outcome}: contact at ${num(-C.vehicles.booster.contact.vz, 2)} m/s, ${num(C.vehicles.booster.contact.lateral, 2)} m off the axis, ${num(C.vehicles.booster.contact.tilt, 2)}°; peak arm load ${num(C.vehicles.booster.contact.load_mn, 2)} MN</dd>
     <dt>Spacecraft</dt><dd>${C.vehicles.ship.outcome}: contact at ${num(-C.vehicles.ship.contact.vz, 2)} m/s, ${num(C.vehicles.ship.contact.lateral, 2)} m off the axis, ${num(C.vehicles.ship.contact.tilt, 2)}°; peak arm load ${num(C.vehicles.ship.contact.load_mn, 2)} MN</dd>
@@ -883,6 +986,7 @@ veh.addEventListener("touchmove", e => { if (e.touches.length !== 2) { pinch = n
   if (pinch) cam.dist = clamp(cam.dist * pinch / d, 0.04, 2e6); pinch = d; if (!playing) frame(); }, { passive: true });
 $("tab-launch").onclick = () => setScene("launch"); $("tab-moon").onclick = () => setScene("moon");
 if (C) { $("tab-catch").hidden = false; $("tab-catch").onclick = () => setScene("catch"); }
+if (EN) { $("tab-entry").hidden = false; $("tab-entry").onclick = () => setScene("entry"); }
 $("play").onclick = () => setPlay(!playing);
 $("time").oninput = e => { t = S.t0 + (S.t1 - S.t0) * e.target.value / 10000; shownEvent = 99; frame(); };
 $("speed").onchange = e => S.speed = +e.target.value;

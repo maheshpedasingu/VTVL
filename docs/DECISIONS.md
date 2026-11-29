@@ -1473,3 +1473,13 @@ test warnings). (2) CI's Windows job now also passes `VTVL_FSW_EXE` and `VTVL_TO
 tests search, so the tower tests would have failed there (as with `VTVL_ORBIT_EXE` in Phase 18). (3) The CI text in
 `ci.yml` and the README no longer claims a result either way ("not yet run" in one, "green" in the other); the Actions
 page is the record. (4) README: a short status section for the work since v0.10.
+
+**Preview: re-entry scene (2026-11-29, the owner's request "add the reentry also").** A "Re-entry" tab shows the
+Phase 16 guided entry (`vtvl_orbit guided`) flown at the free return's entry speed and flight-path angle (11,017 m/s,
+-6.50 deg) toward a target 2,500 km away (the ENT-V2 campaign range), from the program's own equatorial entry point at
+120 km. Computed: path, speed, deceleration, bank angle and the nose heat-flux indicator (peak 3.30 MW/m² at 72 s;
+peak 8.9 g; end of entry guidance at 25 km, 0.93 km from the target). Illustrative and labelled so: the plasma's
+look (its brightness follows the computed heat flux), and the belly-first attitude (60 deg to the flow, rolled by the
+computed bank; the model is a 3-DoF point mass at constant L/D). The flip, landing burn and tower catch after 25 km are
+DC-6 and are not shown. To feed the scene, the guided entry's `--log` gains columns: inertial position and velocity
+and the heat flux at each step (the logged peak equals the reported peak, tested). The existing columns are unchanged.

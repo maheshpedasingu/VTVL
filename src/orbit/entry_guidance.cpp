@@ -197,7 +197,8 @@ GuidedResult fly_guided(const State& s0, double theta0, const GroundTarget& targ
         const double step_bank = bank;
         const Loads l0 = aero_loads(s, step_bank, truth_vehicle, truth_options);
         const double g_now = core::norm(l0.accel) / kG0;
-        out.log.push_back({t, step_bank, command, g_now, ecef_to_geodetic(s.r).h, l0.speed});
+        const double q_now = l0.rho > 0.0 ? kSuttonGraves * std::sqrt(l0.rho / truth_vehicle.nose_radius) * l0.speed * l0.speed * l0.speed : 0.0;
+        out.log.push_back({t, step_bank, command, g_now, ecef_to_geodetic(s.r).h, l0.speed, s.r, s.v, q_now});
         const auto rhs = [&](double, const std::array<double, 6>& yy) {
             const State ss{{yy[0], yy[1], yy[2]}, {yy[3], yy[4], yy[5]}};
             const core::Vec3 a = gravity_acceleration(grav, ss.r) + aero_loads(ss, step_bank, truth_vehicle, truth_options).accel;

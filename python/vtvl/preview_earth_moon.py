@@ -175,6 +175,36 @@ def freereturn_track(exe: Path):
     return summary, craft, moon
 
 
+ENTRY_RANGE_KM = 2500.0   # the ENT-V2 campaign's target range (vtvl_orbit entry-campaign default)
+
+
+def entry_track(exe: Path, fr: dict) -> dict:
+    """The spacecraft's guided entry (Phase 16, `vtvl_orbit guided`) at the free return's entry speed and flight-path
+    angle, from an equatorial entry interface at 120 km (the program's own start, not the free return's position).
+    Rows every 2 s: [t, x, y, z km (ECI), vx, vy, vz km/s, bank rad, g, altitude km, speed m/s, heat flux W/m^2]."""
+    import csv
+    import tempfile
+    speed, fpa = fr["entry"]["speed"], fr["entry"]["fpa_deg"]
+    with tempfile.TemporaryDirectory() as d:
+        log = Path(d) / "entry.csv"
+        out = subprocess.run([str(exe), "guided", repr(float(speed)), repr(float(fpa)), repr(ENTRY_RANGE_KM), "--log", str(log)],
+                             capture_output=True, text=True)
+        res = json.loads(out.stdout)["guided"]
+        with open(log, newline="") as fh:
+            rows = list(csv.DictReader(fh))
+    f = lambda r, k, s=1.0: round(float(r[k]) * s, 6)  # noqa: E731
+    track = [[f(r, "t_s"), f(r, "x_m", 1e-3), f(r, "y_m", 1e-3), f(r, "z_m", 1e-3), f(r, "vx_mps", 1e-3), f(r, "vy_mps", 1e-3),
+              f(r, "vz_mps", 1e-3), f(r, "bank_rad"), f(r, "g"), f(r, "altitude_m", 1e-3), f(r, "speed_mps"), f(r, "heat_flux_w_m2")]
+             for r in rows[::4]]
+    if track[-1][0] != float(rows[-1]["t_s"]):
+        r = rows[-1]
+        track.append([f(r, "t_s"), f(r, "x_m", 1e-3), f(r, "y_m", 1e-3), f(r, "z_m", 1e-3), f(r, "vx_mps", 1e-3), f(r, "vy_mps", 1e-3),
+                      f(r, "vz_mps", 1e-3), f(r, "bank_rad"), f(r, "g"), f(r, "altitude_m", 1e-3), f(r, "speed_mps"), f(r, "heat_flux_w_m2")])
+    return {"track": track, "speed_mps": speed, "fpa_deg": fpa, "range_km": ENTRY_RANGE_KM,
+            "reached": res["reached"], "miss_m": res["miss_m"], "peak_g": res["peak_g"], "peak_heat_flux": res["peak_heat_flux"],
+            "heat_load": res["heat_load"], "reversals": res["reversals"], "duration": res["duration"]}
+
+
 def catch_tracks(tower_exe: Path) -> dict | None:
     """DC1-13: the tower catch of each vehicle from vtvl_tower (capture + sequence), for the page's capture scene.
     Rows every 0.1 s: [t, x, y, z (tower frame T, m), qw, qx, qy, qz (body to T), th0, z0, th1, z1, thrust N]."""
@@ -224,6 +254,7 @@ def build(exe: Path) -> dict:
     events["booster_phases"] = rec_phases
     events["booster_end"] = rec_pts[-1][0]
     return {
+        "_fr": fr,
         "earth_radius_km": O.R_EARTH / 1e3, "moon_radius_km": 1737.4,
         "omega_earth": A.OMEGA_EARTH, "pad0_km": pad0,
         "site": {k: v for k, v in rc_site().items() if k in ("tower_e_m", "tower_n_m", "catch_height_m", "gate_height_m")},
@@ -284,6 +315,8 @@ def main(argv=None) -> int:
         return 2
     data = build(exe)
     data["catch"] = catch_tracks(a.build_dir / f"vtvl_tower{EXE}")   # None: no capture scene (vtvl_tower not built)
+    data["entry"] = entry_track(exe, data["_fr"])
+    del data["_fr"]
     if a.glb:
         from vtvl.preview_model import convert
         data["model"] = convert(a.glb)

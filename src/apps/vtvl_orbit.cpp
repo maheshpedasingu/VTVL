@@ -1209,11 +1209,12 @@ int main(int argc, char** argv) {
                 if (!f) {
                     throw std::runtime_error("cannot write " + log_file);
                 }
-                f << "t_s,bank_rad,command_rad,g,altitude_m,speed_mps\n";
-                char line[256];
+                f << "t_s,bank_rad,command_rad,g,altitude_m,speed_mps,x_m,y_m,z_m,vx_mps,vy_mps,vz_mps,heat_flux_w_m2\n";
+                char line[512];
                 for (const auto& row : r.log) {
-                    std::snprintf(line, sizeof line, "%.3f,%.17g,%.17g,%.9g,%.6f,%.6f\n", row.t, row.bank, row.command,
-                                  row.g, row.altitude, row.speed);
+                    std::snprintf(line, sizeof line, "%.3f,%.17g,%.17g,%.9g,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", row.t, row.bank,
+                                  row.command, row.g, row.altitude, row.speed, row.r.x, row.r.y, row.r.z, row.v.x, row.v.y, row.v.z,
+                                  row.heat_flux);
                     f << line;
                 }
             }

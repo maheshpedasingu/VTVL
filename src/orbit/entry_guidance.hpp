@@ -63,6 +63,9 @@ struct LogRow {
     double g;        // sensed deceleration [g0]
     double altitude;
     double speed;    // air-relative
+    core::Vec3 r{};          // inertial position at t [m] (for plots and the preview)
+    core::Vec3 v{};          // inertial velocity at t [m/s]
+    double heat_flux{0.0};   // Sutton-Graves indicator at t [W/m^2], as in the peak
 };
 
 struct GuidedResult {
