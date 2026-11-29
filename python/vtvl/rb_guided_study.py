@@ -66,7 +66,7 @@ def vehicles(exe: Path, candidates: list[Path]) -> dict:
 
 def run_case(exe: Path, vehicle: tuple, site: str, q_limit: float = H2_Q_LIMIT, entry_fraction: float | None = None,
              fin_area: float | None = None, x_cp: float | None = None, landing_fraction: float | None = None,
-             no_glide: bool = False) -> dict:
+             no_glide: bool = False, throttle_min: float | None = None) -> dict:
     t0, y0, veh = vehicle
     cfg = SITES[site]
     b = booster_for(veh, cfg)
@@ -74,6 +74,8 @@ def run_case(exe: Path, vehicle: tuple, site: str, q_limit: float = H2_Q_LIMIT, 
         b = replace(b, entry_fraction=entry_fraction)
     if landing_fraction is not None:
         b = replace(b, landing_fraction=landing_fraction)
+    if throttle_min is not None:                # DC-2: global, as in the model (identical engines)
+        b = replace(b, throttle_min=throttle_min)
     body, act = b6.body_from_file(), b6.actuation_from_file()
     if fin_area is not None:
         act = replace(act, fin_area=fin_area)

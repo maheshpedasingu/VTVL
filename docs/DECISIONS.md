@@ -1498,3 +1498,22 @@ It remains a presentation layer only. No physics, simulation output or data inte
 Two display errors were found and fixed. The panel showed T+0 values (1.40 g, engine burning) before liftoff, which is
 not simulated; those rows are now N/A. The 409 m/s inertial speed on the pad is correct (ωR cos φ). It is now shown with
 the ground-relative speed and explained, and the value is unchanged. Report: `docs/reports/PREVIEW_REDESIGN.md`.
+
+**Phase B accepted; DC-2 specification approved; DC-2 first (2026-11-29; answers "Accept Phase B (Recommended)",
+"Approve as written (Recommended)", "DC-2 first (Recommended)").** (1) Phase B (RB-a to RB-c) is accepted as reported:
+no booster return reaches the approach gate under H2, for the two measured blockers of `RB_c_GUIDED_PART2.md`.
+(2) `docs/specs/DC2_LANDING_ENGINE_TRADE.md` is approved as written, DC2-01 to DC2-07, including the new placeholder of
+nine identical booster engines (UNRESOLVED; landing on N engines = fraction N/9). (3) DC-2 is done before the other
+DC increments. Nothing else changes: H2, the gate box and every approved limit stand.
+
+**DC-2 result: the landing-engine trade (2026-11-29; run as approved, no new decision).**
+- None of the 72 arrangements reaches the approach gate (N = 1, 2, 3 of nine engines × minimum throttle 0.40, 0.30,
+  0.20; four designs; both sites). The reference reproduces RB-c part 2 exactly.
+- Under DC2-06, no new placeholder is proposed and DC1-D1 is unchanged.
+- Six of the eight design-and-site pairs do not respond to the landing engines.
+- On R2200_S500 run 1 downrange, two or three engines bring the entry inside H2 (59.90 kPa), but then no landing
+  ignition reaches the gate. One engine ignites the landing, but the entry is 0.93 kPa over H2 and the gate is
+  missed by hundreds of metres.
+- The remaining levers (RB-c §5) are the owner's.
+- Code change: `rb_guided_study.run_case` gains an optional `throttle_min` override; nothing else changes.
+- Report: `docs/reports/DC2_LANDING_ENGINE_TRADE.md`.
