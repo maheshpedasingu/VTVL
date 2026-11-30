@@ -58,6 +58,7 @@
 #include "orbit/entry_guidance.hpp"
 #include "orbit/ephemeris.hpp"
 #include "orbit/freereturn.hpp"
+#include "orbit/tliburn.hpp"
 #include "orbit/kepler.hpp"
 #include "orbit/moon.hpp"
 #include "orbit/propagator.hpp"
@@ -86,6 +87,8 @@ int usage() {
                  "  vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]\n"
                  "      [--park-orbit INC_DEG NODE LEAD_DEG]   DC-4a: parking orbit given (NODE in deg, or a / b)\n"
                  "      [--tli-state x y z vx vy vz]           DC-5a: the state before TLI given (ECI, at the date)\n"
+                 "  vtvl_orbit tliburn YYYY MM DD hh mm ss --tli-state x y z vx vy vz --mass M0 [--g3 MOON SUN]\n"
+                 "                    [--engine THRUST ISP GMAX TMIN] [--csv FILE]   DC-5b: finite TLI burn\n"
                  "                        [--g3 MOON_FILE SUN_FILE]\n"
                  "  vtvl_orbit ephemeris FILE tdb_seconds\n"
                  "  vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]\n"
@@ -1295,6 +1298,109 @@ int main(int argc, char** argv) {
             print_state(s);
             std::printf(", \"model\": \"ANALYTIC (mean elements, not an ephemeris)\"}\n");
             return 0;
+        }
+        if (mode == "tliburn") {   // DC-5b: the TLI as a finite, throttled burn
+            // vtvl_orbit tliburn YYYY MM DD hh mm ss --tli-state x y z vx vy vz --mass M0 [--g3 MOON SUN]
+            //            [--engine THRUST ISP GMAX TMIN] [--csv FILE]
+            std::vector<std::string> raw(argv + 2, argv + argc), date, st;
+            std::string moon_file, sun_file, csv;
+            double m0 = -1.0;
+            vtvl::orbit::tliburn::Engine eng;
+            for (std::size_t k = 0; k < raw.size(); ++k) {
+                if (raw[k] == "--tli-state" && k + 6 < raw.size()) {
+                    st.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
+                    k += 6;
+                } else if (raw[k] == "--mass" && k + 1 < raw.size()) {
+                    m0 = num(raw[++k].c_str());
+                } else if (raw[k] == "--g3" && k + 2 < raw.size()) {
+                    moon_file = raw[++k];
+                    sun_file = raw[++k];
+                } else if (raw[k] == "--engine" && k + 4 < raw.size()) {
+                    eng.thrust_n = num(raw[++k].c_str());
+                    eng.isp_s = num(raw[++k].c_str());
+                    eng.accel_limit_g = num(raw[++k].c_str());
+                    eng.throttle_min = num(raw[++k].c_str());
+                } else if (raw[k] == "--csv" && k + 1 < raw.size()) {
+                    csv = raw[++k];
+                } else {
+                    date.push_back(raw[k]);
+                }
+            }
+            if (date.size() != 6 || st.size() != 6 || !(m0 > 0.0)) {
+                throw std::invalid_argument("tliburn needs YYYY MM DD hh mm ss --tli-state x y z vx vy vz --mass M0");
+            }
+            eng.validate();
+            namespace fr = vtvl::orbit::freereturn;
+            namespace tb = vtvl::orbit::tliburn;
+            fr::Spec spec;
+            spec.tli_tdb_s = vtvl::orbit::timescale::tdb_from_tt(vtvl::orbit::timescale::tt_from_utc(
+                {static_cast<int>(num(date[0].c_str())), static_cast<int>(num(date[1].c_str())),
+                 static_cast<int>(num(date[2].c_str())), static_cast<int>(num(date[3].c_str())),
+                 static_cast<int>(num(date[4].c_str())), num(date[5].c_str())}));
+            std::optional<vtvl::orbit::Ephemeris> me, se;
+            if (!moon_file.empty()) {
+                me = vtvl::orbit::Ephemeris::load(moon_file);
+                se = vtvl::orbit::Ephemeris::load(sun_file);
+                spec.moon_ephemeris = &*me;
+                spec.sun_ephemeris = &*se;
+            }
+            spec.state_given = true;
+            spec.tli_state.r = {num(st[0].c_str()), num(st[1].c_str()), num(st[2].c_str())};
+            spec.tli_state.v = {num(st[3].c_str()), num(st[4].c_str()), num(st[5].c_str())};
+            const fr::Design imp = fr::design(spec);
+            std::printf("{\"label\": \"ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-5b finite TLI burn; true states, 3-DoF\", ");
+            std::printf("\"gravity\": \"%s\", \"impulsive\": {\"converged\": %s, \"message\": \"%s\", \"dv\": [%.17g, %.17g, %.17g], "
+                        "\"dv_mag\": %.17g}",
+                        me ? "G3" : "G2", imp.converged ? "true" : "false", imp.message.c_str(), imp.dv.x, imp.dv.y, imp.dv.z,
+                        vtvl::core::norm(imp.dv));
+            const tb::Design d = tb::design(spec, spec.tli_state, m0, imp.dv, eng);
+            const auto& p = d.burn.profile;
+            const auto& a = d.analysis;
+            std::printf(", \"finite\": {\"converged\": %s, \"message\": \"%s\", \"iterations\": %d, "
+                        "\"w\": [%.17g, %.17g, %.17g], \"dv\": %.17g, \"finite_loss\": %.17g, "
+                        "\"residual\": [%.17g, %.17g, %.17g], "
+                        "\"burn\": {\"ok\": %s, \"error\": \"%s\", \"t_ignition\": %.17g, \"t_cutoff\": %.17g, \"t_burn\": %.17g, "
+                        "\"t_full_end\": %.17g, \"t_hold_end\": %.17g, \"m0\": %.17g, \"m_end\": %.17g, \"propellant\": %.17g, "
+                        "\"steps\": %ld, \"start\": {",
+                        d.converged ? "true" : "false", d.message.c_str(), d.iterations, d.w.x, d.w.y, d.w.z, vtvl::core::norm(d.w),
+                        d.finite_loss, d.residual[0], d.residual[1], d.residual[2], d.burn.ok ? "true" : "false",
+                        d.burn.error.c_str(), d.burn.t_ignition, d.burn.t_cutoff, p.t_burn, p.t1, p.t2, p.m0, p.m_end, p.propellant,
+                        d.burn.steps);
+            print_state(d.burn.start);
+            std::printf("}, \"end\": {");
+            print_state(d.burn.end);
+            std::printf("}}, \"perilune\": {\"found\": %s, \"t_s\": %.17g, \"altitude_m\": %.17g, \"out_of_plane_m\": %.17g, "
+                        "\"speed\": %.17g, \"energy\": %.17g}, \"entry\": {\"reached\": %s, \"t_s\": %.17g, \"speed\": %.17g, "
+                        "\"fpa_deg\": %.17g, \"state\": {",
+                        a.perilune.found ? "true" : "false", a.perilune.t, a.perilune.altitude, a.perilune.out_of_plane,
+                        a.perilune.speed, a.perilune.energy, a.entry.reached ? "true" : "false", a.entry.t, a.entry.speed,
+                        a.entry.fpa_deg);
+            print_state(a.entry.state);
+            std::printf("}}");
+            if (a.entry.reached) {   // ENT-01, exactly as freereturn: the corridor for this entry's own state
+                const en::Vehicle ev;
+                const en::Limits el;
+                const en::Options eo;
+                const auto c = en::corridor(a.entry.state, ev, el, eo);
+                std::printf(", ");
+                print_corridor(c);
+                std::printf(", \"accepted\": %s", c.ok && c.contains(a.entry.fpa_deg) ? "true" : "false");
+            }
+            std::printf("}}\n");
+            if (!csv.empty()) {   // the burn: time from ignition, throttle, mass, achieved dv
+                // std::ofstream, not fopen: MSVC flags fopen (C4996) and warnings are errors.
+                std::ofstream fcsv(csv);
+                if (!fcsv) throw std::runtime_error("cannot write " + csv);
+                fcsv.precision(9);
+                fcsv << "t_s,throttle,mass_kg,dv_mps\n";
+                const int n = 400;
+                for (int i = 0; i <= n; ++i) {
+                    const double t = p.t_burn * i / n;
+                    fcsv << t << ',' << tb::throttle(eng, p, t) << ',' << tb::mass(eng, p, t) << ','
+                         << tb::achieved_dv(eng, p, t) << '\n';
+                }
+            }
+            return d.converged ? 0 : 2;
         }
         if (mode == "freereturn") {
             std::vector<std::string> raw(argv + 2, argv + argc), args, park_args, tli_state_args;

@@ -1601,3 +1601,19 @@ flight (Recommended)", "Approve as drafted (Recommended)").**
   - Python: `dc5a_timing.py` is new;
   - tests: C++ `DC5GivenState` (in `test_dc4_freereturn_park.cpp`) and Python `test_dc5a_timing.py`.
 - Report: `docs/reports/DC5A_LAUNCH_COAST_TLI.md`.
+
+**DC-5b result: the finite TLI burn and the error-free flight to the entry interface (2026-11-30; run as
+approved, no new decision).**
+- The DC-5a TLI flown as a burn: 80.67 s, 7.8 s at full thrust then 4 g held, retargeted to the same targets.
+- dv 3,152.485 m/s, a finite-burn loss of 1.20 m/s. Mass 155.53 t → 65.99 t.
+- Perilune 250 km, unbound. Entry on 2027-01-18 at 16:05:35 UTC, at -6.5000° and 11,016.08 m/s, inside the
+  corridor.
+- 7.96 t remains above the reserve after the full 50 m/s allowance.
+- An independent SciPy re-flight (mass as a state, cutoff as an event, G3) agrees: cutoff within 1.2 µm, entry
+  angle within 5e-7°.
+- A throttle defect at a cutoff on a phase boundary was found by this check, fixed and tested.
+- Code:
+  - C++: `src/orbit/tliburn.{hpp,cpp}` and `vtvl_orbit tliburn` are new;
+  - Python: `dc5b_burn.py` is new;
+  - tests: `test_dc5_tliburn.cpp` and `test_dc5b_burn.py`.
+- Report: `docs/reports/DC5B_FINITE_TLI_BURN.md`.

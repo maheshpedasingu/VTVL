@@ -37,6 +37,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_phaseRB_booster6dof.cpp
   unit/test_dc1_tower.cpp
   unit/test_dc4_freereturn_park.cpp
+  unit/test_dc5_tliburn.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})
