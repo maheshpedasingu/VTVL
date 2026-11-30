@@ -21,6 +21,11 @@ Under DC4-06 the tanker count "is computed, not chosen". The computation gives 0
 (rendezvous) and DC-4c (transfer and the campaign) have nothing to deliver. Whether to build them anyway is the
 owner's decision (section 5). With 100 t of payload, three tankers would be needed (section 4).
 
+**Correction (2026-11-30; the text above is kept for the record).** "Leaves 18.9 t" is the excess propellant at
+departure, beyond what the burns need. Flown with that excess on board, TLI and the mid-course allowance use part of
+it: 7.9 t remains after them (155.5 t → 65.1 t, against 57.1 t of dry mass and reserve). The dv margin of 477 m/s
+(3,682 m/s available against 3,205 m/s needed) was correct. The conclusion, no tanker needed, is unchanged.
+
 ## 2. The TLI from the real insertion orbit (DC4-02)
 
 Phase 13 placed the parking orbit in the Moon's orbital plane (P13-01). The insertion orbit's inclination is fixed

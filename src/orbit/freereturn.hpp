@@ -47,6 +47,10 @@ struct Spec {
     double park_inclination_deg{0.0};
     double park_raan_deg{0.0};
     double tli_lead_deg{170.0};
+    // DC-5a (DC5-02): when state_given, the state just before TLI is this one (ECI, at tli_tdb_s), for
+    // example the parking orbit propagated from insertion; no geometry is constructed.
+    bool state_given{false};
+    State tli_state{};
     // Gravity G3 when both are given (JPL Moon and Sun), else G2 (ANALYTIC Moon).
     const Ephemeris* moon_ephemeris{nullptr};
     const Ephemeris* sun_ephemeris{nullptr};

@@ -1569,3 +1569,35 @@ the test only (Recommended)").**
   (perilune within 1 m, entry angle within 1e-6°) and requires Phase 13's parking state and dv.
 - The DC-4a search still counts only strictly converged designs.
 - This applies equally to the existing Phase 13 design. It is recorded here and not changed.
+
+**Correction to the DC-4a result (2026-11-30).** The DC-4a entry said the budget leaves "18.9 t". That is the
+excess at departure. Flown with it on board, 7.9 t remains after TLI and the 50 m/s mid-course allowance. The dv
+margin of 477 m/s, and the conclusion of no tanker, are unchanged. A dated correction is in
+`docs/reports/DC4A_LUNAR_BUDGET.md`.
+
+**DC-5 specification approved: an analysis flight (2026-11-30; answers "DC-5 spec (Recommended)", "Analysis
+flight (Recommended)", "Approve as drafted (Recommended)").**
+- `docs/specs/DC5_LUNAR_MISSION_FLOWN.md` is approved as drafted, DC5-01 to DC5-09.
+- Scope: DC-5 is a 3-DoF analysis flight in `vtvl_orbit` on true states, in G3 gravity, from insertion to the
+  120 km entry interface, with a stated navigation-error model. It is not flight software. Roadmap Phases 27 to 29
+  (which need Phases 23 and 24) are unchanged.
+- UNRESOLVED placeholders approved:
+  - TLI errors: 0.1 % and 0.1° (1-sigma);
+  - navigation knowledge: 1 km and 0.1 m/s (1-sigma per axis);
+  - corrections at TLI + 24 h, perilune + 12 h and entry - 12 h, skipped below 0.1 m/s;
+  - 200 dispersed runs; perilune ≥ 50 km;
+  - TLI on revolutions 1 to 16 after insertion.
+- The TLI is redesigned in G3, because Phase 14 showed that G2 designs miss when flown in G3.
+
+**DC-5a result: launch, coast and the TLI from the real orbit in G3 (2026-11-30; run as approved, no new decision).**
+- On 2027-01-11, every revolution from 1 to 16 after insertion has a launch time that sets the node, converged to
+  within 1e-6°, and a G3 TLI designed from the propagated state, inside the corridor.
+- The lowest is revolution 16: liftoff at 21:56:09.385 UTC, TLI on 2027-01-12 at 22:06:32.519 UTC after a 24.06 h
+  coast, 3,151.286 m/s at lead 171°. Perilune 250 km, unbound; entry -6.500° at 11,016 m/s.
+- The dv falls by about 0.07 m/s per revolution, so the best is at the edge of the approved one-day range.
+  Extending it is the owner's decision.
+- Code:
+  - C++: `propagate` gains the G3 model; `freereturn` gains `--tli-state` and `Spec::state_given`;
+  - Python: `dc5a_timing.py` is new;
+  - tests: C++ `DC5GivenState` (in `test_dc4_freereturn_park.cpp`) and Python `test_dc5a_timing.py`.
+- Report: `docs/reports/DC5A_LAUNCH_COAST_TLI.md`.

@@ -85,6 +85,7 @@ int usage() {
                  "  vtvl_orbit moon tdb_seconds\n"
                  "  vtvl_orbit freereturn YYYY MM DD hh mm ss [perilune_alt_m entry_fpa_deg] [--csv FILE]\n"
                  "      [--park-orbit INC_DEG NODE LEAD_DEG]   DC-4a: parking orbit given (NODE in deg, or a / b)\n"
+                 "      [--tli-state x y z vx vy vz]           DC-5a: the state before TLI given (ECI, at the date)\n"
                  "                        [--g3 MOON_FILE SUN_FILE]\n"
                  "  vtvl_orbit ephemeris FILE tdb_seconds\n"
                  "  vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]\n"
@@ -99,7 +100,7 @@ int usage() {
                  "                    [--separation-delay S] [--separation-dv MPS] [--staging-coast S] [--min-clearance M]\n"
                  "                    [--ignition-max-q PA] [--max-ignition-wait S] [--sizing-losses MPS]\n"
                  "                    [--kick DEG | --kick-range MIN MAX STEP] [--steer KICK A B PSI T_CUT] [--log FILE]\n"
-                 "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000>\n");
+                 "propagate models: pointmass | j2 | earthmoon:<epoch TDB s since J2000> | g3:<epoch> with --g3 MOON SUN\n");
     return 2;
 }
 
@@ -1017,6 +1018,20 @@ int main(int argc, char** argv) {
         }
         const std::string mode = argv[1];
         if (mode == "propagate") {
+            // DC-5a: "--g3 MOON_FILE SUN_FILE" may come anywhere after the mode, for the model g3:<epoch>.
+            std::vector<char*> pa(argv, argv + argc);
+            std::optional<vtvl::orbit::Ephemeris> pm, ps;
+            for (std::size_t k = 2; k < pa.size(); ++k) {
+                if (std::string(pa[k]) == "--g3") {
+                    if (k + 2 >= pa.size()) throw std::invalid_argument("--g3 needs MOON_FILE SUN_FILE");
+                    pm = vtvl::orbit::Ephemeris::load(pa[k + 1]);
+                    ps = vtvl::orbit::Ephemeris::load(pa[k + 2]);
+                    pa.erase(pa.begin() + static_cast<long>(k), pa.begin() + static_cast<long>(k) + 3);
+                    break;
+                }
+            }
+            argc = static_cast<int>(pa.size());
+            argv = pa.data();
             if (argc < 13) {
                 return usage();
             }
@@ -1029,6 +1044,12 @@ int main(int argc, char** argv) {
             } else if (model.rfind("earthmoon:", 0) == 0) {
                 g.kind = vtvl::orbit::Gravity::EarthMoon;
                 g.epoch_tdb_s = num(model.c_str() + 10);
+            } else if (model.rfind("g3:", 0) == 0) {   // DC-5a: Earth with J2, the tabulated Moon and Sun
+                if (!pm) throw std::invalid_argument("model g3:<epoch> needs --g3 MOON_FILE SUN_FILE");
+                g.kind = vtvl::orbit::Gravity::EarthMoonSun;
+                g.epoch_tdb_s = num(model.c_str() + 3);
+                g.moon_ephemeris = &*pm;
+                g.sun_ephemeris = &*ps;
             } else {
                 return usage();
             }
@@ -1052,7 +1073,9 @@ int main(int argc, char** argv) {
                 ok = ok && res[k].ok;
             }
             std::printf("], \"ok\": %s%s}\n", ok && res.size() == times.size() ? "true" : "false",
-                        g.kind == vtvl::orbit::Gravity::EarthMoon ? ", \"moon\": \"ANALYTIC (mean elements, not an ephemeris)\"" : "");
+                        g.kind == vtvl::orbit::Gravity::EarthMoon       ? ", \"moon\": \"ANALYTIC (mean elements, not an ephemeris)\""
+                        : g.kind == vtvl::orbit::Gravity::EarthMoonSun ? ", \"gravity\": \"G3 (JPL Horizons Moon and Sun)\""
+                                                                        : "");
             return ok ? 0 : 1;
         }
         if (mode == "kepler") {
@@ -1274,7 +1297,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (mode == "freereturn") {
-            std::vector<std::string> raw(argv + 2, argv + argc), args, park_args;
+            std::vector<std::string> raw(argv + 2, argv + argc), args, park_args, tli_state_args;
             std::string csv, moon_file, sun_file;
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--csv" && k + 1 < raw.size()) {
@@ -1282,6 +1305,10 @@ int main(int argc, char** argv) {
                 } else if (raw[k] == "--g3" && k + 2 < raw.size()) {
                     moon_file = raw[++k];
                     sun_file = raw[++k];
+                } else if (raw[k] == "--tli-state") {   // DC-5a: x y z vx vy vz (ECI, m and m/s, at the TLI epoch)
+                    if (k + 6 >= raw.size()) throw std::invalid_argument("--tli-state needs x y z vx vy vz");
+                    tli_state_args.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
+                    k += 6;
                 } else if (raw[k] == "--park-orbit") {   // DC-4a: INC_DEG NODE LEAD_DEG
                     if (k + 3 >= raw.size()) throw std::invalid_argument("--park-orbit needs INC_DEG NODE LEAD_DEG");
                     park_args = {raw[k + 1], raw[k + 2], raw[k + 3]};
@@ -1330,6 +1357,12 @@ int main(int argc, char** argv) {
                     spec.park_raan_deg = num(park_args[1].c_str());
                 }
             }
+            if (!tli_state_args.empty()) {
+                if (!park_args.empty()) throw std::invalid_argument("--tli-state and --park-orbit exclude each other");
+                spec.state_given = true;
+                spec.tli_state.r = {num(tli_state_args[0].c_str()), num(tli_state_args[1].c_str()), num(tli_state_args[2].c_str())};
+                spec.tli_state.v = {num(tli_state_args[3].c_str()), num(tli_state_args[4].c_str()), num(tli_state_args[5].c_str())};
+            }
             const fr::Design d = fr::design(spec);
             const auto& a = d.analysis;
             std::printf("{\"converged\": %s, \"message\": \"%s\", \"tli_utc\": \"%s\", \"tli_tdb_s\": %.17g,\n",
@@ -1342,6 +1375,8 @@ int main(int argc, char** argv) {
                             spec.park_raan_deg, spec.tli_lead_deg);
                 for (std::size_t i = 0; i < park_nodes.size(); ++i) std::printf("%s%.17g", i ? ", " : "", park_nodes[i]);
                 std::printf("]");
+            } else if (spec.state_given) {
+                std::printf(", \"given\": \"state\"");
             } else {
                 std::printf(", \"given\": false");
             }

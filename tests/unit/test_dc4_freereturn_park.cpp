@@ -101,3 +101,35 @@ TEST(DC4ParkOrbit, MoonPlaneOrbitReproducesPhase13) {
     for (double o : nodes) best = std::min(best, std::abs(std::remainder(o - g.park_raan_deg, 360.0)));
     EXPECT_LT(best, 1e-6);
 }
+
+// DC-5a (docs/specs/DC5_LUNAR_MISSION_FLOWN.md, DC5-02): the TLI designed from a given state.
+TEST(DC5GivenState, Phase13ParkingStateReproducesPhase13Exactly) {
+    const fr::Spec spec = spec_at(2027, 1, 10);
+    const fr::Design p13 = fr::design(spec);
+    ASSERT_TRUE(p13.converged);
+    fr::Spec g = spec;
+    g.state_given = true;
+    g.tli_state = p13.park;
+    const fr::Design d = fr::design(g);
+    // Same state, same steps: the same numbers, bit for bit.
+    EXPECT_TRUE(d.converged == p13.converged);
+    EXPECT_TRUE(d.dv.x == p13.dv.x);
+    EXPECT_TRUE(d.dv.y == p13.dv.y);
+    EXPECT_TRUE(d.dv.z == p13.dv.z);
+    EXPECT_NEAR(d.park_inclination_deg, p13.park_inclination_deg, 1e-9);
+}
+
+TEST(DC5GivenState, BadStatesAreRefused) {
+    fr::Spec g = spec_at(2027, 1, 10);
+    g.state_given = true;
+    g.tli_state = {{1000.0, 0.0, 0.0}, {0.0, 7800.0, 0.0}};   // inside the Earth
+    fr::Design d = fr::design(g);
+    EXPECT_FALSE(d.converged);
+    EXPECT_TRUE(d.message.find("TLI state") != std::string::npos);
+    g.tli_state = {{6.578e6, 0.0, 0.0}, {0.0, 7784.0, 0.0}};
+    g.park_given = true;
+    g.park_inclination_deg = 28.5;
+    d = fr::design(g);
+    EXPECT_FALSE(d.converged);
+    EXPECT_TRUE(d.message.find("exclude") != std::string::npos);
+}

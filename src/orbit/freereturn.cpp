@@ -245,7 +245,20 @@ Design design(const Spec& spec) {
     const core::Vec3 uh = core::normalized(ma.r);
     const core::Vec3 wh = core::cross(hn, uh);
     core::Vec3 r1, v1;
-    if (!spec.park_given) {
+    if (spec.state_given) {   // DC-5a: the given state (circular or not); the inclination reported from it
+        if (spec.park_given) {
+            out.message = "state_given and park_given exclude each other";
+            return out;
+        }
+        r1 = spec.tli_state.r;
+        v1 = spec.tli_state.v;
+        const double rn = core::norm(r1), vn = core::norm(v1);
+        if (!(std::isfinite(rn) && std::isfinite(vn) && rn > earth::kRadius && vn > 0.0)) {
+            out.message = "TLI state: need a finite position above the Earth's surface and a velocity";
+            return out;
+        }
+        out.park_inclination_deg = std::acos(core::normalized(core::cross(r1, v1)).z) / kDeg;
+    } else if (!spec.park_given) {
         r1 = r_park * rotate_about(uh, hn, -170.0 * kDeg);
         v1 = std::sqrt(mu / r_park) * core::normalized(core::cross(hn, r1));
         out.park_inclination_deg = std::acos(hn.z) / kDeg;
