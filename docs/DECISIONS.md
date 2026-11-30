@@ -1617,3 +1617,33 @@ approved, no new decision).**
   - Python: `dc5b_burn.py` is new;
   - tests: `test_dc5_tliburn.cpp` and `test_dc5b_burn.py`.
 - Report: `docs/reports/DC5B_FINITE_TLI_BURN.md`.
+
+**DC-5c result: the dispersed campaign (2026-11-30; run as approved; the owner is asked about the correction
+schedule and the allowance).**
+- 186 of 200 dispersed runs pass every DC5-06 criterion. The 14 failures are all on the 50 m/s correction
+  allowance: total mean 23.5, 99th percentile 70.2, max 78.8 m/s.
+- Every run enters inside its corridor (angle error 99th percentile 0.21°), has an unbound perilune at 203 to
+  295 km, and keeps at least 10.9 t of propellant at entry, against the 3.3 t reserve. No criterion was relaxed.
+- The corrections target the requirements only, with the minimum norm. The design's "perilune in the Moon's
+  plane" is not targeted, a method choice stated in the report.
+- Two solver defects found by the first campaign attempt were fixed before the reported campaign:
+  - a trajectory through the Moon was accepted as a flyby;
+  - there was no fallback when the uncorrected trajectory could not be evaluated. An aim-point start was added,
+    and the smaller converged dv is kept.
+- SENSITIVITY (not the result): with MCC-1 at cutoff + 6 h, all 200 pass (max 46.4 m/s).
+- Hand-over: the dispersed entry points lie up to 2,141 km from the error-free one, and the entry times within
+  about ±35 min.
+- Code:
+  - C++: `src/orbit/mcc.{hpp,cpp}`, `vtvl_orbit mcc` and `evaluate`, and `tliburn --fly`;
+  - Python: `dc5c_campaign.py`; `dc5b_burn.py` outputs the TLI state;
+  - tests: `test_dc5_mcc.cpp` and `test_dc5c_campaign.py`.
+- Report: `docs/reports/DC5C_DISPERSED_CAMPAIGN.md`.
+
+**DC5-04-A1: MCC-1 at the TLI cutoff + 6 h; DC-5 complete (2026-11-30; answer "MCC-1 at +6 h (Recommended)").**
+- With MCC-1 at + 24 h, 186 of 200 dispersed runs passed; the 14 failures were all over the 50 m/s allowance. The
+  same draws with MCC-1 at + 6 h all passed.
+- The owner adopted + 6 h. The errors, MCC-2 and MCC-3, the skip threshold, the allowance and every criterion
+  are unchanged.
+- The official campaign was re-run with the new default and reproduced the sensitivity run exactly: 200 of 200
+  pass; total corrections mean 16.7, 99th percentile 38.4, max 46.4 m/s; propellant at entry at least 11.2 t.
+- DC-5 (5a to 5c) is complete. Next in the programme: DC-6, the spacecraft's entry, descent, flip and tower catch.

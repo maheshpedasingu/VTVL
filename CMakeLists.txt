@@ -120,6 +120,7 @@ add_library(vtvl_orbit
   src/orbit/moon.cpp
   src/orbit/freereturn.cpp
   src/orbit/tliburn.cpp
+  src/orbit/mcc.cpp
   src/orbit/ephemeris.cpp
   src/orbit/entry.cpp
   src/orbit/entry_guidance.cpp

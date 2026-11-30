@@ -85,6 +85,8 @@ The state vector is in the generated `dc5b_burn.json` (`handover`). The disperse
   (C4996, warnings are errors). It was replaced by `std::ofstream`, as the file's other CSV writers already do.
   The C++ tests passed against the earlier library (12 of 12, DC4 and DC5); the Python cross-checks were refused
   by the stale-program guard until the rebuild.
+- **Windows MSVC (2026-11-30, owner's run after the fix):** the build was clean. ctest `-R "DC4|DC5"` passed 12 of
+  12, and pytest `test_dc5b_burn.py` with `test_dc5a_timing.py` passed 13 of 13.
 - **Linux GCC 13 (2026-11-30):**
   - pytest fast: 391 passed, 2 skipped (after the throttle fix);
   - ctest: 3/3.

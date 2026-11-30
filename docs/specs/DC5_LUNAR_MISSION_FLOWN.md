@@ -52,6 +52,12 @@ return to 120 km. It ends at the entry interface. The entry and tower catch are 
 | DC5-08 | **Verification.** The finite burn against the rocket equation (mass and dv in vacuum, gravity-free check). The error-free run reproduces the G3 impulsive design within the finite-burn correction, with every MCC below the skip threshold. The given-state design reproduces the DC-4a lead-angle design when given the same state. The free-return re-flight by the independent SciPy reference (as Phase 13) for the error-free trajectory. Statistical checks of the drawn errors (mean and sigma within sampling bounds). Determinism. Labels. | Approved |
 | DC5-09 | **Increments.** DC-5a: launch, coast and the TLI redesign in G3 from the real state. DC-5b: the finite TLI burn and the error-free flight to the entry interface. DC-5c: errors, corrections and the campaign, then the hand-over. Each has its own report and owner check-in. | Approved |
 
+**Amendment DC5-04-A1 (2026-11-30; answer "MCC-1 at +6 h (Recommended)").** MCC-1 is at the TLI cutoff + 6 h,
+not + 24 h. The rest of DC5-04 is unchanged: the errors, MCC-2 and MCC-3, the skip threshold, and the 50 m/s
+allowance (DC4-06). The reason: with MCC-1 at + 24 h, 14 of 200 dispersed runs exceeded the allowance, while
+the same draws with MCC-1 at + 6 h all passed (`docs/reports/DC5C_DISPERSED_CAMPAIGN.md`). DC5-04 above is kept
+as approved.
+
 ## 4. What is reported
 
 - DC-5a: the launch time, the coast (revolutions and hours), the J2 node drift, and the G3 TLI dv compared with

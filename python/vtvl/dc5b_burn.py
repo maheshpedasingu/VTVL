@@ -121,6 +121,7 @@ def main(argv=None) -> int:
     c = run_cpp(a.exe, epoch, best["r"], best["v"], m0, a.out / "dc5b_burn.csv")
     f = c["finite"]
     out = {"label": LABEL, "tli_epoch": best["tli_epoch"], "launch_utc": best["launch_utc"], "mass_at_ignition_kg": m0,
+           "tli_state": {"r": best["r"], "v": best["v"]},   # the coasting state at the impulsive TLI time (DC-5c)
            "cpp": c}
     # Independent references.
     b = f["burn"]

@@ -46,6 +46,7 @@
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -59,6 +60,7 @@
 #include "orbit/ephemeris.hpp"
 #include "orbit/freereturn.hpp"
 #include "orbit/tliburn.hpp"
+#include "orbit/mcc.hpp"
 #include "orbit/kepler.hpp"
 #include "orbit/moon.hpp"
 #include "orbit/propagator.hpp"
@@ -88,7 +90,8 @@ int usage() {
                  "      [--park-orbit INC_DEG NODE LEAD_DEG]   DC-4a: parking orbit given (NODE in deg, or a / b)\n"
                  "      [--tli-state x y z vx vy vz]           DC-5a: the state before TLI given (ECI, at the date)\n"
                  "  vtvl_orbit tliburn YYYY MM DD hh mm ss --tli-state x y z vx vy vz --mass M0 [--g3 MOON SUN]\n"
-                 "                    [--engine THRUST ISP GMAX TMIN] [--csv FILE]   DC-5b: finite TLI burn\n"
+                 "                    [--engine THRUST ISP GMAX TMIN] [--csv FILE] [--fly WX WY WZ]   DC-5b: finite TLI burn\n"
+                 "  vtvl_orbit mcc|evaluate TDB_S --state x y z vx vy vz [--after-perilune] [--aim TDB_S x y z] [--g3 MOON SUN]\n"
                  "                        [--g3 MOON_FILE SUN_FILE]\n"
                  "  vtvl_orbit ephemeris FILE tdb_seconds\n"
                  "  vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]\n"
@@ -1299,12 +1302,88 @@ int main(int argc, char** argv) {
             std::printf(", \"model\": \"ANALYTIC (mean elements, not an ephemeris)\"}\n");
             return 0;
         }
+        if (mode == "mcc" || mode == "evaluate") {
+            // DC-5c: vtvl_orbit mcc|evaluate TDB_S --state x y z vx vy vz [--after-perilune] [--g3 MOON SUN]
+            std::vector<std::string> raw(argv + 2, argv + argc), st;
+            std::string moon_file, sun_file;
+            bool before = true;
+            double tdb = std::numeric_limits<double>::quiet_NaN();
+            vtvl::orbit::mcc::Aim aim;
+            for (std::size_t k = 0; k < raw.size(); ++k) {
+                if (raw[k] == "--state" && k + 6 < raw.size()) {
+                    st.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
+                    k += 6;
+                } else if (raw[k] == "--after-perilune") {
+                    before = false;
+                } else if (raw[k] == "--aim" && k + 4 < raw.size()) {   // TDB_S x y z: nominal position (first guess)
+                    aim.given = true;
+                    aim.t_tdb_s = num(raw[k + 1].c_str());
+                    aim.r = {num(raw[k + 2].c_str()), num(raw[k + 3].c_str()), num(raw[k + 4].c_str())};
+                    k += 4;
+                } else if (raw[k] == "--g3" && k + 2 < raw.size()) {
+                    moon_file = raw[++k];
+                    sun_file = raw[++k];
+                } else {
+                    tdb = num(raw[k].c_str());
+                }
+            }
+            if (!std::isfinite(tdb) || st.size() != 6) throw std::invalid_argument(mode + " needs TDB_S --state x y z vx vy vz");
+            namespace fr = vtvl::orbit::freereturn;
+            namespace mc = vtvl::orbit::mcc;
+            fr::Spec spec;
+            std::optional<vtvl::orbit::Ephemeris> me, se;
+            if (!moon_file.empty()) {
+                me = vtvl::orbit::Ephemeris::load(moon_file);
+                se = vtvl::orbit::Ephemeris::load(sun_file);
+                spec.moon_ephemeris = &*me;
+                spec.sun_ephemeris = &*se;
+            }
+            const State s0{{num(st[0].c_str()), num(st[1].c_str()), num(st[2].c_str())},
+                           {num(st[3].c_str()), num(st[4].c_str()), num(st[5].c_str())}};
+            const auto print_outcome = [&](const mc::Outcome& o) {
+                std::printf("{\"ok\": %s, \"error\": \"%s\", \"perilune\": {\"found\": %s, \"t_s\": %.17g, \"altitude_m\": %.17g, "
+                            "\"out_of_plane_m\": %.17g, \"energy\": %.17g}, \"return_perigee_radius\": %.17g, "
+                            "\"entry\": {\"reached\": %s, \"t_s\": %.17g, \"speed\": %.17g, \"fpa_deg\": %.17g, \"state\": {",
+                            o.ok ? "true" : "false", o.error.c_str(), o.perilune_found ? "true" : "false", o.perilune_t,
+                            o.perilune_altitude, o.perilune_out_of_plane, o.perilune_energy, o.return_perigee_radius,
+                            o.entry_reached ? "true" : "false", o.entry_t, o.entry_speed, o.entry_fpa_deg);
+                print_state(o.entry_state);
+                std::printf("}}");
+                if (o.entry_reached) {   // ENT-01 as freereturn
+                    const en::Vehicle ev;
+                    const en::Limits el;
+                    const en::Options eo;
+                    const auto c = en::corridor(o.entry_state, ev, el, eo);
+                    std::printf(", ");
+                    print_corridor(c);
+                    std::printf(", \"accepted\": %s", c.ok && c.contains(o.entry_fpa_deg) ? "true" : "false");
+                }
+                std::printf("}");
+            };
+            std::printf("{\"gravity\": \"%s\", \"before_perilune\": %s, ", me ? "G3" : "G2", before ? "true" : "false");
+            if (mode == "evaluate") {
+                std::printf("\"outcome\": ");
+                print_outcome(mc::evaluate(s0, tdb, spec, before));
+                std::printf("}\n");
+                return 0;
+            }
+            const mc::Correction c = mc::solve(s0, tdb, spec, before, {}, aim);
+            std::printf("\"converged\": %s, \"message\": \"%s\", \"iterations\": %d, \"used_aim\": %s, "
+                        "\"dv\": [%.17g, %.17g, %.17g], \"dv_mag\": %.17g, \"predicted\": ",
+                        c.converged ? "true" : "false", c.message.c_str(), c.iterations, c.used_aim ? "true" : "false", c.dv.x,
+                        c.dv.y, c.dv.z, vtvl::core::norm(c.dv));
+            print_outcome(c.predicted);
+            std::printf("}\n");
+            return c.converged ? 0 : 2;
+        }
         if (mode == "tliburn") {   // DC-5b: the TLI as a finite, throttled burn
             // vtvl_orbit tliburn YYYY MM DD hh mm ss --tli-state x y z vx vy vz --mass M0 [--g3 MOON SUN]
             //            [--engine THRUST ISP GMAX TMIN] [--csv FILE]
             std::vector<std::string> raw(argv + 2, argv + argc), date, st;
             std::string moon_file, sun_file, csv;
             double m0 = -1.0;
+            bool fly_given = false;
+            vtvl::core::Vec3 fly_w{};
             vtvl::orbit::tliburn::Engine eng;
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--tli-state" && k + 6 < raw.size()) {
@@ -1322,6 +1401,10 @@ int main(int argc, char** argv) {
                     eng.throttle_min = num(raw[++k].c_str());
                 } else if (raw[k] == "--csv" && k + 1 < raw.size()) {
                     csv = raw[++k];
+                } else if (raw[k] == "--fly" && k + 3 < raw.size()) {   // DC-5c: fly this burn vector, no design
+                    fly_w = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str())};
+                    fly_given = true;
+                    k += 3;
                 } else {
                     date.push_back(raw[k]);
                 }
@@ -1347,6 +1430,21 @@ int main(int argc, char** argv) {
             spec.state_given = true;
             spec.tli_state.r = {num(st[0].c_str()), num(st[1].c_str()), num(st[2].c_str())};
             spec.tli_state.v = {num(st[3].c_str()), num(st[4].c_str()), num(st[5].c_str())};
+            if (fly_given) {   // DC-5c: the burn flown as given (for example with execution errors)
+                vtvl::orbit::GravityModel gm;
+                gm.kind = me ? vtvl::orbit::Gravity::EarthMoonSun : vtvl::orbit::Gravity::EarthMoon;
+                gm.epoch_tdb_s = spec.tli_tdb_s;
+                gm.moon_ephemeris = spec.moon_ephemeris;
+                gm.sun_ephemeris = spec.sun_ephemeris;
+                const tb::Flown f = tb::fly(gm, eng, spec.tli_state, m0, fly_w);
+                std::printf("{\"fly\": {\"ok\": %s, \"error\": \"%s\", \"tli_tdb_s\": %.17g, \"t_ignition\": %.17g, "
+                            "\"t_cutoff\": %.17g, \"t_burn\": %.17g, \"m_end\": %.17g, \"propellant\": %.17g, \"end\": {",
+                            f.ok ? "true" : "false", f.error.c_str(), spec.tli_tdb_s, f.t_ignition, f.t_cutoff,
+                            f.profile.t_burn, f.profile.m_end, f.profile.propellant);
+                print_state(f.end);
+                std::printf("}}}\n");
+                return f.ok ? 0 : 2;
+            }
             const fr::Design imp = fr::design(spec);
             std::printf("{\"label\": \"ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-5b finite TLI burn; true states, 3-DoF\", ");
             std::printf("\"gravity\": \"%s\", \"impulsive\": {\"converged\": %s, \"message\": \"%s\", \"dv\": [%.17g, %.17g, %.17g], "
