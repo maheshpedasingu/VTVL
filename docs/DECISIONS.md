@@ -1694,3 +1694,15 @@ strategy). Campaign scope: answer "200 runs at 3 longitudes (Recommended)".**
   nominal return's value (157 of 200 at 225°).
 - The allowance itself stays open for the owner.
 - The DC-6a report was rewritten whole after a shell error had cut its first sections.
+
+**DC-6b result: entry guidance to the tower (2026-11-30; run as approved under DC6-04 and DC6-07).**
+- New command `vtvl_orbit guided-state` (the Phase 16 guidance unchanged, from an ECI entry state at an epoch to a
+  geodetic target) and driver `python/vtvl/dc6b_entry.py`.
+- Error-free: all 24 tower longitudes reach 25 km within 1.58 km of the tower, at most 8.43 g and 3.33 MW/m².
+- Dispersed (the DC-6a hand-overs): every run that passed DC-6a passes DC-6b; worst miss 3.13 km, 9.34 g,
+  3.73 MW/m². End to end to 25 km: 185, 184 and 187 of 200 at 0°, 330° and 225°, unchanged; the 50 m/s allowance
+  is still the only cause of failure.
+- The truth model is the guidance's nominal vehicle and atmosphere; no aerodynamic or density dispersion is flown.
+- The deceleration is checked against the 9.5 g the guidance enforces (stricter than the 10 g criterion).
+- Tests: `python/tests/test_dc6b.py`. Report: `docs/reports/DC6B_ENTRY_GUIDANCE.md`.
+- Windows MSVC runs recorded for DC-5c (`3c64eab`) and DC-6a (`8fa45bf`) in their reports.

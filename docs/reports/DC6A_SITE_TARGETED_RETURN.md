@@ -3,7 +3,7 @@
 **ANALYSIS, HYPOTHETICAL VEHICLE (E3).** Specification `docs/specs/DC6_SPACECRAFT_ENTRY_TO_CATCH.md` (DC6-02 option
 B, DC6-03 as amended by DC6-03-A1), approved 2026-11-30. True states, 3-DoF, G3. The tower is at the pad, 28.5° N,
 at a placeholder longitude swept from 0° to 345°. The 3,000 km downrange target, every error value and the 50 m/s
-allowance are UNRESOLVED placeholders. Linux GCC 13, 2026-11-30; the Windows run is not yet recorded.
+allowance are UNRESOLVED placeholders. Linux GCC 13 and Windows MSVC, 2026-11-30.
 
 ## 1. Answer
 
@@ -137,6 +137,8 @@ in D, against the 3.3 t reserve. But DC-6c's landing burn still has to be budget
   tests passed. The command-line program failed to compile: `vtvl_orbit.cpp` used `std::numbers::pi` without
   `#include <numbers>` (GCC had included it through another header). The include was added; the Python
   cross-checks had been refused by the stale-program guard until the rebuild.
+- **Windows MSVC (2026-11-30, owner's run after the fix):** the build was clean and the tests passed; the owner
+  committed DC-6a as `8fa45bf`.
 - **Linux GCC 13 (2026-11-30):**
   - pytest fast: 402 passed, 2 skipped;
   - ctest: 3/3.

@@ -100,6 +100,7 @@ int usage() {
                  "  vtvl_orbit entry SPEED FPA_DEG BANK_DEG [same options]\n"
                  "  vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--cross KM] [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]\n"
                  "  vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]\n"
+                 "  vtvl_orbit guided-state TDB_S --state x y z vx vy vz --target LAT_DEG LON_DEG [--log FILE]   DC-6b\n"
                  "  vtvl_orbit ascent (every scenario option required; see the header of vtvl_orbit.cpp)\n"
                  "                    --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC\n"
                  "                    --ship DRY PROP RESERVE ISP_SL ISP_VAC --booster-tw X --ship-tw X --gmax X\n"
@@ -1204,6 +1205,56 @@ int main(int argc, char** argv) {
                 print_result("result", r);
             }
             std::printf("}\n");
+            return 0;
+        }
+        if (mode == "guided-state") {
+            // DC-6b: vtvl_orbit guided-state TDB_S --state x y z vx vy vz --target LAT_DEG LON_DEG [--log FILE]
+            // The Phase 16 guidance, unchanged, from a given entry state (ECI at TDB_S) to a geodetic ground target;
+            // truth = the guidance's nominal vehicle and atmosphere (no aerodynamic or density dispersion).
+            std::vector<std::string> raw(argv + 2, argv + argc), st;
+            double tdb = std::numeric_limits<double>::quiet_NaN(), lat = 0.0, lon = 0.0;
+            bool have_target = false;
+            std::string log_file;
+            for (std::size_t k = 0; k < raw.size(); ++k) {
+                if (raw[k] == "--state" && k + 6 < raw.size()) {
+                    st.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
+                    k += 6;
+                } else if (raw[k] == "--target" && k + 2 < raw.size()) {
+                    lat = num(raw[k + 1].c_str());
+                    lon = num(raw[k + 2].c_str());
+                    have_target = true;
+                    k += 2;
+                } else if (raw[k] == "--log" && k + 1 < raw.size()) {
+                    log_file = raw[++k];
+                } else {
+                    tdb = num(raw[k].c_str());
+                }
+            }
+            if (!std::isfinite(tdb) || st.size() != 6 || !have_target) {
+                throw std::invalid_argument("guided-state needs TDB_S --state x y z vx vy vz --target LAT_DEG LON_DEG");
+            }
+            namespace ts = vtvl::orbit::timescale;
+            const double theta0 = ts::earth_rotation_angle(ts::utc_from_tt(tdb));
+            const State s0{{num(st[0].c_str()), num(st[1].c_str()), num(st[2].c_str())},
+                           {num(st[3].c_str()), num(st[4].c_str()), num(st[5].c_str())}};
+            const en::GuidanceParams gp;
+            const en::GroundTarget tg{lat * std::numbers::pi / 180.0, lon * std::numbers::pi / 180.0};
+            const auto r = en::fly_guided(s0, theta0, tg, gp, gp.model, gp.model_options);
+            std::printf("{\"theta0\": %.17g, \"max_g_limit\": %.17g, \"max_heat_flux_limit\": %.17g, ", theta0,
+                        gp.limit_fraction * gp.limits.max_g, gp.max_heat_flux);
+            std::printf("\"guided\": {");
+            print_guided_fields(r);
+            std::printf(", \"final\": {");
+            print_state(r.final_state);
+            std::printf("}}}\n");
+            if (!log_file.empty()) {
+                std::ofstream f(log_file);
+                f << "t,bank_deg,g,altitude_m,speed_mps\n";
+                f.precision(10);
+                for (const auto& row : r.log)
+                    f << row.t << ',' << row.bank * 180.0 / std::numbers::pi << ',' << row.g << ',' << row.altitude << ','
+                      << row.speed << '\n';
+            }
             return 0;
         }
         if (mode == "guided") {

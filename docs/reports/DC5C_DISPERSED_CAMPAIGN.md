@@ -4,7 +4,7 @@
 approved 2026-11-30. True states, 3-DoF point mass, G3 gravity (Earth with J2, the JPL Horizons Moon and Sun).
 Navigation is a stated knowledge-error model, not a filter. Every error value, the correction schedule, the skip
 threshold, the 50 km perilune minimum and the run count are UNRESOLVED placeholders approved for this study.
-Linux GCC 13, 2026-11-30; the Windows run is not yet recorded.
+Linux GCC 13 and Windows MSVC, 2026-11-30.
 
 ## 1. Answer
 
@@ -164,4 +164,6 @@ is in the generated `dc5c_campaign.json` (`handover`).
 - **Linux GCC 13 (2026-11-30):**
   - pytest fast: 398 passed, 2 skipped;
   - ctest: 3/3.
+- **Windows MSVC (2026-11-30, owner's run):** the build was clean and the tests passed; the owner committed DC-5c
+  as `3c64eab`.
 - **Campaign time:** 201 runs in about 9 minutes on 2 cores.
