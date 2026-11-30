@@ -163,26 +163,30 @@ def tli_point(exe: Path, ins: dict, launch: dt.datetime, k: int, lead: float) ->
     raise RuntimeError(f"no TLI point at lead {lead} on revolution {k}")
 
 
-def launch_for(exe: Path, ins: dict, k: int, day: dt.date) -> dict:
-    """The launch time on `day` that puts the node at the TLI point (LEAD_REF, revolution k) on the needed node."""
+def launch_for(exe: Path, ins: dict, k: int, day: dt.date, node: int = 0, ref_tli: dt.datetime | None = None,
+               lead: float = LEAD_REF) -> dict:
+    """The launch time on `day` that puts the node at the TLI point (`lead`, revolution k) on the needed node
+    (node 0 = "a", 1 = "b", in the order of raans_containing). `ref_tli` (default REF_TLI) only seeds the first
+    guess. DC-5a uses the defaults; DC-6a uses node b on other days."""
+    ref = REF_TLI if ref_tli is None else ref_tli
     # First guess: the node in the launch frame, turned by the Earth rotation angle, equals the node needed at the
     # reference TLI time.
     n_lf, inc = node_inc_deg(ins["r"], ins["v"])
-    need0 = b4.raans_containing(inc, unit(moon_at(exe, tdb_s(REF_TLI) + FLIGHT_TIME_S)))[0]
+    need0 = b4.raans_containing(inc, unit(moon_at(exe, tdb_s(ref) + FLIGHT_TIME_S)))[node]
     t0 = dt.datetime.combine(day, dt.time(0))
     era0 = math.degrees(era_rad(t0))
     launch = t0 + dt.timedelta(seconds=((need0 - n_lf - era0) % 360.0) / OMEGA_E_DEG_S)
     hist = []
     for _ in range(12):
-        p = tli_point(exe, ins, launch, k, LEAD_REF)
-        node, inc_t = node_inc_deg(p["r"], p["v"])
+        p = tli_point(exe, ins, launch, k, lead)
+        node_now, inc_t = node_inc_deg(p["r"], p["v"])
         nodes = b4.raans_containing(inc_t, unit(p["moon_dir"]))
-        if not nodes:
+        if len(nodes) <= node:
             raise RuntimeError("the Moon's declination exceeds the inclination")
-        err = wrap180(nodes[0] - node)
+        err = wrap180(nodes[node] - node_now)
         hist.append(err)
         if abs(err) < NODE_TOL_DEG:
-            return {"launch": launch, "tli": p, "node_deg": node, "inc_deg": inc_t, "node_error_deg": err,
+            return {"launch": launch, "tli": p, "node_deg": node_now, "inc_deg": inc_t, "node_error_deg": err,
                     "iterations": len(hist), "history": hist}
         launch += dt.timedelta(seconds=err / OMEGA_E_DEG_S)
     raise RuntimeError(f"launch time did not converge for revolution {k}: {hist}")

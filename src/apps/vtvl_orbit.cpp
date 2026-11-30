@@ -41,6 +41,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <set>
 #include <cstdio>
 #include <cstdlib>
@@ -91,12 +92,13 @@ int usage() {
                  "      [--tli-state x y z vx vy vz]           DC-5a: the state before TLI given (ECI, at the date)\n"
                  "  vtvl_orbit tliburn YYYY MM DD hh mm ss --tli-state x y z vx vy vz --mass M0 [--g3 MOON SUN]\n"
                  "                    [--engine THRUST ISP GMAX TMIN] [--csv FILE] [--fly WX WY WZ]   DC-5b: finite TLI burn\n"
-                 "  vtvl_orbit mcc|evaluate TDB_S --state x y z vx vy vz [--after-perilune] [--aim TDB_S x y z] [--g3 MOON SUN]\n"
+                 "  vtvl_orbit mcc|evaluate TDB_S --state x y z vx vy vz [--after-perilune] [--aim TDB_S x y z]\n"
+                 "                    [--site LAT_DEG LON_DEG DOWNRANGE_KM] [--site-cross-only] [--perilune M] [--g3 MOON SUN]\n"
                  "                        [--g3 MOON_FILE SUN_FILE]\n"
                  "  vtvl_orbit ephemeris FILE tdb_seconds\n"
                  "  vtvl_orbit corridor SPEED [--ld X] [--beta X] [--rn X] [--gmax X] [--vacuum]\n"
                  "  vtvl_orbit entry SPEED FPA_DEG BANK_DEG [same options]\n"
-                 "  vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]\n"
+                 "  vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--cross KM] [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]\n"
                  "  vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]\n"
                  "  vtvl_orbit ascent (every scenario option required; see the header of vtvl_orbit.cpp)\n"
                  "                    --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC\n"
@@ -1206,7 +1208,7 @@ int main(int argc, char** argv) {
         }
         if (mode == "guided") {
             std::vector<std::string> raw(argv + 2, argv + argc), rest;
-            double dens = 1.0, lds = 1.0, bets = 1.0;
+            double dens = 1.0, lds = 1.0, bets = 1.0, cross_km = 0.0;
             std::string log_file;
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--density" && k + 1 < raw.size()) {
@@ -1217,6 +1219,8 @@ int main(int argc, char** argv) {
                     bets = num(raw[++k].c_str());
                 } else if (raw[k] == "--log" && k + 1 < raw.size()) {
                     log_file = raw[++k];
+                } else if (raw[k] == "--cross" && k + 1 < raw.size()) {   // DC-6: target this far left (north), km
+                    cross_km = num(raw[++k].c_str());
                 } else {
                     rest.push_back(raw[k]);
                 }
@@ -1232,7 +1236,9 @@ int main(int argc, char** argv) {
             truth.ballistic_coefficient *= bets;
             en::Options to = gp.model_options;
             to.density_scale = dens;
-            const auto r = en::fly_guided(s0, 0.0, en::target_downrange(s0, 0.0, num(rest[2].c_str()) * 1e3), gp, truth, to);
+            en::GroundTarget tg = en::target_downrange(s0, 0.0, num(rest[2].c_str()) * 1e3);
+            tg.lat += cross_km * 1e3 / vtvl::orbit::earth::kRadius;   // the entry runs east on the equator: left is north
+            const auto r = en::fly_guided(s0, 0.0, tg, gp, truth, to);
             print_guided(r);
             if (!log_file.empty()) {
                 std::ofstream f(log_file);
@@ -1309,12 +1315,23 @@ int main(int argc, char** argv) {
             bool before = true;
             double tdb = std::numeric_limits<double>::quiet_NaN();
             vtvl::orbit::mcc::Aim aim;
+            bool site_on = false, site_cross_only = false;
+            double peri_alt = std::numeric_limits<double>::quiet_NaN();
+            vtvl::core::Vec3 site_q{};
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--state" && k + 6 < raw.size()) {
                     st.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
                     k += 6;
                 } else if (raw[k] == "--after-perilune") {
                     before = false;
+                } else if (raw[k] == "--site" && k + 3 < raw.size()) {   // DC-6a: LAT_DEG LON_DEG DOWNRANGE_KM
+                    site_on = true;
+                    site_q = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str())};
+                    k += 3;
+                } else if (raw[k] == "--perilune" && k + 1 < raw.size()) {   // DC-6a: the perilune altitude kept (m)
+                    peri_alt = num(raw[++k].c_str());
+                } else if (raw[k] == "--site-cross-only") {   // DC-6a sensitivity: along-track left free
+                    site_cross_only = true;
                 } else if (raw[k] == "--aim" && k + 4 < raw.size()) {   // TDB_S x y z: nominal position (first guess)
                     aim.given = true;
                     aim.t_tdb_s = num(raw[k + 1].c_str());
@@ -1338,6 +1355,14 @@ int main(int argc, char** argv) {
                 spec.moon_ephemeris = &*me;
                 spec.sun_ephemeris = &*se;
             }
+            if (site_on) {
+                spec.site_given = true;
+                spec.site_lat_rad = site_q.x * std::numbers::pi / 180.0;
+                spec.site_lon_rad = site_q.y * std::numbers::pi / 180.0;
+                spec.site_downrange_m = site_q.z * 1e3;
+                spec.site_cross_only = site_cross_only;
+            }
+            if (std::isfinite(peri_alt)) spec.perilune_altitude = peri_alt;
             const State s0{{num(st[0].c_str()), num(st[1].c_str()), num(st[2].c_str())},
                            {num(st[3].c_str()), num(st[4].c_str()), num(st[5].c_str())}};
             const auto print_outcome = [&](const mc::Outcome& o) {
@@ -1348,7 +1373,14 @@ int main(int argc, char** argv) {
                             o.perilune_altitude, o.perilune_out_of_plane, o.perilune_energy, o.return_perigee_radius,
                             o.entry_reached ? "true" : "false", o.entry_t, o.entry_speed, o.entry_fpa_deg);
                 print_state(o.entry_state);
-                std::printf("}}");
+                std::printf("}, \"tdb_s\": %.17g}", o.entry_tdb_s);
+                if (site_on && o.entry_reached) {   // DC-6a
+                    const auto sg = fr::site_geometry(o.entry_state, o.entry_tdb_s, spec.site_lat_rad, spec.site_lon_rad);
+                    std::printf(", \"site\": {\"along_m\": %.17g, \"cross_m\": %.17g, \"entry_lat_deg\": %.17g, "
+                                "\"entry_lon_deg\": %.17g, \"entry_heading_deg\": %.17g}",
+                                sg.along, sg.cross, sg.entry_lat_rad * 180.0 / std::numbers::pi,
+                                sg.entry_lon_rad * 180.0 / std::numbers::pi, sg.heading_rad * 180.0 / std::numbers::pi);
+                }
                 if (o.entry_reached) {   // ENT-01 as freereturn
                     const en::Vehicle ev;
                     const en::Limits el;
@@ -1382,8 +1414,8 @@ int main(int argc, char** argv) {
             std::vector<std::string> raw(argv + 2, argv + argc), date, st;
             std::string moon_file, sun_file, csv;
             double m0 = -1.0;
-            bool fly_given = false;
-            vtvl::core::Vec3 fly_w{};
+            bool fly_given = false, site_given = false;
+            vtvl::core::Vec3 fly_w{}, site_v{};
             vtvl::orbit::tliburn::Engine eng;
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--tli-state" && k + 6 < raw.size()) {
@@ -1401,6 +1433,10 @@ int main(int argc, char** argv) {
                     eng.throttle_min = num(raw[++k].c_str());
                 } else if (raw[k] == "--csv" && k + 1 < raw.size()) {
                     csv = raw[++k];
+                } else if (raw[k] == "--site" && k + 3 < raw.size()) {   // DC-6a: LAT_DEG LON_DEG DOWNRANGE_KM
+                    site_given = true;
+                    site_v = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str())};
+                    k += 3;
                 } else if (raw[k] == "--fly" && k + 3 < raw.size()) {   // DC-5c: fly this burn vector, no design
                     fly_w = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str())};
                     fly_given = true;
@@ -1430,6 +1466,12 @@ int main(int argc, char** argv) {
             spec.state_given = true;
             spec.tli_state.r = {num(st[0].c_str()), num(st[1].c_str()), num(st[2].c_str())};
             spec.tli_state.v = {num(st[3].c_str()), num(st[4].c_str()), num(st[5].c_str())};
+            if (site_given) {
+                spec.site_given = true;
+                spec.site_lat_rad = site_v.x * std::numbers::pi / 180.0;
+                spec.site_lon_rad = site_v.y * std::numbers::pi / 180.0;
+                spec.site_downrange_m = site_v.z * 1e3;
+            }
             if (fly_given) {   // DC-5c: the burn flown as given (for example with execution errors)
                 vtvl::orbit::GravityModel gm;
                 gm.kind = me ? vtvl::orbit::Gravity::EarthMoonSun : vtvl::orbit::Gravity::EarthMoon;
@@ -1475,6 +1517,14 @@ int main(int argc, char** argv) {
                         a.entry.fpa_deg);
             print_state(a.entry.state);
             std::printf("}}");
+            if (spec.site_given && a.entry.reached) {   // DC-6a
+                const auto sg = fr::site_geometry(a.entry.state, spec.tli_tdb_s + d.burn.t_cutoff + a.entry.t,
+                                                  spec.site_lat_rad, spec.site_lon_rad);
+                std::printf(", \"site\": {\"along_m\": %.17g, \"cross_m\": %.17g, \"entry_lat_deg\": %.17g, "
+                            "\"entry_lon_deg\": %.17g, \"entry_heading_deg\": %.17g}",
+                            sg.along, sg.cross, sg.entry_lat_rad * 180.0 / std::numbers::pi,
+                            sg.entry_lon_rad * 180.0 / std::numbers::pi, sg.heading_rad * 180.0 / std::numbers::pi);
+            }
             if (a.entry.reached) {   // ENT-01, exactly as freereturn: the corridor for this entry's own state
                 const en::Vehicle ev;
                 const en::Limits el;
@@ -1501,7 +1551,7 @@ int main(int argc, char** argv) {
             return d.converged ? 0 : 2;
         }
         if (mode == "freereturn") {
-            std::vector<std::string> raw(argv + 2, argv + argc), args, park_args, tli_state_args;
+            std::vector<std::string> raw(argv + 2, argv + argc), args, park_args, tli_state_args, site_args;
             std::string csv, moon_file, sun_file;
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--csv" && k + 1 < raw.size()) {
@@ -1509,6 +1559,10 @@ int main(int argc, char** argv) {
                 } else if (raw[k] == "--g3" && k + 2 < raw.size()) {
                     moon_file = raw[++k];
                     sun_file = raw[++k];
+                } else if (raw[k] == "--site") {   // DC-6a: LAT_DEG LON_DEG DOWNRANGE_KM (geodetic, Earth-fixed)
+                    if (k + 3 >= raw.size()) throw std::invalid_argument("--site needs LAT_DEG LON_DEG DOWNRANGE_KM");
+                    site_args = {raw[k + 1], raw[k + 2], raw[k + 3]};
+                    k += 3;
                 } else if (raw[k] == "--tli-state") {   // DC-5a: x y z vx vy vz (ECI, m and m/s, at the TLI epoch)
                     if (k + 6 >= raw.size()) throw std::invalid_argument("--tli-state needs x y z vx vy vz");
                     tli_state_args.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
@@ -1561,6 +1615,12 @@ int main(int argc, char** argv) {
                     spec.park_raan_deg = num(park_args[1].c_str());
                 }
             }
+            if (!site_args.empty()) {
+                spec.site_given = true;
+                spec.site_lat_rad = num(site_args[0].c_str()) * std::numbers::pi / 180.0;
+                spec.site_lon_rad = num(site_args[1].c_str()) * std::numbers::pi / 180.0;
+                spec.site_downrange_m = num(site_args[2].c_str()) * 1e3;
+            }
             if (!tli_state_args.empty()) {
                 if (!park_args.empty()) throw std::invalid_argument("--tli-state and --park-orbit exclude each other");
                 spec.state_given = true;
@@ -1585,6 +1645,15 @@ int main(int argc, char** argv) {
                 std::printf(", \"given\": false");
             }
             std::printf("},\n \"dv\": [%.17g, %.17g, %.17g], \"dv_mag\": %.17g,\n", d.dv.x, d.dv.y, d.dv.z, vtvl::core::norm(d.dv));
+            if (spec.site_given) {   // DC-6a
+                std::printf(" \"site\": {\"lat_deg\": %.17g, \"lon_deg\": %.17g, \"downrange_target_m\": %.17g, "
+                            "\"along_m\": %.17g, \"cross_m\": %.17g, \"entry_lat_deg\": %.17g, \"entry_lon_deg\": %.17g, "
+                            "\"entry_heading_deg\": %.17g, \"iterations\": %d},\n",
+                            spec.site_lat_rad * 180.0 / std::numbers::pi, spec.site_lon_rad * 180.0 / std::numbers::pi,
+                            spec.site_downrange_m, d.site.along, d.site.cross, d.site.entry_lat_rad * 180.0 / std::numbers::pi,
+                            d.site.entry_lon_rad * 180.0 / std::numbers::pi, d.site.heading_rad * 180.0 / std::numbers::pi,
+                            d.site_iterations);
+            }
             std::printf(" \"aim_angle_deg\": %.6g, \"newton_iterations\": [%d, %d, %d],\n", d.aim_angle_deg,
                         d.newton_iterations[0], d.newton_iterations[1], d.newton_iterations[2]);
             std::printf(" \"perilune\": {\"t_s\": %.17g, \"altitude_m\": %.17g, \"out_of_plane_m\": %.17g, "

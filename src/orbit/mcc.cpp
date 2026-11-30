@@ -129,6 +129,7 @@ Outcome evaluate(const State& s, double epoch_tdb_s, const freereturn::Spec& spe
         } else {
             out = after_perilune(s, gravity_of(spec, epoch_tdb_s), spec);
         }
+        out.entry_tdb_s = epoch_tdb_s + out.entry_t;
     } catch (const std::exception& e) {
         out.ok = false;
         out.error = e.what();
@@ -142,29 +143,51 @@ Correction solve(const State& s, double epoch_tdb_s, const freereturn::Spec& spe
     const double r_ei = earth::kRadius + spec.entry_altitude;
     const double cg = std::cos(spec.entry_fpa_deg * kDeg);
     const double rp_target = r_ei * cg * cg;   // freereturn stage 2
-    const std::size_t m = before_perilune ? 2 : 1;
-    // Residuals in units of their tolerance, so one norm judges both.
-    const auto residual = [&](const core::Vec3& dv, bool use_fpa, std::array<double, 2>& f) {
+    const bool cross_only = spec.site_given && spec.site_cross_only;
+    const std::size_t m_req = spec.site_given ? (cross_only && !before_perilune ? 2 : 3) : (before_perilune ? 2 : 1);
+    std::size_t m = m_req;
+    // Residuals in units of their tolerance, so one norm judges them all.
+    const auto residual = [&](const core::Vec3& dv, bool use_fpa, std::array<double, 3>& f) {
         const Outcome o = evaluate({s.r, s.v + dv}, epoch_tdb_s, spec, before_perilune);
         if (!o.ok || (before_perilune && !o.perilune_found)) return false;
         if (before_perilune && o.perilune_altitude < 0.0) return false;   // through the Moon: not a trajectory
-        double ret;
-        if (use_fpa) {
-            if (!o.entry_reached) return false;
-            ret = (o.entry_fpa_deg - spec.entry_fpa_deg) / tol.fpa_deg;
-        } else {
+        f = {0.0, 0.0, 0.0};
+        if (!use_fpa) {   // the perigee stage (DC-5c: with the perilune altitude before the perilune)
             if (o.return_perigee_radius == 0.0) return false;
-            ret = (o.return_perigee_radius - rp_target) / (tol.fpa_deg * 1e3);   // 1e-5 deg ~ 10 m of perigee
+            const double fp = (o.return_perigee_radius - rp_target) / (tol.fpa_deg * 1e3);   // 1e-5 deg ~ 10 m
+            if (before_perilune && !spec.site_given) {
+                f = {(o.perilune_altitude - spec.perilune_altitude) / tol.altitude_m, fp, 0.0};
+            } else {
+                f[0] = fp;
+            }
+            return true;
         }
-        if (before_perilune) {
-            f = {(o.perilune_altitude - spec.perilune_altitude) / tol.altitude_m, ret};
+        if (!o.entry_reached) return false;
+        const double fa = (o.entry_fpa_deg - spec.entry_fpa_deg) / tol.fpa_deg;
+        if (spec.site_given) {
+            const freereturn::SiteGeometry sg =
+                freereturn::site_geometry(o.entry_state, o.entry_tdb_s, spec.site_lat_rad, spec.site_lon_rad);
+            if (cross_only) {   // sensitivity: along-track free; the perilune altitude kept before the perilune
+                f = before_perilune
+                        ? std::array<double, 3>{(o.perilune_altitude - spec.perilune_altitude) / tol.altitude_m, fa,
+                                                sg.cross / tol.site_m}
+                        : std::array<double, 3>{fa, sg.cross / tol.site_m, 0.0};
+            } else {
+                f = {fa, (sg.along - spec.site_downrange_m) / tol.site_m, sg.cross / tol.site_m};
+            }
+        } else if (before_perilune) {
+            f = {(o.perilune_altitude - spec.perilune_altitude) / tol.altitude_m, fa, 0.0};
         } else {
-            f = {ret, 0.0};
+            f = {fa, 0.0, 0.0};
         }
         return true;
     };
-    const auto norm = [&](const std::array<double, 2>& f) { return std::sqrt(f[0] * f[0] + (m == 2 ? f[1] * f[1] : 0.0)); };
-    std::array<double, 2> f{};
+    const auto norm = [&](const std::array<double, 3>& f) {
+        double q = 0.0;
+        for (std::size_t i = 0; i < m; ++i) q += f[i] * f[i];
+        return std::sqrt(q);
+    };
+    std::array<double, 3> f{};
     // The aim point: the dv that brings the spacecraft to the nominal position at the aim time (Newton on the
     // three position components; propagation only, so always evaluable).
     const auto aim_guess = [&](core::Vec3& dv) {
@@ -211,48 +234,73 @@ Correction solve(const State& s, double epoch_tdb_s, const freereturn::Spec& spe
     const auto target = [&](core::Vec3& dv) {
         for (int stage = 0; stage < 2; ++stage) {
             const bool use_fpa = stage == 1;
+            m = use_fpa ? m_req : (before_perilune && !spec.site_given ? 2 : 1);
             if (!residual(dv, use_fpa, f)) {
                 if (!use_fpa) continue;   // the perigee may be undefined when the entry is already reached: go on
                 return false;
             }
             if (!use_fpa) {
                 const Outcome o = evaluate({s.r, s.v + dv}, epoch_tdb_s, spec, before_perilune);
-                if (o.entry_reached) continue;   // already entering: go straight to the entry angle
+                if (o.entry_reached) continue;   // already entering: go straight to the entry conditions
             }
             const double stop = use_fpa ? 1.0 : 1e3;   // the perigee stage only needs to bring the entry into reach
             for (int it = 0; it < 30 && norm(f) >= stop; ++it, ++iterations) {
-                double J[2][3];
+                double J[3][3] = {};
                 for (int j = 0; j < 3; ++j) {
                     core::Vec3 e{};
                     (j == 0 ? e.x : j == 1 ? e.y : e.z) = tol.fd_mps;
-                    std::array<double, 2> fp{}, fm{};
+                    std::array<double, 3> fp{}, fm{};
                     if (!residual(dv + e, use_fpa, fp) || !residual(dv - e, use_fpa, fm)) {
                         return true;   // keep the best so far
                     }
                     for (std::size_t i = 0; i < m; ++i) J[i][j] = (fp[i] - fm[i]) / (2.0 * tol.fd_mps);
                 }
-                // Minimum-norm step: x = -J^T (J J^T)^-1 f.
-                double y[2];
+                // Minimum-norm step x = -J^T (J J^T)^-1 f. One and two conditions: the closed forms of DC-5c (kept
+                // so its results reproduce bit for bit); three (DC-6a, the site): Gaussian elimination, then exact.
+                double y[3] = {0.0, 0.0, 0.0};
                 if (m == 1) {
                     const double a = J[0][0] * J[0][0] + J[0][1] * J[0][1] + J[0][2] * J[0][2];
                     if (!(a > 0.0)) break;
                     y[0] = -f[0] / a;
-                    y[1] = 0.0;
-                } else {
-                    double A[2][2];
+                } else if (m == 2) {
+                    double A2[2][2];
                     for (int i = 0; i < 2; ++i)
-                        for (int k = 0; k < 2; ++k) A[i][k] = J[i][0] * J[k][0] + J[i][1] * J[k][1] + J[i][2] * J[k][2];
-                    const double det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
+                        for (int k = 0; k < 2; ++k) A2[i][k] = J[i][0] * J[k][0] + J[i][1] * J[k][1] + J[i][2] * J[k][2];
+                    const double det = A2[0][0] * A2[1][1] - A2[0][1] * A2[1][0];
                     if (!(std::abs(det) > 0.0) || !std::isfinite(det)) break;
-                    y[0] = (-f[0] * A[1][1] + f[1] * A[0][1]) / det;
-                    y[1] = (-f[1] * A[0][0] + f[0] * A[1][0]) / det;
+                    y[0] = (-f[0] * A2[1][1] + f[1] * A2[0][1]) / det;
+                    y[1] = (-f[1] * A2[0][0] + f[0] * A2[1][0]) / det;
+                } else {
+                    double A[3][4] = {};
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        for (std::size_t k = 0; k < 3; ++k) A[i][k] = J[i][0] * J[k][0] + J[i][1] * J[k][1] + J[i][2] * J[k][2];
+                        A[i][3] = -f[i];
+                    }
+                    bool singular = false;
+                    for (std::size_t c = 0; c < 3 && !singular; ++c) {
+                        std::size_t piv = c;
+                        for (std::size_t r = c + 1; r < 3; ++r)
+                            if (std::abs(A[r][c]) > std::abs(A[piv][c])) piv = r;
+                        if (!(std::abs(A[piv][c]) > 0.0) || !std::isfinite(A[piv][c])) {
+                            singular = true;
+                            break;
+                        }
+                        for (int k = 0; k < 4; ++k) std::swap(A[c][k], A[piv][k]);
+                        for (std::size_t r = 0; r < 3; ++r) {
+                            if (r == c) continue;
+                            const double q = A[r][c] / A[c][c];
+                            for (std::size_t k = c; k < 4; ++k) A[r][k] -= q * A[c][k];
+                        }
+                    }
+                    if (singular) break;
+                    for (std::size_t i = 0; i < 3; ++i) y[i] = A[i][3] / A[i][i];
                 }
                 core::Vec3 x{};
                 for (std::size_t i = 0; i < m; ++i) x = x + y[i] * core::Vec3{J[i][0], J[i][1], J[i][2]};
                 bool improved = false;
                 double lam = 1.0;
                 for (int k = 0; k < 12; ++k, lam *= 0.5) {
-                    std::array<double, 2> ft{};
+                    std::array<double, 3> ft{};
                     if (residual(dv + lam * x, use_fpa, ft) && norm(ft) < norm(f)) {
                         dv = dv + lam * x;
                         f = ft;
@@ -266,9 +314,19 @@ Correction solve(const State& s, double epoch_tdb_s, const freereturn::Spec& spe
         return true;
     };
     const auto meets = [&](const Outcome& o) {
-        return o.ok && o.entry_reached && std::abs(o.entry_fpa_deg - spec.entry_fpa_deg) < tol.fpa_deg &&
-               (!before_perilune ||
-                (o.perilune_found && std::abs(o.perilune_altitude - spec.perilune_altitude) < tol.altitude_m));
+        if (!(o.ok && o.entry_reached && std::abs(o.entry_fpa_deg - spec.entry_fpa_deg) < tol.fpa_deg)) return false;
+        if (spec.site_given) {
+            const freereturn::SiteGeometry sg =
+                freereturn::site_geometry(o.entry_state, o.entry_tdb_s, spec.site_lat_rad, spec.site_lon_rad);
+            if (cross_only) {
+                return std::abs(sg.cross) < tol.site_m &&
+                       (!before_perilune || (o.perilune_found &&
+                                             std::abs(o.perilune_altitude - spec.perilune_altitude) < tol.altitude_m));
+            }
+            return std::abs(sg.along - spec.site_downrange_m) < tol.site_m && std::abs(sg.cross) < tol.site_m;
+        }
+        return !before_perilune ||
+               (o.perilune_found && std::abs(o.perilune_altitude - spec.perilune_altitude) < tol.altitude_m);
     };
     // First from no correction; if that start cannot be evaluated or does not converge, also from the aim point;
     // keep the candidate that meets the requirements with the smaller dv (or the one that meets them).

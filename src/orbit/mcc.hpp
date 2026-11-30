@@ -13,7 +13,9 @@
 //   before the perilune: perilune altitude and entry angle (2 conditions);
 //   after the perilune:  entry angle (1 condition).
 // The design's third condition, the perilune in the Moon's plane, is a convention of the design and not a
-// requirement; it is not targeted (DC-5c report, section 2). While the trajectory misses the entry interface, the
+// requirement; it is not targeted (DC-5c report, section 2).
+// With spec.site_given (DC-6a), before or after the perilune: the entry angle and the site's along- and
+// cross-track position (3 conditions: the step is then exact); the perilune altitude becomes an outcome. While the trajectory misses the entry interface, the
 // entry angle is replaced by the vacuum perigee radius that gives it (freereturn stage 2), then refined.
 #pragma once
 
@@ -30,6 +32,7 @@ struct Outcome {
     bool perilune_found{false};
     double perilune_t{0}, perilune_altitude{0}, perilune_out_of_plane{0}, perilune_energy{0};
     double return_perigee_radius{0};
+    double entry_tdb_s{0};   // epoch + entry_t
     bool entry_reached{false};
     double entry_t{0}, entry_speed{0}, entry_fpa_deg{0};
     State entry_state{};
@@ -50,6 +53,7 @@ struct Correction {
 struct Tolerances {        // numerical, far below the effect of the navigation errors (DC-5c report)
     double altitude_m{1.0};
     double fpa_deg{1e-5};
+    double site_m{10.0};   // along- and cross-track (DC-6a)
     double fd_mps{1e-4};   // central-difference step
 };
 

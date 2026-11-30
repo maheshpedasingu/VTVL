@@ -180,6 +180,13 @@ Design design(const freereturn::Spec& spec, const State& s_tli, double m0, const
             why = "no entry";
             return false;
         }
+        if (spec.site_given) {   // DC-6a: the site's targets, as freereturn's final stage (units: deg, 100 km)
+            const freereturn::SiteGeometry sg =
+                freereturn::site_geometry(a.entry.state, spec.tli_tdb_s + fl.t_cutoff + a.entry.t, spec.site_lat_rad,
+                                          spec.site_lon_rad);
+            f = {a.entry.fpa_deg - spec.entry_fpa_deg, (sg.along - spec.site_downrange_m) / 100e3, sg.cross / 100e3};
+            return true;
+        }
         f = {(a.perilune.altitude - spec.perilune_altitude) / scale, a.perilune.out_of_plane / scale,
              a.entry.fpa_deg - spec.entry_fpa_deg};
         return true;
@@ -238,7 +245,7 @@ Design design(const freereturn::Spec& spec, const State& s_tli, double m0, const
         if (out.burn.ok) out.analysis = analyse_after(spec, out.burn);
         return out;
     }
-    const int s1 = newton(1, w, f, 1e-7, 1e-5);    // freereturn stage 3 settings
+    const int s1 = newton(1, w, f, spec.site_given ? 1e-5 : 1e-7, 1e-5);   // freereturn stage 3 or 4 settings
     out.converged = s1 >= 0;
     out.iterations = out.converged ? s0 + s1 : -1;
     out.message = out.converged ? "converged" : "finite-burn entry-angle targeting did not converge";

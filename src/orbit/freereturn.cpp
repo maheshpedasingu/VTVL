@@ -1,6 +1,7 @@
 // freereturn.cpp - see freereturn.hpp.
 #include "orbit/freereturn.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -8,6 +9,7 @@
 #include <stdexcept>
 
 #include "orbit/frames.hpp"
+#include "orbit/time.hpp"
 #include "orbit/transfer.hpp"
 
 namespace vtvl::orbit::freereturn {
@@ -367,7 +369,68 @@ Design design(const Spec& spec) {
     out.analysis = analyse({r1, v1 + dv}, spec);
     out.converged = out.newton_iterations[2] >= 0;
     out.message = out.converged ? "converged" : "entry-angle targeting did not converge";
+    if (!spec.site_given) {
+        return out;
+    }
+    // 4. DC-6a: the site replaces the perilune conditions (entry angle in deg; along and cross in 100 km units,
+    // so the tolerance 1e-5 is 1e-5 deg and 1 m).
+    // Continuation: the along- and cross-track targets move from where the stage-3 design puts the site to the
+    // wanted ones in steps of at most 200 km, each solved from the last; only the last uses the final tolerance.
+    double along_goal = spec.site_downrange_m, cross_goal = 0.0;
+    const auto stage4 = [&](const core::Vec3& d, std::array<double, 3>& f) {
+        const Analysis a = analyse({r1, v1 + d}, spec);
+        if (!a.ok || !a.entry.reached) {
+            return false;
+        }
+        const SiteGeometry sg = site_geometry(a.entry.state, spec.tli_tdb_s + a.entry.t, spec.site_lat_rad, spec.site_lon_rad);
+        f = {a.entry.fpa_deg - spec.entry_fpa_deg, (sg.along - along_goal) / 100e3, (sg.cross - cross_goal) / 100e3};
+        return true;
+    };
+    double along0 = spec.site_downrange_m, cross0 = 0.0;
+    if (out.analysis.entry.reached) {
+        const SiteGeometry g0 = site_geometry(out.analysis.entry.state, spec.tli_tdb_s + out.analysis.entry.t,
+                                              spec.site_lat_rad, spec.site_lon_rad);
+        along0 = g0.along;
+        cross0 = g0.cross;
+    }
+    const int steps = std::max(1, static_cast<int>(std::ceil(
+                                      std::max(std::abs(spec.site_downrange_m - along0), std::abs(cross0)) / 200e3)));
+    out.site_iterations = 0;
+    for (int k = 1; k <= steps && out.site_iterations >= 0; ++k) {
+        const double w = static_cast<double>(k) / steps;
+        along_goal = along0 + w * (spec.site_downrange_m - along0);
+        cross_goal = (1.0 - w) * cross0;
+        const int it = newton(dv, stage4, k == steps ? 1e-5 : 1e-3, 30, 1e-5);
+        out.site_iterations = it < 0 ? -1 : out.site_iterations + it;
+    }
+    out.dv = dv;
+    out.analysis = analyse({r1, v1 + dv}, spec);
+    if (out.analysis.entry.reached) {
+        out.site = site_geometry(out.analysis.entry.state, spec.tli_tdb_s + out.analysis.entry.t, spec.site_lat_rad,
+                                 spec.site_lon_rad);
+    }
+    out.converged = out.site_iterations >= 0;
+    out.message = out.converged ? "converged" : "site targeting did not converge";
     return out;
+}
+
+SiteGeometry site_geometry(const State& entry_eci, double entry_tdb_s, double site_lat_rad, double site_lon_rad) {
+    const double theta = timescale::earth_rotation_angle(timescale::utc_from_tt(entry_tdb_s));
+    const State e = eci_to_ecef(entry_eci, theta);   // Earth-fixed, ground-relative velocity
+    const core::Vec3 u = core::normalized(e.r);
+    const core::Vec3 h = core::normalized(e.v - core::dot(e.v, u) * u);
+    const core::Vec3 n = core::cross(u, h);   // left of the track
+    const core::Vec3 p = core::normalized(geodetic_to_ecef({site_lat_rad, site_lon_rad, 0.0}));
+    SiteGeometry g;
+    g.cross = std::asin(std::clamp(core::dot(p, n), -1.0, 1.0)) * earth::kRadius;
+    g.along = std::atan2(core::dot(p, h), core::dot(p, u)) * earth::kRadius;
+    const Geodetic eg = ecef_to_geodetic(e.r);
+    g.entry_lat_rad = eg.lat;
+    g.entry_lon_rad = eg.lon;
+    const core::Vec3 east = core::normalized(core::cross({0.0, 0.0, 1.0}, u));
+    const core::Vec3 north = core::cross(u, east);
+    g.heading_rad = std::atan2(core::dot(h, east), core::dot(h, north));
+    return g;
 }
 
 core::Vec3 orbit_normal(double inclination_deg, double raan_deg) {

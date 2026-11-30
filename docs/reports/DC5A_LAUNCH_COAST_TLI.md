@@ -72,6 +72,9 @@ recorded on 2026-11-29. They are reported as computed and not counted.
 
 - The pad longitude is that of the ascent frame (ECEF equal to ECI at liftoff). A real pad longitude only shifts
   the clock time of liftoff; the orbit and the TLI are unchanged.
+  **Correction (2026-11-30, DC-6 specification; the text above is kept for the record):** this holds for the
+  outbound flight only. The return comes back at a time set by the Moon, so the tower's position relative to the
+  entry point moves one for one with the pad longitude. Recovery at the tower (DC-6) depends on it directly.
 - Precession and nutation are neglected. By 2027, the equinox has moved about 0.35° in right ascension and the pole
   about 0.15°. That would shift the launch time by about 1.5 min and change the inclination in J2000 axes by less
   than 0.15°. This is the project's stated

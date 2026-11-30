@@ -51,6 +51,17 @@ struct Spec {
     // example the parking orbit propagated from insertion; no geometry is constructed.
     bool state_given{false};
     State tli_state{};
+    // DC-6a (DC6-03): a site-targeted return. When site_given, a final stage replaces the design's "perilune in
+    // the Moon's plane" condition and the perilune altitude by the site: the entry angle, and the site lying
+    // site_downrange_m along the entry's ground track (ground-relative heading at the entry interface) and on it
+    // (cross-track 0). The perilune altitude becomes an outcome.
+    bool site_given{false};
+    double site_lat_rad{0.0};          // geodetic
+    double site_lon_rad{0.0};          // Earth-fixed
+    double site_downrange_m{3'000e3};  // UNRESOLVED (DC6-03)
+    // DC-6a sensitivity (corrections only, mcc::solve): the along-track position left free; the corrections keep
+    // the cross-track position and the entry angle, and before the perilune the perilune altitude.
+    bool site_cross_only{false};
     // Gravity G3 when both are given (JPL Moon and Sun), else G2 (ANALYTIC Moon).
     const Ephemeris* moon_ephemeris{nullptr};
     const Ephemeris* sun_ephemeris{nullptr};
@@ -85,6 +96,16 @@ struct Analysis {
 // Fly the trajectory that starts with `s0` (ECI, just after the burn) at TLI.
 [[nodiscard]] Analysis analyse(const State& s0, const Spec& spec);
 
+// The site's position relative to an entry state (DC-6a): along-track distance from the entry point and signed
+// cross-track distance (+ left of the track), on a sphere of the Earth's equatorial radius.
+struct SiteGeometry {
+    double along{0.0};
+    double cross{0.0};
+    double entry_lat_rad{0.0}, entry_lon_rad{0.0}, heading_rad{0.0};
+};
+[[nodiscard]] SiteGeometry site_geometry(const State& entry_eci, double entry_tdb_s, double site_lat_rad,
+                                         double site_lon_rad);
+
 struct Design {
     bool converged{false};
     std::string message;
@@ -92,6 +113,8 @@ struct Design {
     core::Vec3 dv{};       // TLI impulse (ECI)
     double aim_angle_deg{0.0};
     int newton_iterations[3]{0, 0, 0};
+    int site_iterations{0};            // DC-6a final stage
+    SiteGeometry site{};
     double park_inclination_deg{0.0};
     Analysis analysis;
 };

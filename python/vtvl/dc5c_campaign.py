@@ -117,16 +117,23 @@ def coast(exe: Path, r, v, tdb0: float, dt_s: float) -> tuple[list, list]:
     return s["r"], s["v"]
 
 
-def solve(exe: Path, tdb: float, r, v, before: bool, aim: tuple | None = None) -> dict:
-    extra = [] if before else ["--after-perilune"]
+def _site_args(site):
+    return [] if site is None else ["--site", *(repr(float(x)) for x in site)]
+
+
+def solve(exe: Path, tdb: float, r, v, before: bool, aim: tuple | None = None, site: tuple | None = None,
+          cross_only: bool = False, perilune_m: float | None = None) -> dict:
+    extra = ([] if before else ["--after-perilune"]) + _site_args(site) + (["--site-cross-only"] if site and cross_only else [])
+    if site and cross_only and perilune_m is not None:   # DC6-03-A1: the nominal return's own perilune altitude
+        extra += ["--perilune", repr(float(perilune_m))]
     if aim is not None:
         extra += ["--aim", repr(float(aim[0])), *_f(aim[1])]
     return _run(exe, "mcc", repr(float(tdb)), "--state", *_f(r), *_f(v), *extra, "--g3", t5.MOON_FILE,
                 t5.SUN_FILE)
 
 
-def evaluate(exe: Path, tdb: float, r, v, before: bool) -> dict:
-    extra = [] if before else ["--after-perilune"]
+def evaluate(exe: Path, tdb: float, r, v, before: bool, site: tuple | None = None) -> dict:
+    extra = ([] if before else ["--after-perilune"]) + _site_args(site)
     return _run(exe, "evaluate", repr(float(tdb)), "--state", *_f(r), *_f(v), *extra, "--g3", t5.MOON_FILE,
                 t5.SUN_FILE)["outcome"]
 
@@ -140,7 +147,8 @@ def nominal(d5b: dict, exe: Path | None = None, mcc1_s: float = MCC1_HOURS * 360
     f = d5b["cpp"]["finite"]
     epoch = dt.datetime.fromisoformat(d5b["tli_epoch"])
     t_mcc = [mcc1_s, f["perilune"]["t_s"] + 12 * 3600.0, f["entry"]["t_s"] - 12 * 3600.0]
-    out = {"epoch": epoch, "m0": d5b["mass_at_ignition_kg"], "w": f["w"], "t_mcc": t_mcc, "aims": [None, None, None]}
+    out = {"epoch": epoch, "m0": d5b["mass_at_ignition_kg"], "w": f["w"], "t_mcc": t_mcc, "aims": [None, None, None],
+           "perilune_m": f["perilune"]["altitude_m"]}
     if exe is not None:
         tdb_cut = t5.tdb_s(epoch) + f["burn"]["t_cutoff"]
         ta = [f["perilune"]["t_s"] - 12 * 3600.0, t_mcc[2], f["entry"]["t_s"] - 3600.0]
@@ -149,7 +157,10 @@ def nominal(d5b: dict, exe: Path | None = None, mcc1_s: float = MCC1_HOURS * 360
     return out
 
 
-def one_run(exe: Path, run: int, nom: dict, tli_state: dict, seed: int = SEED) -> dict:
+def one_run(exe: Path, run: int, nom: dict, tli_state: dict, seed: int = SEED, site: tuple | None = None,
+            site_from: int = 0, cross_only: bool = False) -> dict:
+    """One run. `site` (DC-6a: LAT_DEG, LON_DEG, DOWNRANGE_KM) re-aims the corrections from MCC-(site_from + 1) on
+    at a site; the earlier ones keep DC-5c's targets. site=None is DC-5c."""
     e = draws(run, seed)
     w = executed(nom["w"], e["tli_mag"], e["tli_point"])
     f = fly_tli(exe, nom["epoch"], tli_state["r"], tli_state["v"], nom["m0"], w)
@@ -164,7 +175,8 @@ def one_run(exe: Path, run: int, nom: dict, tli_state: dict, seed: int = SEED) -
         t_prev = t_k
         est_r = [float(x) for x in np.asarray(r) + e["nav"][k, :3]]
         est_v = [float(x) for x in np.asarray(v) + e["nav"][k, 3:]]
-        c = solve(exe, tdb_cut + t_k, est_r, est_v, before, nom["aims"][k])
+        c = solve(exe, tdb_cut + t_k, est_r, est_v, before, nom["aims"][k], site if k >= site_from else None,
+                  cross_only, nom.get("perilune_m"))
         cmd = np.asarray(c["dv"], float)
         rec = {"mcc": k + 1, "t_s": t_k, "solver_converged": c["converged"], "solver_message": c["message"],
                "used_aim": c.get("used_aim", False),
@@ -179,7 +191,7 @@ def one_run(exe: Path, run: int, nom: dict, tli_state: dict, seed: int = SEED) -
         mccs.append(rec)
         if before:   # the true perilune after MCC-1 (no burn between MCC-1 and the perilune)
             peri = evaluate(exe, tdb_cut + t_k, r, v, True)
-    fin = evaluate(exe, tdb_cut + t_prev, r, v, False)
+    fin = evaluate(exe, tdb_cut + t_prev, r, v, False, site)
     total = sum(x["executed"] for x in mccs)
     out = {"run": run, "tli_dv_executed": float(np.linalg.norm(w)), "tli_mag_err": float(e["tli_mag"]),
            "tli_point_err_deg": [math.degrees(a) for a in e["tli_point"]], "mccs": mccs, "mcc_total": total,
@@ -191,6 +203,9 @@ def one_run(exe: Path, run: int, nom: dict, tli_state: dict, seed: int = SEED) -
            "entry_tdb_s": tdb_cut + t_prev + fin["entry"]["t_s"],
            "corridor": [fin.get("corridor", {}).get("steep_deg"), fin.get("corridor", {}).get("shallow_deg")],
            "accepted": bool(fin.get("accepted", False))}
+    if site is not None:   # DC-6a: where the site lies from the actual entry (target: on the track, DOWNRANGE_KM)
+        out["site_along_m"] = fin["site"]["along_m"] if fin.get("site") else None
+        out["site_cross_m"] = fin["site"]["cross_m"] if fin.get("site") else None
     out["failed"] = criteria(out)
     return out
 

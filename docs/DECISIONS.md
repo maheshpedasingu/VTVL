@@ -1647,3 +1647,50 @@ schedule and the allowance).**
 - The official campaign was re-run with the new default and reproduced the sensitivity run exactly: 200 of 200
   pass; total corrections mean 16.7, 99th percentile 38.4, max 46.4 m/s; propellant at entry at least 11.2 t.
 - DC-5 (5a to 5c) is complete. Next in the programme: DC-6, the spacecraft's entry, descent, flip and tower catch.
+
+**DC-6 specification approved; the tower's longitude swept (2026-11-30; answers "Approve as drafted
+(Recommended)", "Sweep all longitudes").**
+- `docs/specs/DC6_SPACECRAFT_ENTRY_TO_CATCH.md` is approved as drafted, DC6-01 to DC6-09.
+- DC6-02: option B, the results as a function of the pad and tower longitude, 0° to 360° in 15° steps.
+- Fundamental issues recorded in the spec:
+  - the DC-5 free return enters 17,269 km from the tower, while the Phase 16 guidance reaches only about 1,500 to
+    5,000 km, so the return is site-targeted in DC-6a;
+  - the tower's longitude is a placeholder that decides the answer;
+  - the spacecraft's terminal descent is built at 3-DoF with a rate-limited flip.
+- UNRESOLVED placeholders approved:
+  - the tower 3,000 km downrange of the entry point;
+  - a 1,500 m flip start at 20°/s;
+  - C_D 1.0 broadside;
+  - a 5 km guidance miss at 25 km.
+- A dated correction is added to the DC-5a report: its pad-longitude sentence holds for the outbound flight only.
+
+**DC-6a result: the site-targeted return (2026-11-30; run as approved; the owner is asked about the correction
+strategy). Campaign scope: answer "200 runs at 3 longitudes (Recommended)".**
+- Error-free: all 24 tower longitudes are reachable. Launch on 27 January 2027 (node b), injection 3,167.8 to
+  3,169.3 m/s as a finite burn, the tower exactly 3,000 km down the entry track, perilune 129 to 273 km.
+- Dispersed, under DC6-03 (every correction aimed at the site): 170, 175 and 170 of 200 at 0°, 330° and 225°.
+  The failures are over the allowance (max 250 m/s) and 2 to 3 low perilunes, two through the Moon.
+- Sensitivities at 0°:
+  - site aiming from MCC-2 only: 68;
+  - no site aiming: 200 by the DC-5 criteria, but only 77 within the guidance's measured 300 km sideways reach;
+  - cross-track only with the perilune kept: 185, the best.
+- The guidance's reach at 11 km/s was measured: 1,500 to 5,000 km downrange, about 300 km sideways.
+- Code:
+  - C++: `freereturn` gains the site stage with continuation; `tliburn --site`; `mcc --site` and
+    `--site-cross-only` (three-condition step); `guided --cross`;
+  - Python: `dc6a_sweep.py` and `dc6a_campaign.py`; DC-5a's `launch_for` gains node and reference date
+    (defaults unchanged); DC-5c's `one_run` gains the site options (defaults unchanged; its runs reproduce bit
+    for bit);
+  - tests: `test_dc6_site.cpp` and `test_dc6a.py`.
+- Report: `docs/reports/DC6A_SITE_TARGETED_RETURN.md`.
+
+**DC6-03-A1: the corrections keep the tower on the entry track (2026-11-30; answer "Adopt D (Recommended)").**
+- The mid-course corrections keep the cross-track position, the entry angle and, before the perilune, the nominal
+  site-targeted return's own perilune altitude. The along-track position is left to the entry guidance.
+- The design's site targets, errors, schedule, allowance and criteria are unchanged.
+- Official campaigns: 185, 184 and 187 of 200 at 0°, 330° and 225°. All failures are over the 50 m/s allowance
+  (max 187 m/s), with at least 8.57 t of propellant at entry. No lunar impacts.
+- Fixed before the official numbers: the corrections first held the perilune at the 250 km default instead of the
+  nominal return's value (157 of 200 at 225°).
+- The allowance itself stays open for the owner.
+- The DC-6a report was rewritten whole after a shell error had cut its first sections.
