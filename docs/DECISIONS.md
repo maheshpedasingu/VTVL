@@ -1706,3 +1706,20 @@ strategy). Campaign scope: answer "200 runs at 3 longitudes (Recommended)".**
 - The deceleration is checked against the 9.5 g the guidance enforces (stricter than the 10 g criterion).
 - Tests: `python/tests/test_dc6b.py`. Report: `docs/reports/DC6B_ENTRY_GUIDANCE.md`.
 - Windows MSVC runs recorded for DC-5c (`3c64eab`) and DC-6a (`8fa45bf`) in their reports.
+
+**DC4-06-A1: the mid-course allowance is 200 m/s (2026-12-01; answer "Raise to 200 m/s anyway").**
+- Replaces 50 m/s at 375 s (still UNRESOLVED). Everything else in DC4-06 is unchanged; the spec carries the amendment.
+- The allowance is a pass or fail criterion only. Every correction is flown in full, so no flight changes.
+- The owner was first asked on 2026-11-30 with an option that predicted 200 of 200 to 25 km. That prediction was
+  wrong, so the answer was not applied. The question was asked again with the correct numbers: the raise gains one
+  run, because the runs with large corrections end with the tower beyond the guidance's along-track reach.
+- Re-computed:
+  - DC-4a: 85.2 t needed before TLI (was 79.5 t); 98.4 t on board; margin 13.2 t; still no tanker;
+  - DC-5b: 5.36 t above the reserve after the full allowance (was 7.96 t);
+  - DC-5c: 200 of 200, unchanged;
+  - DC-6a: 200 of 200 at 0°, 330° and 225° (was 185, 184 and 187);
+  - DC-6b, end to end to 25 km: 186, 185 and 187 of 200 (was 185, 184 and 187). The failures are now misses
+    of 2,700 to 10,800 km, with 3 or 4 per longitude also over the heat-flux limit.
+- Code: the allowance constants in `dc4_budget.py`, `dc5b_burn.py` and `dc5c_campaign.py`; the failure text names the
+  value. DC-5c's and DC-6a's drivers re-derive the verdict of a stored flight from the current criteria. Tests updated.
+- Still open: aiming the corrections at the full site when the along-track error exceeds the guidance's reach.

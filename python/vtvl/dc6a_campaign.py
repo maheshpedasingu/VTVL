@@ -62,8 +62,10 @@ def main(argv=None) -> int:
 
         def work(i):
             f = rdir / f"run_{i:04d}.json"
-            if f.exists():
-                return json.loads(f.read_text())
+            if f.exists():   # a stored flight; its verdict is re-derived so it follows the current criteria
+                r = json.loads(f.read_text())
+                r["failed"] = c.criteria(r)
+                return r
             r = c.one_run(a.exe, i, nom, d5b["tli_state"], c.SEED, site, a.site_from, a.cross_only)
             f.write_text(json.dumps(r))
             return r

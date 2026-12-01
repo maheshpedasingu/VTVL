@@ -15,7 +15,7 @@ Each run (run 0 is error-free):
   4. The true outcome: perilune (from the state after MCC-1), entry interface (after MCC-3) with the ENT-01
      corridor for that entry.
 Criteria (DC5-06): entry inside its corridor; unbound perilune; perilune altitude >= 50 km; total correction dv
-<= 50 m/s; propellant at entry >= the S-05 reserve. A failed criterion is reported by name; none is relaxed.
+<= the allowance (DC4-06-A1: 200 m/s); propellant at entry >= the S-05 reserve. A failed criterion is reported by name; none is relaxed.
 
     python -m vtvl.dc5c_campaign --exe PATH --dc5b DIR/dc5b_burn.json --out DIR [--runs 200] [--jobs N] [--seed 20261130]
 """
@@ -46,7 +46,7 @@ MCC_SKIP = 0.1                     # DC5-04: m/s
 MCC1_HOURS = 6.0                   # DC5-04 as amended 2026-11-30 (was 24 h); after the TLI cutoff (UNRESOLVED)
 MCC_ISP = 375.0
 PERILUNE_MIN = 50e3                # DC5-06 (UNRESOLVED)
-MCC_ALLOWANCE = 50.0               # DC4-06
+MCC_ALLOWANCE = 200.0              # DC4-06-A1 (2026-12-01; was 50)
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-5c dispersed lunar free return; true states, 3-DoF, G3; "
          "navigation as a stated knowledge-error model (not a filter); all error values, the schedule, the skip "
          "threshold, the perilune minimum and the run count are UNRESOLVED placeholders")
@@ -220,7 +220,7 @@ def criteria(r: dict) -> list[str]:
     if r["perilune_altitude_m"] is None or not r["perilune_altitude_m"] >= PERILUNE_MIN:
         f.append("perilune below 50 km")
     if not r["mcc_total"] <= MCC_ALLOWANCE:
-        f.append("corrections over the 50 m/s allowance")
+        f.append(f"corrections over the {MCC_ALLOWANCE:g} m/s allowance")
     if not r["propellant_at_entry_kg"] >= b5.RESERVE_KG:
         f.append("propellant at entry below the reserve")
     return f
@@ -264,8 +264,10 @@ def main(argv=None) -> int:
 
     def work(i):
         f = rdir / f"run_{i:04d}.json"
-        if f.exists():
-            return json.loads(f.read_text())
+        if f.exists():   # a stored flight; its verdict is re-derived so it follows the current criteria
+            row = json.loads(f.read_text())
+            row["failed"] = criteria(row)
+            return row
         row = one_run(a.exe, i, nom, st, a.seed)
         f.write_text(json.dumps(row))
         return row

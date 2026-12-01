@@ -68,6 +68,15 @@ no payload, the spacecraft reaches orbit with 98.4 t, and no tanker is needed fo
 | DC4-07 | **Verification (independent Python references).** Rocket-equation budget. Hohmann and phasing times against closed form. HCW targeting against the analytic HCW solution, with the difference from the nonlinear J2 propagation reported. Mass conservation through transfer and boil-off. The TLI search checked against Phase 13 when the parking orbit is placed in the Moon's plane (it must reproduce 3,158.6 m/s). Determinism. Labels. | Approved |
 | DC4-08 | **Increments.** DC-4a: the budget and tanker model, and the TLI from the real orbit (C++ in `freereturn`, Python reference). DC-4b: rendezvous (new `src/orbit/rendezvous.*`, Python reference). DC-4c: transfer and the campaign. Each increment has its own report and owner check-in. | Approved |
 
+**Amendment DC4-06-A1 (2026-12-01; answer "Raise to 200 m/s anyway").** The receiver's mid-course allowance is
+**200 m/s at 375 s (UNRESOLVED)**, replacing 50 m/s. Everything else in DC4-06 is unchanged. The reason: in DC-6a's
+site-targeted campaigns, every failure was over the 50 m/s allowance (up to 187 m/s). The allowance is a pass or fail
+criterion only; corrections are always flown in full, so no flight changes. Before the decision the owner was told
+that the raise gains one run end to end (DC-6b), because the runs with large corrections end with the tower beyond
+the entry guidance's along-track reach. Effects, re-computed: DC-4a needs 85.2 t before TLI (was 79.5 t), still no
+tanker, 13.2 t margin; DC-5b has 5.36 t above the reserve after the full allowance (was 7.96 t); DC-5c 200 of 200
+(unchanged); DC-6a 200 of 200 at each longitude (was 185, 184 and 187).
+
 ## 5. What is reported
 
 - For DC-4a: the TLI dv and departure date from the real orbit, compared with Phase 13; the propellant needed in

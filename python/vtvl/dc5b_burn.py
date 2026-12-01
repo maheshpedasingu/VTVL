@@ -31,7 +31,7 @@ ENGINE = {"thrust_n": 5_632_273.434025819, "isp_s": 375.0, "accel_limit_g": 4.0,
           "throttle_max": 1.0}
 DRY_KG = 53_814.672629               # sizing (expansion_sized.toml), the spacecraft's dry mass
 RESERVE_KG = 3_324.682364            # S-05 reserve
-MCC_ALLOWANCE = 50.0                 # DC4-06
+MCC_ALLOWANCE = 200.0                # DC4-06-A1 (2026-12-01; was 50)
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-5b finite TLI burn and error-free flight to the entry interface; "
          "true states, 3-DoF, G3; no execution or navigation errors and no corrections (DC-5c); throttle_min and the "
          "mid-course allowance UNRESOLVED")

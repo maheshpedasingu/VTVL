@@ -8,6 +8,10 @@ Linux GCC 13 and Windows MSVC, 2026-11-30.
 
 ## 1. Answer
 
+**Amendment DC4-06-A1 (2026-12-01).** The owner raised the mid-course allowance from 50 to 200 m/s at 375 s
+(UNRESOLVED). Re-counted under it, DC-5c is unchanged:
+200 of 200 (the largest total correction is 46.4 m/s). The criterion's text below says 50 m/s, as first run.
+
 **All 200 dispersed runs pass every criterion under the schedule adopted by the owner (DC5-04-A1: MCC-1 at the
 TLI cutoff + 6 h).** No criterion was relaxed.
 

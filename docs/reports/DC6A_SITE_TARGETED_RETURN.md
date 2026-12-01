@@ -7,6 +7,13 @@ allowance are UNRESOLVED placeholders. Linux GCC 13 and Windows MSVC, 2026-11-30
 
 ## 1. Answer
 
+**Amendment DC4-06-A1 (2026-12-01).** The owner raised the mid-course allowance from 50 to 200 m/s at 375 s
+(UNRESOLVED). Under it, the official campaigns pass **200 of 200** at each longitude: the allowance is a
+criterion only, every correction is flown in full, and the re-count changes no flight. The runs that needed more than
+50 m/s still end with the tower 1,500 to 7,400 km out of place along the track, beyond the entry guidance's reach;
+DC-6b counts them as misses (end to end 186, 185 and 187 of 200; see the DC-6b report). The results below are the
+first count, under 50 m/s.
+
 1. **Error-free, every tower longitude is reachable.** For all 24 longitudes, a site-targeted return converges
    inside the entry corridor, with an unbound perilune of 129 to 273 km, and the tower exactly 3,000 km down the
    entry track (within 1 m, and within 5 cm sideways). It flies as a finite burn.
@@ -119,8 +126,7 @@ in D, against the 3.3 t reserve. But DC-6c's landing burn still has to be budget
 ## 5. Owner decisions
 
 1. The correction strategy: **D adopted** (2026-11-30, DC6-03-A1).
-2. Still open: the 50 m/s allowance (DC4-06). Keep it, or raise it within the propellant, before DC-6c's landing
-   budget. Nothing is changed.
+2. The allowance (DC4-06): **raised to 200 m/s** (DC4-06-A1, 2026-12-01). DC-6a: 200 of 200 at each longitude.
 
 ## 6. Verification
 

@@ -57,14 +57,15 @@ def test_criteria_name_every_failure():
     assert c.criteria({**ok, "entry_reached": False, "accepted": False}) == ["no entry"]
     assert c.criteria({**ok, "perilune_energy": -1.0}) == ["lunar pass not unbound"]
     assert c.criteria({**ok, "perilune_altitude_m": 49e3}) == ["perilune below 50 km"]
-    assert c.criteria({**ok, "mcc_total": 50.01}) == ["corrections over the 50 m/s allowance"]
+    assert c.criteria({**ok, "mcc_total": 200.01}) == ["corrections over the 200 m/s allowance"]
+    assert c.criteria({**ok, "mcc_total": 200.0}) == []
     assert c.criteria({**ok, "propellant_at_entry_kg": 3000.0}) == ["propellant at entry below the reserve"]
 
 
 def test_labels():
     assert "E3" in c.LABEL and "not a filter" in c.LABEL and "UNRESOLVED" in c.LABEL
     assert (c.TLI_MAG_SIGMA, c.POINT_SIGMA_DEG, c.NAV_POS_SIGMA, c.NAV_VEL_SIGMA, c.MCC_SKIP, c.PERILUNE_MIN,
-            c.MCC_ALLOWANCE, c.RUNS, c.MCC1_HOURS) == (1e-3, 0.1, 1000.0, 0.1, 0.1, 50e3, 50.0, 200, 6.0)
+            c.MCC_ALLOWANCE, c.RUNS, c.MCC1_HOURS) == (1e-3, 0.1, 1000.0, 0.1, 0.1, 50e3, 200.0, 200, 6.0)
 
 
 @pytest.fixture(scope="module")

@@ -8,6 +8,10 @@ yet recorded.
 
 ## 1. Answer
 
+**Amendment DC4-06-A1 (2026-12-01).** The owner raised the mid-course allowance from 50 to 200 m/s at 375 s
+(UNRESOLVED). Re-computed under it: **5.36 t above the
+reserve** after the full 200 m/s allowance (7.96 t after 50 m/s, below). The burn and the trajectory are unchanged.
+
 **The injection flies as a real burn, and the trajectory reaches the entry interface inside the corridor with
 propellant to spare.**
 

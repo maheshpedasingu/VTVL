@@ -58,7 +58,7 @@ def test_python_node_reference_puts_the_direction_in_the_plane(m):
 
 def test_labels():
     assert "UNRESOLVED" in b.LABEL and "E3" in b.LABEL and "not yet included" in b.LABEL
-    assert b.PAYLOAD == 0.0 and b.INCLINATION_DEG == 28.5 and b.MCC_DV == 50.0 and b.TANK_FRACTION == 0.10
+    assert b.PAYLOAD == 0.0 and b.INCLINATION_DEG == 28.5 and b.MCC_DV == 200.0 and b.TANK_FRACTION == 0.10
 
 
 def test_cpp_park_orbit_matches_the_python_geometry():

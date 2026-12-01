@@ -7,6 +7,11 @@ payload tank, the 50 m/s mid-course allowance and the engine values are UNRESOLV
 
 ## 1. Answer, and a finding that changes DC-4
 
+**Amendment DC4-06-A1 (2026-12-01).** The owner raised the mid-course allowance from 50 to 200 m/s at 375 s
+(UNRESOLVED). Re-computed under it:
+the free return needs **85.2 t** before TLI (79.5 t with 50 m/s, below); 98.4 t is on board, so the margin is
+13.2 t and **no tanker is needed**. The TLI and the ascent are unchanged.
+
 **For the approved mission (no payload), the spacecraft needs no refuelling.** On the same vehicle with the same
 engines, the ascent with no payload reaches the 200 km, 28.5° orbit with **98.4 t** of propellant beyond its 3.3 t
 reserve. The free return needs **79.5 t** before TLI: TLI of 3,155.3 m/s plus the 50 m/s mid-course allowance, with

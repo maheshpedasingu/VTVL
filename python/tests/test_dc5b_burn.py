@@ -71,5 +71,5 @@ def test_finite_burn_against_the_independent_scipy_reflight():
     assert tp == pytest.approx(f["perilune"]["t_s"], abs=0.01)
     assert fpa == pytest.approx(-6.5, abs=1e-4)
     assert te == pytest.approx(f["entry"]["t_s"], abs=0.01)
-    # Propellant at entry: above the reserve even after the full mid-course allowance (measured 7.96 t).
+    # Propellant at entry: above the reserve even after the full mid-course allowance (measured 5.36 t with the 200 m/s allowance of DC4-06-A1; 7.96 t with 50 m/s).
     assert b.propellant_budget(f["burn"]["m_end"])["above_reserve_after_allowance_kg"] > 0.0
