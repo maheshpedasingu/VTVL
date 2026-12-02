@@ -13,14 +13,14 @@ namespace {
 using namespace vtvl::tower;
 constexpr double kPi = 3.14159265358979323846;
 
-struct Setup {
+struct CatchCase {
     Tower tw;
     Interface v;
     Approach ap;
     Sensing se;
     ArmLogic arms;
     S s{};
-    Setup() {
+    CatchCase() {
         v.hardpoints[1].azimuth_deg = 180.0;
         v.mass_kg = 1.0e5;
         s[QW] = std::cos(-0.25 * kPi);
@@ -35,8 +35,8 @@ struct Setup {
 }  // namespace
 
 TEST(DC6Catch, MassFlowOffLeavesTheCaptureUnchanged) {
-    Setup a;
-    Setup b;
+    CatchCase a;
+    CatchCase b;
     b.ap.isp_s = 0.0;
     b.ap.propellant_kg = 1.0;   // ignored without flow
     const CaptureRun ra = a.fly(), rb = b.fly();
@@ -47,7 +47,7 @@ TEST(DC6Catch, MassFlowOffLeavesTheCaptureUnchanged) {
 }
 
 TEST(DC6Catch, PropellantFollowsTheThrustHistory) {
-    Setup c;
+    CatchCase c;
     c.ap.isp_s = 330.0;
     c.ap.propellant_kg = 50000.0;
     const CaptureRun r = c.fly(3.0);
@@ -61,7 +61,7 @@ TEST(DC6Catch, PropellantFollowsTheThrustHistory) {
 }
 
 TEST(DC6Catch, RunningOutIsAFailureNotACapture) {
-    Setup c;
+    CatchCase c;
     c.ap.isp_s = 330.0;
     c.ap.propellant_kg = 200.0;   // about half a second at hover
     const CaptureRun r = c.fly(20.0);
@@ -74,7 +74,7 @@ TEST(DC6Catch, RunningOutIsAFailureNotACapture) {
 }
 
 TEST(DC6Catch, InvalidPropellantIsRefused) {
-    Setup c;
+    CatchCase c;
     c.ap.isp_s = -1.0;
     bool threw = false;
     try {
