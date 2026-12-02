@@ -126,6 +126,7 @@ add_library(vtvl_orbit
   src/orbit/entry_guidance.cpp
   src/orbit/ascent.cpp
   src/orbit/recovery.cpp
+  src/orbit/descent.cpp
   src/orbit/booster6dof.cpp
   src/orbit/booster6dof_guided.cpp
 )

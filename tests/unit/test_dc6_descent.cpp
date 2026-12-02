@@ -1,0 +1,126 @@
+// DC-6c (docs/specs/DC6_SPACECRAFT_ENTRY_TO_CATCH.md, DC6-05, DC6-08): the terminal descent. The independent
+// SciPy integration of the fall and the replay of the flip and burn are in python/tests/test_dc6c.py.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <numbers>
+#include <stdexcept>
+
+#include "orbit/constants.hpp"
+#include "orbit/descent.hpp"
+#include "orbit/frames.hpp"
+#include "world/atmosphere.hpp"
+
+namespace {
+
+using vtvl::core::Vec3;
+namespace dc = vtvl::orbit::descent;
+constexpr double kDeg = std::numbers::pi / 180.0;
+constexpr double kOmega = vtvl::orbit::earth::kRotationRate;
+
+// A hand-over at 25 km over (28.5 N, lon_deg), at Earth rotation angle 0 (ECI = ECEF at t = 0): ground speed
+// 550 m/s heading east, 30 deg below the horizon, 65 t (the DC-6b hand-over's size).
+dc::Y handover(double lon_deg) {
+    const vtvl::orbit::Geodetic g{28.5 * kDeg, lon_deg * kDeg, 25e3};
+    const Vec3 r = vtvl::orbit::geodetic_to_ecef(g);
+    const Vec3 e{-std::sin(g.lon), std::cos(g.lon), 0.0};
+    const Vec3 u{std::cos(g.lat) * std::cos(g.lon), std::cos(g.lat) * std::sin(g.lon), std::sin(g.lat)};
+    const Vec3 w = (e * std::cos(30.0 * kDeg) - u * std::sin(30.0 * kDeg)) * 550.0;
+    const Vec3 v = w + cross(Vec3{0.0, 0.0, kOmega}, r);
+    return {r.x, r.y, r.z, v.x, v.y, v.z, 65000.0, 0.0};
+}
+
+// The site whose tower base is under the end of the fall (so the landing burn needs no divert).
+dc::Site site_under_fall(const dc::Y& y0) {
+    const auto f = dc::fly({}, {}, {}, {}, {}, 0.0, y0, true);
+    const double th = kOmega * f.fall_time;
+    const Vec3 r{f.y_end[0], f.y_end[1], f.y_end[2]};
+    const Vec3 ecef{std::cos(th) * r.x + std::sin(th) * r.y, -std::sin(th) * r.x + std::cos(th) * r.y, r.z};
+    const auto g = vtvl::orbit::ecef_to_geodetic(ecef);
+    dc::Site s;
+    s.lat_deg = g.lat / kDeg;
+    s.lon_deg = g.lon / kDeg;
+    return s;
+}
+
+}  // namespace
+
+TEST(DC6Descent, AreaIsBroadsideOrEnginesFirst) {
+    const dc::Vehicle v;
+    EXPECT_NEAR(v.area(1.0, 0.0), 52.0 * 9.0, 1e-12);
+    EXPECT_NEAR(v.area(0.0, 1.0), std::numbers::pi * 81.0 / 4.0, 1e-12);
+}
+
+TEST(DC6Descent, BellyFirstFallEndsNearItsTerminalSpeed) {
+    // At the flip height the drag of the broadside body nearly balances the weight: speed close to
+    // sqrt(2 m g / (rho Cd L D)), the horizontal speed bled off.
+    const auto y0 = handover(0.0);
+    const auto f = dc::fly({}, {}, {}, {}, {}, 0.0, y0, true);
+    EXPECT_NEAR(f.flip_start.height, 1500.0, 1e-3);
+    const auto at = vtvl::world::ussa1976_state(1500.0, 6356766.0);
+    const double vt = std::sqrt(2.0 * 65000.0 * 9.79 / (at.density_kg_m3 * 1.0 * 52.0 * 9.0));
+    const double vs = std::hypot(std::hypot(f.flip_start.vel.x, f.flip_start.vel.y), f.flip_start.vel.z);
+    EXPECT_NEAR(vs, vt, 0.02 * vt);
+    EXPECT_LT(std::hypot(f.flip_start.vel.x, f.flip_start.vel.y), 1.0);
+    EXPECT_NEAR(f.mass_end, 65000.0, 0.0);   // no thrust in the fall
+}
+
+TEST(DC6Descent, FlipAndBurnReachTheGateWithinTheTurnRate) {
+    const auto y0 = handover(0.0);
+    const dc::Site s = site_under_fall(y0);
+    const auto r = dc::fly({}, s, {}, {}, {}, 0.0, y0, false, true);
+    ASSERT_TRUE(r.outcome == dc::Outcome::GateReached);
+    for (const auto& g : r.gate) EXPECT_TRUE(g.pass);
+    EXPECT_LE(r.max_turn_deg_per_step, 20.0 * 0.1 + 1e-9);   // 20 deg/s at the 0.1 s guidance step
+    EXPECT_NEAR(r.flip_time, 90.0 / 20.0, 1.0);               // a quarter turn at 20 deg/s, within the tolerance
+    EXPECT_GT(r.flip_propellant, 0.0);                        // minimum throttle during the flip
+    EXPECT_GT(r.propellant_left, 0.0);
+    EXPECT_GT(r.tgo_feasible, 0);
+    // The mass equation and the ideal dv: the burn's ideal dv lies between the rocket equation at the vacuum Isp and
+    // at the sea-level one, for the propellant it used.
+    const double m1 = r.mass_end, m0 = m1 + r.burn_propellant;
+    EXPECT_GT(r.burn_ideal_dv, 330.0 * dc::kG0 * std::log(m0 / m1) - 1e-6);
+    EXPECT_LT(r.burn_ideal_dv, 375.0 * dc::kG0 * std::log(m0 / m1) + 1e-6);
+    // Segments are contiguous, in phase order.
+    ASSERT_TRUE(!r.segments.empty());
+    for (std::size_t k = 1; k < r.segments.size(); ++k) {
+        EXPECT_NEAR(r.segments[k].t, r.segments[k - 1].t_end, 0.0);
+        EXPECT_GE(static_cast<int>(r.segments[k].phase), static_cast<int>(r.segments[k - 1].phase));
+    }
+}
+
+TEST(DC6Descent, FarDivertIsReportedNotForced) {
+    // The tower 5 km from the end of the fall: no time to go reaches the gate, and the outcome says so.
+    const auto y0 = handover(0.0);
+    dc::Site s = site_under_fall(y0);
+    s.lat_deg += 5000.0 / 6.37e6 / kDeg;
+    const auto r = dc::fly({}, s, {}, {}, {}, 0.0, y0);
+    EXPECT_TRUE(r.outcome != dc::Outcome::GateReached);
+    EXPECT_TRUE(r.tgo_feasible == 0);
+    EXPECT_FALSE(r.reason.empty());
+}
+
+TEST(DC6Descent, DeterministicAndInvalidInputsRefused) {
+    const auto y0 = handover(0.0);
+    const dc::Site s = site_under_fall(y0);
+    const auto a = dc::fly({}, s, {}, {}, {}, 0.0, y0);
+    const auto b = dc::fly({}, s, {}, {}, {}, 0.0, y0);
+    for (std::size_t k = 0; k < 8; ++k) EXPECT_NEAR(a.y_end[k], b.y_end[k], 0.0);
+    dc::Vehicle bad;
+    bad.throttle_min = 1.2;
+    const auto refused = [](auto&& f) {
+        try {
+            f();
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(refused([&] { (void)dc::fly(bad, s, {}, {}, {}, 0.0, y0); }));
+    dc::Plan p;
+    p.flip_height = 30e3;   // above the hand-over
+    EXPECT_TRUE(refused([&] { (void)dc::fly({}, s, {}, p, {}, 0.0, y0); }));
+    dc::Y y = y0;
+    y[6] = 0.0;
+    EXPECT_TRUE(refused([&] { (void)dc::fly({}, s, {}, {}, {}, 0.0, y); }));
+}

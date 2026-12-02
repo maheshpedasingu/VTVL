@@ -77,3 +77,22 @@ def test_criteria_are_not_weakened():
 def test_stats():
     s = b.stats([1.0, 2.0, 3.0])
     assert s["mean"] == 2.0 and s["p50"] == 2.0 and s["max"] == 3.0
+
+
+def test_guided_state_settings_are_applied_and_reported():
+    """DC6-04-A2: --bank-rate changes the flown guidance (and is reported); without options the settings are Phase 16's."""
+    exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
+    tdb = 2.5e7
+    st = _equatorial(11000, -6.0, 0.0)
+    _, probe = _run(exe, "guided-state", tdb, "--state", *st, "--target", 0, 30)
+    st = _equatorial(11000, -6.0, probe["theta0"])
+    lon = math.degrees(3000e3 / R_EARTH)
+    _, p16 = _run(exe, "guided-state", tdb, "--state", *st, "--target", 0.0, lon)
+    _, fast = _run(exe, "guided-state", tdb, "--state", *st, "--target", 0.0, lon, "--bank-rate", 45)
+    assert p16["settings_changed"] is False and p16["bank_rate_deg"] == 15.0
+    assert fast["settings_changed"] is True and fast["bank_rate_deg"] == 45.0
+    assert fast["guided"]["reached"]
+    assert fast["guided"]["miss_m"] != p16["guided"]["miss_m"]   # the setting reaches the flight
+    p = subprocess.run([str(exe), "guided-state", str(tdb), "--state", *map(str, st), "--target", "0", "30", "--bank-rate", "0"],
+                       capture_output=True, text=True)
+    assert p.returncode != 0

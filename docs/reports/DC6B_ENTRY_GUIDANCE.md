@@ -10,6 +10,12 @@ under DC4-06-A1 on Linux, 2026-12-01.
 
 ## 1. Answer
 
+**Superseded for the catch by DC6-04-A1 and A2 (2026-12-01 and 02; see the DC-6c report).** The entry guidance
+now aims uprange of the tower by the fall's drift and the guidance's steady miss, with the spacecraft's bank rate at
+45°/s. Flown that way, the guidance's miss from its aim is a median 576 m (90th percentile 859 m) over the reachable
+runs, within 9.34 g and 3.73 MW/m²; the same 14, 15 and 13 far-off entries miss by more than 5 km. The results below
+are DC-6b as approved (aimed at the tower, 15°/s) and are kept for the record.
+
 **Under the mid-course allowance of 200 m/s (DC4-06-A1, 2026-12-01), 186, 185 and 187 of 200 dispersed runs reach
 25 km over the tower inside every criterion,** at 0°, 330° and 225°. All 24 error-free longitudes pass.
 
@@ -86,6 +92,7 @@ identical under both allowances (checked: every DC-6b result is equal); only the
   call found no `test_dc6b.py` because the zip had not yet been extracted; after extracting and rebuilding
   (`vtvl_orbit.cpp` recompiled cleanly), `test_dc6b.py` and `test_dc6a.py` passed 8 of 8. The ctest run came
   before the rebuild; no library code changed, and the new command is covered by the pytest cross-check.
+- **Windows MSVC (2026-12-01, owner's run of DC4-06-A1):** 28 of 28 passed; committed as `ceff78c`.
 - **Re-count under DC4-06-A1 (Linux, 2026-12-01):** DC-6a's stored flights were re-read with their verdicts
   re-derived from the current criteria, and DC-6b was flown again from that hand-over: every flight result equals the
   first run's.

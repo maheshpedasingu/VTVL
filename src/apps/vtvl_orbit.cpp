@@ -68,6 +68,7 @@
 #include "orbit/booster6dof.hpp"
 #include "orbit/booster6dof_guided.hpp"
 #include "orbit/recovery.hpp"
+#include "orbit/descent.hpp"
 #include "orbit/time.hpp"
 #include "orbit/transfer.hpp"
 
@@ -101,6 +102,10 @@ int usage() {
                  "  vtvl_orbit guided SPEED FPA_DEG RANGE_KM [--cross KM] [--density X] [--ld-scale X] [--beta-scale X] [--log FILE]\n"
                  "  vtvl_orbit entry-campaign N SEED [SPEED FPA_DEG RANGE_KM]\n"
                  "  vtvl_orbit guided-state TDB_S --state x y z vx vy vz --target LAT_DEG LON_DEG [--log FILE]   DC-6b\n"
+                 "                     [--period S --predictor-sample S --predictor-rtol X --deadband-low DEG --bank-rate DEG_S]\n"
+                 "                     (change Phase 16's settings; DC-6 uses --bank-rate 45, DC6-04-A2)\n"
+                 "  vtvl_orbit descent TDB_S --state x y z vx vy vz --mass KG --site LAT_DEG LON_DEG [--fall-only]\n"
+                 "                     [--segments FILE]   DC-6c terminal descent to the approach gate\n"
                  "  vtvl_orbit ascent (every scenario option required; see the header of vtvl_orbit.cpp)\n"
                  "                    --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC\n"
                  "                    --ship DRY PROP RESERVE ISP_SL ISP_VAC --booster-tw X --ship-tw X --gmax X\n"
@@ -1207,6 +1212,86 @@ int main(int argc, char** argv) {
             std::printf("}\n");
             return 0;
         }
+        if (mode == "descent") {
+            // DC-6c: the fall, flip and landing burn from the end of entry guidance (descent.hpp).
+            std::vector<std::string> raw(argv + 2, argv + argc), st;
+            double tdb = std::numeric_limits<double>::quiet_NaN(), mass = std::numeric_limits<double>::quiet_NaN();
+            double lat = std::numeric_limits<double>::quiet_NaN(), lon = std::numeric_limits<double>::quiet_NaN();
+            bool fall_only = false;
+            std::string seg_file;
+            for (std::size_t k = 0; k < raw.size(); ++k) {
+                if (raw[k] == "--state" && k + 6 < raw.size()) {
+                    st.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
+                    k += 6;
+                } else if (raw[k] == "--mass" && k + 1 < raw.size()) {
+                    mass = num(raw[++k].c_str());
+                } else if (raw[k] == "--site" && k + 2 < raw.size()) {
+                    lat = num(raw[k + 1].c_str());
+                    lon = num(raw[k + 2].c_str());
+                    k += 2;
+                } else if (raw[k] == "--fall-only") {
+                    fall_only = true;
+                } else if (raw[k] == "--segments" && k + 1 < raw.size()) {
+                    seg_file = raw[++k];
+                } else {
+                    tdb = num(raw[k].c_str());
+                }
+            }
+            if (!std::isfinite(tdb) || st.size() != 6 || !std::isfinite(mass) || !std::isfinite(lat) || !std::isfinite(lon)) {
+                throw std::invalid_argument("descent needs TDB_S --state x y z vx vy vz --mass KG --site LAT_DEG LON_DEG");
+            }
+            namespace ts = vtvl::orbit::timescale;
+            namespace dc = vtvl::orbit::descent;
+            const double theta0 = ts::earth_rotation_angle(ts::utc_from_tt(tdb));
+            dc::Y y0{};
+            for (int i = 0; i < 6; ++i) y0[static_cast<std::size_t>(i)] = num(st[static_cast<std::size_t>(i)].c_str());
+            y0[6] = mass;
+            dc::Site site;
+            site.lat_deg = lat;
+            site.lon_deg = lon;
+            const dc::Vehicle veh;
+            const dc::Tolerance tol;
+            const dc::Plan plan;
+            const dc::Options opt;
+            const auto r = dc::fly(veh, site, tol, plan, opt, theta0, y0, fall_only, !seg_file.empty());
+            const auto pt = [](const char* name, const dc::Point& q) {
+                std::printf("\"%s\": {\"t\": %.17g, \"pos\": [%.17g, %.17g, %.17g], \"vel\": [%.17g, %.17g, %.17g], \"height\": %.17g}",
+                            name, q.t, q.pos.x, q.pos.y, q.pos.z, q.vel.x, q.vel.y, q.vel.z, q.height);
+            };
+            std::printf("{\"theta0\": %.17g, \"outcome\": \"%s\", \"reason\": \"%s\", ", theta0, dc::to_string(r.outcome), r.reason.c_str());
+            pt("start", r.start);
+            std::printf(", ");
+            pt("flip_start", r.flip_start);
+            std::printf(", ");
+            pt("flip_end", r.flip_end);
+            std::printf(", ");
+            pt("end", r.end);
+            std::printf(", \"fall_time\": %.17g, \"flip_time\": %.17g, \"max_turn_deg_per_step\": %.17g, \"flip_propellant\": %.17g, "
+                        "\"burn_tgo\": %.17g, \"burn_propellant\": %.17g, \"burn_ideal_dv\": %.17g, \"tgo_feasible\": %d, "
+                        "\"mass_start\": %.17g, \"mass_end\": %.17g, \"propellant_left\": %.17g, \"dry\": %.17g, \"steps\": %ld, \"gate\": [",
+                        r.fall_time, r.flip_time, r.max_turn_deg_per_step, r.flip_propellant, r.burn_tgo, r.burn_propellant,
+                        r.burn_ideal_dv, r.tgo_feasible, r.mass_start, r.mass_end, r.propellant_left, veh.dry, r.steps);
+            for (std::size_t k = 0; k < r.gate.size(); ++k) {
+                const auto& g = r.gate[k];
+                std::printf("%s{\"name\": \"%s\", \"value\": %.17g, \"limit\": %.17g, \"margin\": %.17g, \"pass\": %s}", k ? ", " : "",
+                            g.name.c_str(), g.value, g.limit, g.margin, g.pass ? "true" : "false");
+            }
+            std::printf("], \"y_end\": [");
+            for (std::size_t k = 0; k < 8; ++k) std::printf("%s%.17g", k ? ", " : "", r.y_end[k]);
+            std::printf("]}\n");
+            if (!seg_file.empty()) {
+                std::ofstream f(seg_file);
+                if (!f) throw std::runtime_error("cannot write " + seg_file);
+                f << "t,t_end,phase,belly,bx,by,bz,engines,accel\n";
+                char line[512];
+                for (const auto& sg : r.segments) {
+                    std::snprintf(line, sizeof line, "%.17g,%.17g,%s,%d,%.17g,%.17g,%.17g,%d,%.17g\n", sg.t, sg.t_end, dc::to_string(sg.phase),
+                                  sg.belly ? 1 : 0, sg.b.x, sg.b.y, sg.b.z, sg.engines ? 1 : 0, sg.accel);
+                    f << line;
+                }
+            }
+            return 0;
+        }
         if (mode == "guided-state") {
             // DC-6b: vtvl_orbit guided-state TDB_S --state x y z vx vy vz --target LAT_DEG LON_DEG [--log FILE]
             // The Phase 16 guidance, unchanged, from a given entry state (ECI at TDB_S) to a geodetic ground target;
@@ -1215,10 +1300,27 @@ int main(int argc, char** argv) {
             double tdb = std::numeric_limits<double>::quiet_NaN(), lat = 0.0, lon = 0.0;
             bool have_target = false;
             std::string log_file;
+            en::GuidanceParams gp;   // Phase 16's values; the options below change them (DC-6: --bank-rate 45, DC6-04-A2)
+            bool changed = false;   // a setting differs from Phase 16's
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--state" && k + 6 < raw.size()) {
                     st.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
                     k += 6;
+                } else if (raw[k] == "--period" && k + 1 < raw.size()) {
+                    gp.period = num(raw[++k].c_str());
+                    changed = true;
+                } else if (raw[k] == "--predictor-sample" && k + 1 < raw.size()) {
+                    gp.predictor_sample = num(raw[++k].c_str());
+                    changed = true;
+                } else if (raw[k] == "--predictor-rtol" && k + 1 < raw.size()) {
+                    gp.predictor_rtol = num(raw[++k].c_str());
+                    changed = true;
+                } else if (raw[k] == "--deadband-low" && k + 1 < raw.size()) {
+                    gp.deadband_low_deg = num(raw[++k].c_str());
+                    changed = true;
+                } else if (raw[k] == "--bank-rate" && k + 1 < raw.size()) {
+                    gp.bank_rate_deg = num(raw[++k].c_str());
+                    changed = true;
                 } else if (raw[k] == "--target" && k + 2 < raw.size()) {
                     lat = num(raw[k + 1].c_str());
                     lon = num(raw[k + 2].c_str());
@@ -1237,11 +1339,17 @@ int main(int argc, char** argv) {
             const double theta0 = ts::earth_rotation_angle(ts::utc_from_tt(tdb));
             const State s0{{num(st[0].c_str()), num(st[1].c_str()), num(st[2].c_str())},
                            {num(st[3].c_str()), num(st[4].c_str()), num(st[5].c_str())}};
-            const en::GuidanceParams gp;
+            if (!(gp.period > 0.0 && gp.predictor_sample > 0.0 && gp.predictor_rtol > 0.0 && gp.deadband_low_deg >= 0.0 &&
+                  gp.bank_rate_deg > 0.0)) {
+                throw std::invalid_argument("guided-state: invalid guidance setting");
+            }
             const en::GroundTarget tg{lat * std::numbers::pi / 180.0, lon * std::numbers::pi / 180.0};
             const auto r = en::fly_guided(s0, theta0, tg, gp, gp.model, gp.model_options);
             std::printf("{\"theta0\": %.17g, \"max_g_limit\": %.17g, \"max_heat_flux_limit\": %.17g, ", theta0,
                         gp.limit_fraction * gp.limits.max_g, gp.max_heat_flux);
+            std::printf("\"settings_changed\": %s, \"period\": %.17g, \"predictor_sample\": %.17g, \"predictor_rtol\": %.17g, "
+                        "\"deadband_low_deg\": %.17g, \"bank_rate_deg\": %.17g, ", changed ? "true" : "false", gp.period,
+                        gp.predictor_sample, gp.predictor_rtol, gp.deadband_low_deg, gp.bank_rate_deg);
             std::printf("\"guided\": {");
             print_guided_fields(r);
             std::printf(", \"final\": {");

@@ -40,6 +40,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_dc5_tliburn.cpp
   unit/test_dc5_mcc.cpp
   unit/test_dc6_site.cpp
+  unit/test_dc6_descent.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

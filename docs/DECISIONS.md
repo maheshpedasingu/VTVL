@@ -1723,3 +1723,28 @@ strategy). Campaign scope: answer "200 runs at 3 longitudes (Recommended)".**
 - Code: the allowance constants in `dc4_budget.py`, `dc5b_burn.py` and `dc5c_campaign.py`; the failure text names the
   value. DC-5c's and DC-6a's drivers re-derive the verdict of a stored flight from the current criteria. Tests updated.
 - Still open: aiming the corrections at the full site when the along-track error exceeds the guidance's reach.
+
+**DC6-04-A1: entry guidance aimed uprange of the tower (2026-12-01; answer "Aim uprange of the tower (Recommended)").**
+- The guidance aims at tower − the belly-first fall's drift, solved per entry (one flight aimed at the tower gives the
+  drift). Aimed at the tower, the fall carried the spacecraft 4.9 to 9.5 km past it by the 1,500 m flip.
+- Under it alone (bank 15°/s), DC-6c reached the gate in 6, 11 and 7 of 200 runs and 0 of 24 error-free entries:
+  the guidance's miss (median 1.3 km) exceeds the landing burn's divert (about 500 to 750 m).
+- The owner then chose "Run baseline, then study (Recommended)"; the study is recorded in the DC-6c report.
+
+**DC6-04-A2: bank rate 45°/s and a calibrated aim (2026-12-02; answer "45°/s + calibrated aim (Recommended)").**
+- The spacecraft's entry guidance banks at 45°/s (UNRESOLVED); Phase 16's code and its own 15°/s are unchanged.
+- The aim also removes the guidance's steady miss, measured once per longitude on its error-free entry.
+- Evidence (SENSITIVITY, 61 runs at 0°): 2, 34 and 40 reached the gate at 15, 30 and 45°/s with the calibrated aim.
+
+**DC-6c result: terminal descent to the approach gate (2026-12-02).**
+- New module `src/orbit/descent.{hpp,cpp}` (fall, flip, ZEM/ZEV burn), command `vtvl_orbit descent`, independent
+  reference `python/vtvl/descent_ref.py`, driver `python/vtvl/dc6c_descent.py`; `guided-state` gained setting
+  options (`--bank-rate` and others) that report `settings_changed`.
+- End to end to the gate: 127, 93 and 133 of 200 at 0°, 330° and 225°; 21 of 24 error-free longitudes.
+- The failures: the 14, 15 and 13 far-off entries, and runs whose flip point is too far from the tower for the
+  burn's divert (all passed below 450 m; none above 900 m). The aim's own noise (median 386 m) now limits it.
+- The time to go of the landing burn is chosen by a prediction search: a method choice, open to review.
+- Mass at the gate 53.8 to 60.0 t; DC-1's capture configuration assumes 69.8 t: to be resolved in DC-6d.
+- Tests: `tests/unit/test_dc6_descent.cpp`, `python/tests/test_dc6c.py`, additions to `test_dc6b.py`.
+  Report: `docs/reports/DC6C_TERMINAL_DESCENT.md`. Spec: amendments DC6-04-A1 and A2.
+- Windows MSVC run of DC4-06-A1 recorded: 28 of 28 passed, committed as `ceff78c`.

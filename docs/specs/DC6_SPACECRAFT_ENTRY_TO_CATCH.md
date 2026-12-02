@@ -57,6 +57,22 @@ The reason: at 0°, aiming every correction at the full site passed 170 of 200 (
 strategy passed 185 with no perilune failures (`docs/reports/DC6A_SITE_TARGETED_RETURN.md`, section 4).
 DC6-03 above is kept as approved.
 
+**Amendment DC6-04-A1 (2026-12-01; answer "Aim uprange of the tower (Recommended)").** The entry guidance aims at
+the point from which the predicted belly-first fall (DC6-05) ends over the tower at the flip height, solved per entry:
+one flight aimed at the tower gives the fall's drift, and the guidance is re-aimed at tower − drift. The reason:
+aimed at the tower itself, the fall from 25 km carries the spacecraft 4.9 to 9.5 km past it (median 7.6 km) by
+1,500 m, far beyond the landing burn's divert.
+
+**Amendment DC6-04-A2 (2026-12-02; answer "45°/s + calibrated aim (Recommended)").** For the spacecraft, the entry
+guidance's bank rate is **45°/s (UNRESOLVED placeholder)** instead of Phase 16's 15°/s; Phase 16's code and its own
+value are unchanged. The aim also removes the guidance's steady miss: each longitude's error-free entry is flown
+once with the DC6-04-A1 aim, and its miss at 25 km (from the aim, tower frame) is subtracted from every run's aim
+at that longitude. The reason: under DC6-04-A1 the guidance's miss at 25 km (median 1.3 km) exceeds the landing
+burn's divert (about 550 to 750 m), and only 6, 11 and 7 of 200 runs reached the gate. Late bank reversals, turned
+through lift-up at 15°/s, add range the predictor does not see; at 45°/s the scatter falls to about 200 m along the
+track and 90 m across, around a steady short miss of about 500 m. In a test on 61 runs at 0°, 40 reached the gate
+(2 under DC6-04-A1 alone). DC6-04 and DC6-04-A1 above are kept as approved.
+
 ## 4. What is reported
 
 - DC-6a: the mission timing and its dv cost against DC-5, the perilune that results, and the dispersed campaign
