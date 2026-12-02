@@ -69,6 +69,7 @@
 #include "orbit/booster6dof_guided.hpp"
 #include "orbit/recovery.hpp"
 #include "orbit/descent.hpp"
+#include "orbit/refuel.hpp"
 #include "orbit/rendezvous.hpp"
 #include "orbit/time.hpp"
 #include "orbit/transfer.hpp"
@@ -107,6 +108,10 @@ int usage() {
                  "                     (change Phase 16's settings; DC-6 uses --bank-rate 45, DC6-04-A2)\n"
                  "  vtvl_orbit rendezvous --target x y z vx vy vz --tanker x y z vx vy vz --mass KG\n"
                  "                     [--phasing-alt M] [--rtol X] [--min-wait S] [--pointmass]   DC-4b rendezvous\n"
+                 "  vtvl_orbit refuel --receiver DRY RESERVE PROPELLANT --tli S --target KG [--capacity KG]\n"
+                 "                     [--tanker T_INSERT DRY RESERVE PROPELLANT T_CONTACT [--burn T DV ...]] ...\n"
+                 "                     [--rate KG_S] [--loss X] [--boiloff PER_DAY] [--isp S]   DC-4c propellant ledger\n"
+                 "                     (times in s from the receiver's insertion; each --burn belongs to the last --tanker)\n"
                  "  vtvl_orbit descent TDB_S --state x y z vx vy vz --mass KG --site LAT_DEG LON_DEG [--fall-only]\n"
                  "                     [--segments FILE] [--gate EAST NORTH HEIGHT]   DC-6c terminal descent to the approach gate\n"
                  "                     (the gate's centre-of-mass point from the tower base, m; default 0 0 200, S-08)\n"
@@ -1217,6 +1222,79 @@ int main(int argc, char** argv) {
             }
             std::printf("}\n");
             return 0;
+        }
+        if (mode == "refuel") {
+            // DC-4c: the propellant ledger of the refuelling campaign (refuel.hpp). Masses only (DC4-05-A1).
+            namespace rf = vtvl::orbit::refuel;
+            std::vector<std::string> raw(argv + 2, argv + argc);
+            rf::Plan plan;
+            rf::Settings set;
+            bool have_receiver = false, have_tli = false, have_target = false;
+            for (std::size_t k = 0; k < raw.size(); ++k) {
+                if (raw[k] == "--receiver" && k + 3 < raw.size()) {
+                    plan.receiver = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str())};
+                    have_receiver = true;
+                    k += 3;
+                } else if (raw[k] == "--tanker" && k + 5 < raw.size()) {
+                    rf::Tanker t;
+                    t.t_insert_s = num(raw[k + 1].c_str());
+                    t.vehicle = {num(raw[k + 2].c_str()), num(raw[k + 3].c_str()), num(raw[k + 4].c_str())};
+                    t.t_contact_s = num(raw[k + 5].c_str());
+                    plan.tankers.push_back(t);
+                    k += 5;
+                } else if (raw[k] == "--burn" && k + 2 < raw.size()) {
+                    if (plan.tankers.empty()) throw std::invalid_argument("refuel: --burn before any --tanker");
+                    plan.tankers.back().burns.push_back({num(raw[k + 1].c_str()), num(raw[k + 2].c_str())});
+                    k += 2;
+                } else if (raw[k] == "--tli" && k + 1 < raw.size()) {
+                    plan.t_tli_s = num(raw[++k].c_str());
+                    have_tli = true;
+                } else if (raw[k] == "--target" && k + 1 < raw.size()) {
+                    plan.target_kg = num(raw[++k].c_str());
+                    have_target = true;
+                } else if (raw[k] == "--capacity" && k + 1 < raw.size()) {
+                    plan.capacity_kg = num(raw[++k].c_str());
+                } else if (raw[k] == "--rate" && k + 1 < raw.size()) {
+                    set.rate_kg_s = num(raw[++k].c_str());
+                } else if (raw[k] == "--loss" && k + 1 < raw.size()) {
+                    set.loss_fraction = num(raw[++k].c_str());
+                } else if (raw[k] == "--boiloff" && k + 1 < raw.size()) {
+                    set.boiloff_per_day = num(raw[++k].c_str());
+                } else if (raw[k] == "--isp" && k + 1 < raw.size()) {
+                    set.isp_s = num(raw[++k].c_str());
+                } else {
+                    throw std::invalid_argument("refuel: unknown or incomplete option " + raw[k]);
+                }
+            }
+            if (!have_receiver || !have_tli || !have_target) {
+                throw std::invalid_argument("refuel needs --receiver DRY RESERVE PROPELLANT --tli S --target KG");
+            }
+            const auto r = rf::fly(plan, set);
+            std::printf("{\"ok\": %s, \"reason\": \"%s\", \"rate_kg_s\": %.17g, \"loss_fraction\": %.17g, "
+                        "\"boiloff_per_day\": %.17g, \"isp_s\": %.17g, \"receiver_insert\": %.17g, \"receiver_boiloff\": %.17g, "
+                        "\"receiver_tli\": %.17g, \"target\": %.17g, \"margin_kg\": %.17g, \"tankers_used\": %d, "
+                        "\"mass_balance_kg\": %.17g, \"tankers\": [",
+                        r.ok ? "true" : "false", r.reason.c_str(), set.rate_kg_s, set.loss_fraction, set.boiloff_per_day, set.isp_s,
+                        r.receiver_insert, r.receiver_boiloff, r.receiver_tli, plan.target_kg, r.margin_kg, r.tankers_used,
+                        r.mass_balance_kg);
+            for (std::size_t i = 0; i < r.tankers.size(); ++i) {
+                const auto& t = r.tankers[i];
+                std::printf("%s{\"propellant_insert\": %.17g, \"boiloff_before_contact\": %.17g, \"rendezvous_propellant\": %.17g, "
+                            "\"propellant_contact\": %.17g, \"t_start\": %.17g, \"duration\": %.17g, \"t_end\": %.17g, "
+                            "\"drawn\": %.17g, \"delivered\": %.17g, \"lost\": %.17g, \"boiloff_donor_during\": %.17g, "
+                            "\"boiloff_receiver_during\": %.17g, \"propellant_end\": %.17g, \"receiver_before\": %.17g, "
+                            "\"receiver_after\": %.17g, \"at_reserve\": %s, \"burn_propellant\": [",
+                            i ? ", " : "", t.propellant_insert, t.boiloff_before_contact, t.rendezvous_propellant, t.propellant_contact,
+                            t.t_start, t.duration, t.t_end, t.drawn, t.delivered, t.lost, t.boiloff_donor_during,
+                            t.boiloff_receiver_during, t.propellant_end, t.receiver_before, t.receiver_after,
+                            t.at_reserve ? "true" : "false");
+                for (std::size_t j = 0; j < t.burn_propellant.size(); ++j) std::printf("%s%.17g", j ? ", " : "", t.burn_propellant[j]);
+                std::printf("]}");
+            }
+            std::printf("], \"label\": \"ANALYSIS, HYPOTHETICAL VEHICLES (E3): DC-4c propellant ledger; masses only (no centre of "
+                        "mass, DC4-05-A1); transfer as mass at a constant rate with a loss fraction, boil-off a fraction per day; "
+                        "settling thrust, fluid behaviour, docking and separation not modelled; every value UNRESOLVED\"}\n");
+            return r.ok ? 0 : 2;
         }
         if (mode == "rendezvous") {
             // DC-4b: the tanker's rendezvous with the waiting spacecraft (rendezvous.hpp).

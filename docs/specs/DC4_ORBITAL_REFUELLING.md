@@ -93,6 +93,20 @@ tanker, 13.2 t margin; DC-5b has 5.36 t above the reserve after the full allowan
   65 t; placeholder), so the heavier entry is flown as heavier.
 - DC4-01 and DC4-06 above are kept as approved.
 
+**Amendments DC4-06-A3, DC4-06-A4 and DC4-05-A1 (2026-12-02, DC-4c).**
+- **DC4-06-A4: the timeline** (answer "Launch the spacecraft earlier (Recommended)"). DC-6a's TLI date is kept; the
+  spacecraft launches earlier, on the revolution of DC-5a's launch-time search whose TLI is nearest it, and the
+  site-targeted return is designed again from that TLI state. The reason: DC-6a's design does its TLI 19 h after
+  launch, before any tanker can dock.
+- **DC4-06-A3: the fill target** (answer "Match the +20 t study (Recommended)", after the answer "Only what is needed
+  (Recommended)" was given to an option that wrongly said it matched the study). The spacecraft is filled to, and only
+  to, the mass before TLI whose error-free finite TLI burn ends 20 t heavier than the burn from the unrefuelled
+  insertion mass: DC-6's own arrival plus 20 t at the entry interface, the propellant study's +20 t case. This replaces
+  DC4-06-A2's measure from DC-4a's design (about 135 t before TLI); it is about 149 t.
+- **DC4-05-A1: masses only** (answer "Masses only, CoM deferred (Recommended)"). The centre of mass is not computed:
+  no tank positions or docking geometry exist, and nothing uses it. Every mass is tracked.
+- DC4-05, DC4-06 and DC4-06-A2 above are kept as approved.
+
 ## 5. What is reported
 
 - For DC-4a: the TLI dv and departure date from the real orbit, compared with Phase 13; the propellant needed in

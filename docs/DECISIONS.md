@@ -1790,3 +1790,25 @@ first (Recommended)", then "Approve, scale β with mass (Recommended)").**
 - Result: on each of 7 launch days after the spacecraft, the tanker docks inside DC4-04's criteria for 46 to 68 m/s
   (2.1 to 3.0 t of its 9.3 t margin). The two-impulse closing brakes at contact (0.3 m/s just before): an idealisation
   of DC4-04, open for the owner. Report: `docs/reports/DC4B_RENDEZVOUS.md`.
+
+**DC-4c timeline, fill target and masses only (2026-12-02; answers "Launch the spacecraft earlier (Recommended)",
+"Only what is needed (Recommended)", then, after the option text was corrected, "Match the +20 t study
+(Recommended)", and "Masses only, CoM deferred (Recommended)").**
+- DC4-06-A4: DC-6a's TLI date kept; the spacecraft launches earlier (DC-5a's launch-time search on earlier days).
+- DC4-06-A3: filled only to DC-6's own arrival plus 20 t at the entry interface (the study's +20 t case), about 149 t
+  before TLI. The first option text said "only what is needed" matched the study; it did not (DC4-06-A2 as approved
+  measures from DC-4a's design, about 135 t). The error was stated and the question asked again.
+- DC4-05-A1: the centre of mass is not computed (no tank or docking geometry); masses only.
+
+**DC-4c result (2026-12-02).**
+- N = 1. The spacecraft launches 2027-01-24 22:45:43 UTC (revolution 61), the tanker the next day; docking
+  2027-01-27 20:43:34 (DC-4b's rendezvous, 67.1 m/s); a 16.1 min transfer delivers 47.74 t (0.48 t lost); TLI
+  2027-01-28 16:32:51 (21 min after DC-6a's design, the return designed again) with 149.03 t of propellant.
+  Boil-off: 0.42 t (spacecraft), 0.20 t (tanker). The tanker keeps 51.17 t. Error-free to the entry interface: 31.92 t,
+  against 11.92 t unrefuelled (+20.00 t).
+- Found: the rendezvous (J2) and the spacecraft's coast (G3) put the spacecraft 49 m apart at docking; reported, not
+  corrected (relative navigation is not modelled).
+- New module `src/orbit/refuel.{hpp,cpp}`, command `vtvl_orbit refuel`, driver `python/vtvl/dc4c_campaign.py`,
+  independent reference `python/vtvl/refuel_ref.py`. Tests: `tests/unit/test_dc4_refuel.cpp`,
+  `python/tests/test_dc4c.py`. Report: `docs/reports/DC4C_REFUELLING_CAMPAIGN.md`.
+- Windows MSVC run of DC-4b recorded: 335 of 335 and 3 of 3 passed (`git status` clean after extracting: already committed).
