@@ -1748,3 +1748,22 @@ strategy). Campaign scope: answer "200 runs at 3 longitudes (Recommended)".**
 - Tests: `tests/unit/test_dc6_descent.cpp`, `python/tests/test_dc6c.py`, additions to `test_dc6b.py`.
   Report: `docs/reports/DC6C_TERMINAL_DESCENT.md`. Spec: amendments DC6-04-A1 and A2.
 - Windows MSVC run of DC4-06-A1 recorded: 28 of 28 passed, committed as `ceff78c`.
+
+**DC6-06-A1: the catch at the arriving mass, at DC-1's gate, paying for its propellant (2026-12-02).**
+- Answers: "Each run's arriving mass (Recommended)"; "Retarget DC-6c to DC-1's gate (Recommended)"; "Add propellant
+  to the capture (Recommended)".
+- The capture uses the run's gate mass, the inertias scaled with it; the landing burn ends at DC-1's gate (centre of
+  mass 12 m east of the column, 180.8 m up; catch side east, UNRESOLVED); DC-1's capture gained a mass flow (off by
+  default, identical results), flame-out before cut-off is a failure.
+
+**DC-6d result: end to end, from the dispersed lunar return to a captured spacecraft (2026-12-02).**
+- 5, 4 and 11 of 200 at 0°, 330° and 225°; 0 of 24 error-free.
+- At DC-1's gate: 123, 92, 131 of 200 and 18 of 24. Of the 366 runs at the gate, 345 ran out of propellant during
+  the capture (it needs 4.5 to 5.9 t; the gate is reached with a median 3.2 t); 20 of the other 21 were captured.
+- The propellant budget does not close: an owner decision (refuelling, a shorter capture approach, a burn ending
+  lower or moving, the reserve), recorded in the DC-6d report, section 2. Nothing is changed.
+- Code: `src/tower/capture.{hpp,cpp}` (mass flow), `src/apps/vtvl_tower.cpp`, `src/orbit/descent.{hpp,cpp}` and
+  `src/apps/vtvl_orbit.cpp` (`--gate`, the body axis at the end), `python/vtvl/dc6c_descent.py` (the DC-1 gate by
+  default, a post-step), `python/vtvl/dc6d_catch.py`. Tests: `tests/unit/test_dc6_catch.cpp`,
+  `python/tests/test_dc6d.py`. Report: `docs/reports/DC6D_CATCH_END_TO_END.md`.
+- Windows MSVC run of DC-6c recorded: 18 of 18 passed, committed as `46f8802`.

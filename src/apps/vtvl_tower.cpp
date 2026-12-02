@@ -86,7 +86,8 @@ bool set_capture(Capture& c, const std::string& g, const std::string& k, double 
             {"a_brake", &a.a_brake_m_s2},      {"corridor", &a.corridor_m},           {"corridor_x", &a.corridor_x_m}, {"tilt_max_deg", &a.tilt_max_deg},
             {"abort_height", &a.abort_height_m}, {"abort_lateral", &a.abort_lateral_m}, {"abort_lateral_x", &a.abort_lateral_x_m}, {"abort_tilt_deg", &a.abort_tilt_deg},
             {"support_fraction", &a.support_fraction}, {"support_s", &a.support_s},
-            {"hang_damping", &a.hang_damping_nm_s}, {"hang_torque_max", &a.hang_torque_max_nm}};
+            {"hang_damping", &a.hang_damping_nm_s}, {"hang_torque_max", &a.hang_torque_max_nm},
+            {"isp", &a.isp_s}, {"propellant", &a.propellant_kg}};   // DC-6d mass flow (isp 0: off, DC-1)
         const auto it = m.find(k);
         if (it == m.end()) throw std::invalid_argument("unknown approach value: " + k);
         *it->second = v;
@@ -218,11 +219,12 @@ std::string capture_json(const Tower& tw, const Interface& ve, const CaptureRun&
                   "{\"outcome\": \"%s\", \"t_end\": %.17g, \"first_contact_s\": %.17g, \"lateral_error_at_contact_m\": %.17g, "
                   "\"vertical_speed_at_contact_m_s\": %.17g, \"lateral_speed_at_contact_m_s\": %.17g, \"tilt_at_contact_deg\": %.17g, "
                   "\"tilt_rate_at_contact_deg_s\": %.17g, \"cutoff_s\": %.17g, \"abort_s\": %.17g, \"first_strike_s\": %.17g, "
-                  "\"arm_command_s\": %s, \"arms_closed_s\": %s, \"max_arm_load_n\": %s, \"seat_height_m\": %.17g, ",
+                  "\"arm_command_s\": %s, \"arms_closed_s\": %s, \"max_arm_load_n\": %s, \"seat_height_m\": %.17g, "
+                  "\"propellant_used_kg\": %.17g, \"flameout_s\": %.17g, \"mass_end_kg\": %.17g, ",
                   R.outcome.c_str(), R.t_end, R.first_contact_s, R.lateral_error_at_contact_m, R.vertical_speed_at_contact_m_s,
                   R.lateral_speed_at_contact_m_s, R.tilt_at_contact_deg, R.tilt_rate_at_contact_deg_s, R.cutoff_s, R.abort_s,
                   R.first_strike_s, pair(R.arm_command_s).c_str(), pair(R.arms_closed_s).c_str(), pair(R.max_arm_load_n).c_str(),
-                  seat_height(tw, ve));
+                  seat_height(tw, ve), R.propellant_used_kg, R.flameout_s, R.mass_end_kg);
     return std::string(b) + cap_json(R.cap) + "}";
 }
 
@@ -354,12 +356,14 @@ int run(const std::vector<std::string>& a) {
                     "\"lateral_speed_at_contact_m_s\": %.17g, \"tilt_at_contact_deg\": %.17g, \"tilt_rate_at_contact_deg_s\": %.17g, "
                     "\"cutoff_s\": %.17g, \"abort_s\": %.17g, \"first_strike_s\": %.17g, \"arm_command_s\": %s, \"arms_closed_s\": %s, "
                     "\"max_arm_load_n\": %s, \"min_arm_z_m\": %s, \"hover_margin\": %.17g, \"meas_pos_err_rms_m\": %.17g, "
-                    "\"filt_pos_err_rms_m\": %.17g, \"max_abs_ey_closing_m\": %.17g, \"seat_height_m\": %.17g, %s, "
+                    "\"filt_pos_err_rms_m\": %.17g, \"max_abs_ey_closing_m\": %.17g, \"seat_height_m\": %.17g, "
+                    "\"propellant_used_kg\": %.17g, \"flameout_s\": %.17g, \"mass_end_kg\": %.17g, %s, "
                     "\"label\": \"DC-1: placeholder sensing, guidance, arm timing and capture criteria (UNRESOLVED)\"}\n",
                     R.first_contact_s, R.lateral_error_at_contact_m, R.vertical_speed_at_contact_m_s, R.lateral_speed_at_contact_m_s,
                     R.tilt_at_contact_deg, R.tilt_rate_at_contact_deg_s, R.cutoff_s, R.abort_s, R.first_strike_s, pair(R.arm_command_s).c_str(),
                     pair(R.arms_closed_s).c_str(), pair(R.max_arm_load_n).c_str(), pair(R.min_arm_z_m).c_str(), R.hover_margin,
-                    R.meas_pos_err_rms_m, R.filt_pos_err_rms_m, R.max_abs_ey_closing_m, seat_height(tw, ve), cap_json(R.cap).c_str());
+                    R.meas_pos_err_rms_m, R.filt_pos_err_rms_m, R.max_abs_ey_closing_m, seat_height(tw, ve), R.propellant_used_kg,
+                    R.flameout_s, R.mass_end_kg, cap_json(R.cap).c_str());
 
         return 0;
     }

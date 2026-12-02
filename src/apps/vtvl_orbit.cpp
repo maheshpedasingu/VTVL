@@ -105,7 +105,8 @@ int usage() {
                  "                     [--period S --predictor-sample S --predictor-rtol X --deadband-low DEG --bank-rate DEG_S]\n"
                  "                     (change Phase 16's settings; DC-6 uses --bank-rate 45, DC6-04-A2)\n"
                  "  vtvl_orbit descent TDB_S --state x y z vx vy vz --mass KG --site LAT_DEG LON_DEG [--fall-only]\n"
-                 "                     [--segments FILE]   DC-6c terminal descent to the approach gate\n"
+                 "                     [--segments FILE] [--gate EAST NORTH HEIGHT]   DC-6c terminal descent to the approach gate\n"
+                 "                     (the gate's centre-of-mass point from the tower base, m; default 0 0 200, S-08)\n"
                  "  vtvl_orbit ascent (every scenario option required; see the header of vtvl_orbit.cpp)\n"
                  "                    --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC\n"
                  "                    --ship DRY PROP RESERVE ISP_SL ISP_VAC --booster-tw X --ship-tw X --gmax X\n"
@@ -1219,6 +1220,7 @@ int main(int argc, char** argv) {
             double lat = std::numeric_limits<double>::quiet_NaN(), lon = std::numeric_limits<double>::quiet_NaN();
             bool fall_only = false;
             std::string seg_file;
+            double gate_e = 0.0, gate_n = 0.0, gate_h = 200.0;   // S-08 by default
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--state" && k + 6 < raw.size()) {
                     st.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
@@ -1231,6 +1233,11 @@ int main(int argc, char** argv) {
                     k += 2;
                 } else if (raw[k] == "--fall-only") {
                     fall_only = true;
+                } else if (raw[k] == "--gate" && k + 3 < raw.size()) {
+                    gate_e = num(raw[k + 1].c_str());
+                    gate_n = num(raw[k + 2].c_str());
+                    gate_h = num(raw[k + 3].c_str());
+                    k += 3;
                 } else if (raw[k] == "--segments" && k + 1 < raw.size()) {
                     seg_file = raw[++k];
                 } else {
@@ -1249,6 +1256,9 @@ int main(int argc, char** argv) {
             dc::Site site;
             site.lat_deg = lat;
             site.lon_deg = lon;
+            site.gate_east = gate_e;
+            site.gate_north = gate_n;
+            site.gate_height = gate_h;
             const dc::Vehicle veh;
             const dc::Tolerance tol;
             const dc::Plan plan;
@@ -1276,7 +1286,8 @@ int main(int argc, char** argv) {
                 std::printf("%s{\"name\": \"%s\", \"value\": %.17g, \"limit\": %.17g, \"margin\": %.17g, \"pass\": %s}", k ? ", " : "",
                             g.name.c_str(), g.value, g.limit, g.margin, g.pass ? "true" : "false");
             }
-            std::printf("], \"y_end\": [");
+            std::printf("], \"axis_end\": [%.17g, %.17g, %.17g], \"gate_point\": [%.17g, %.17g, %.17g], \"y_end\": [",
+                        r.axis_end.x, r.axis_end.y, r.axis_end.z, gate_e, gate_n, gate_h);
             for (std::size_t k = 0; k < 8; ++k) std::printf("%s%.17g", k ? ", " : "", r.y_end[k]);
             std::printf("]}\n");
             if (!seg_file.empty()) {

@@ -57,6 +57,8 @@ struct Site {                          // the tower base on the ellipsoid; gate 
     double lat_deg{28.5};
     double lon_deg{0.0};
     double gate_height{200.0};
+    double gate_east{0.0};             // DC-6d: the gate's horizontal offset from the base (m, tower frame), so it can
+    double gate_north{0.0};            // be DC-1's gate on the catch axis (12 m from the column)
     void validate() const;
 };
 
@@ -135,6 +137,7 @@ struct Result {
     double propellant_left{0.0};         // mass_end - dry
     std::vector<GateCheck> gate;
     Y y_end{};
+    core::Vec3 axis_end;         // the body axis at the end, tower frame (east, north, up)
     long steps{0};
     std::vector<Segment> segments;
 };

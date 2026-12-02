@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 
 #include "core/random.hpp"
 
@@ -11,6 +12,7 @@ namespace vtvl::tower {
 
 namespace {
 constexpr double kDeg = std::numbers::pi / 180.0;
+constexpr double kG0Capture = 9.80665;   // standard gravity, for the mass flow
 Quaternion q_of(const S& s) { return {s[QW], s[QW + 1], s[QW + 2], s[QW + 3]}; }
 Vec3 at(const S& s, std::size_t i) { return {s[i], s[i + 1], s[i + 2]}; }
 
@@ -43,7 +45,10 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
     CaptureRun R;
     S s = s0;
     core::Rng rng(se.seed, 7);
-    const double W = v.mass_kg * tw.gravity;
+    if (!(ap.isp_s >= 0.0 && ap.propellant_kg >= 0.0)) throw std::invalid_argument("capture: invalid isp or propellant");
+    const bool flow = ap.isp_s > 0.0;
+    Interface vv = v;                                    // the vehicle as it is now (its mass falls with flow on)
+    double W = v.mass_kg * tw.gravity;
     R.hover_margin = W / (ap.throttle_min * ap.max_thrust_n);
     const double z_seat = seat_height(tw, v);
     const std::array<double, 2> gap{gap_angle(tw, 0, v, arms.clearance_m), gap_angle(tw, 1, v, arms.clearance_m)};
@@ -95,7 +100,7 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
         }
         // --- the tower: loads (load cells), contact, arm timing ---
         const std::array<double, 2> rates{swing_rate(tw, in, s, 0), swing_rate(tw, in, s, 1)};
-        const Loads L = loads(tw, v, s, rates);
+        const Loads L = loads(tw, vv, s, rates);
         bool hp_contact = false;
         for (const auto& arm : L.hp)
             for (const auto& c : arm) hp_contact |= c.active;
@@ -185,7 +190,7 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
                     v_ref = d > 0.0 ? -std::min({ap.v_max_m_s, std::sqrt(2.0 * ap.a_brake_m_s2 * d), d / ap.h_tau_s}) : -d / ap.h_tau_s;
                 }
                 const double az = ap.k_v * (v_ref - mv.z);
-                F = v.mass_kg * (ah + Vec3{0.0, 0.0, az + tw.gravity});
+                F = vv.mass_kg * (ah + Vec3{0.0, 0.0, az + tw.gravity});
             }
             dir = limit_tilt(F, ap.tilt_max_deg * kDeg);
             const double want = touchdown ? ap.throttle_min * ap.max_thrust_n
@@ -198,8 +203,8 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
             const double ang = std::atan2(sn, db.x);
             const Vec3 err = sn > 1e-12 ? (ang / sn) * ax : Vec3{0.0, 0.0, 0.0};
             const double wn = ap.att_wn, z = ap.att_zeta;
-            Vec3 tq{-v.i_axial * 2.0 * z * wn * mw.x, v.i_trans * (wn * wn * err.y - 2.0 * z * wn * mw.y),
-                    v.i_trans * (wn * wn * err.z - 2.0 * z * wn * mw.z)};
+            Vec3 tq{-vv.i_axial * 2.0 * z * wn * mw.x, vv.i_trans * (wn * wn * err.y - 2.0 * z * wn * mw.y),
+                    vv.i_trans * (wn * wn * err.z - 2.0 * z * wn * mw.z)};
             for (double* c : {&tq.x, &tq.y, &tq.z}) *c = std::clamp(*c, -ap.torque_max_nm, ap.torque_max_nm);
             in.torque_B = tq;
         }
@@ -213,6 +218,13 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
             Vec3 tq{0.0, -ap.hang_damping_nm_s * mw.y, -ap.hang_damping_nm_s * mw.z};
             for (double* c : {&tq.y, &tq.z}) *c = std::clamp(*c, -ap.hang_torque_max_nm, ap.hang_torque_max_nm);
             in.torque_B = tq;
+        }
+        if (flow && !cut && R.flameout_s < 0.0 && R.propellant_used_kg >= ap.propellant_kg) {
+            R.flameout_s = t;   // the propellant is gone: the engines stop, the attitude control with them
+        }
+        if (R.flameout_s >= 0.0 && !cut) {
+            thrust = 0.0;
+            in.torque_B = {0.0, 0.0, 0.0};
         }
         in.thrust_T = core::rotate(q_of(s), Vec3{cut ? 0.0 : thrust, 0.0, 0.0});
         if (k % tr_every == 0) {
@@ -231,8 +243,18 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
             R.t_end = t;
             break;
         }
-        s = rk4(tw, v, in, s, dt_s);
+        s = rk4(tw, vv, in, s, dt_s);
+        if (flow && !cut && thrust > 0.0) {   // mass flow over the step, at the thrust held over it
+            const double dm = std::min(thrust * dt_s / (kG0Capture * ap.isp_s), ap.propellant_kg - R.propellant_used_kg);
+            R.propellant_used_kg += dm;
+            const double f = (v.mass_kg - R.propellant_used_kg) / v.mass_kg;
+            vv.mass_kg = v.mass_kg * f;
+            vv.i_axial = v.i_axial * f;
+            vv.i_trans = v.i_trans * f;
+            W = vv.mass_kg * tw.gravity;
+        }
     }
+    R.mass_end_kg = vv.mass_kg;
     R.state_end = s;
     R.meas_pos_err_rms_m = nm ? std::sqrt(sq / static_cast<double>(nm) / 3.0) : 0.0;
     R.filt_pos_err_rms_m = nm ? std::sqrt(sqf / static_cast<double>(nm) / 3.0) : 0.0;
@@ -277,7 +299,13 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
     }
     if (R.first_strike_s >= 0.0) fail(5, "structural contact (body against an arm or the column)");
     const bool all = std::all_of(C.pass.begin(), C.pass.end(), [](bool b) { return b; });
-    R.outcome = R.first_strike_s >= 0.0 ? "tower_strike" : (aborted && !contact) ? "aborted" : all ? "captured" : "capture_failed";
+    if (R.flameout_s >= 0.0) C.reasons.push_back("propellant ran out before cut-off (flame-out)");
+    // A flame-out is a failure, not a deliberate abort, even if the abort logic fired as the vehicle fell.
+    R.outcome = R.first_strike_s >= 0.0  ? "tower_strike"
+              : R.flameout_s >= 0.0     ? "capture_failed"
+              : (aborted && !contact)   ? "aborted"
+              : all                     ? "captured"
+                                        : "capture_failed";
     return R;
 }
 

@@ -5,7 +5,7 @@ DC6-07, DC6-08, with amendments DC6-04-A1 and DC6-04-A2). 3-DoF point mass, J2 g
 1976, rotating Earth. The truth model is the guidance's nominal vehicle and atmosphere: only the entry states are
 dispersed (by DC-6a). Every value is an UNRESOLVED placeholder: the fall's C_D 1.0 on 52 × 9 m, the 1,500 m flip at
 20°/s, the 1.4 MN catch engines (minimum throttle 0.35, Isp 330 s at sea level, 375 s in vacuum), the 45°/s bank rate,
-the S-08 gate box, the 5 km miss criterion. Linux GCC 13, 2026-12-02; the Windows run is not yet recorded.
+the S-08 gate box, the 5 km miss criterion. Linux GCC 13, 2026-12-02; Windows MSVC recorded in section 7.
 
 ## 1. Answer
 
@@ -136,3 +136,7 @@ Kept in `/tmp/dc6c` (generated); not part of the official result.
 - **Linux GCC 13 (2026-12-02):**
   - pytest fast: 412 passed, 2 skipped;
   - ctest: 3/3 (the unit-test program: 325 tests, 0 failed).
+- **Windows MSVC (2026-12-02, owner's run):** the build was clean; ctest `-R DC6` passed 8 of 8 and pytest
+  `test_dc6b.py` with `test_dc6c.py` 10 of 10; committed as `46f8802`.
+- **DC-6d (2026-12-02):** the landing burn now ends at DC-1's gate (the DC-6d report); the results above are for the
+  S-08 gate over the tower base.

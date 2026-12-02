@@ -73,6 +73,16 @@ through lift-up at 15°/s, add range the predictor does not see; at 45°/s the s
 track and 90 m across, around a steady short miss of about 500 m. In a test on 61 runs at 0°, 40 reached the gate
 (2 under DC6-04-A1 alone). DC6-04 and DC6-04-A1 above are kept as approved.
 
+**Amendment DC6-06-A1 (2026-12-02; answers "Each run's arriving mass (Recommended)", "Retarget DC-6c to DC-1's gate
+(Recommended)", "Add propellant to the capture (Recommended)").** (1) The capture uses each run's mass at the gate,
+the placeholder inertias scaled with it and the centre-of-mass station unchanged. (2) The landing burn (DC6-05) ends
+at DC-1's spacecraft gate, the centre of mass on the catch axis 12 m from the column and 180.8 m up, with the tower's
+catch side facing east (UNRESOLVED placeholder); the S-08 box is kept around it. (3) DC-1's capture burns propellant
+(330 s, from what is left at the gate); running out before cut-off is a failure. DC-1's capture is otherwise
+unchanged, and with the mass flow off (the default) its results are identical. The reasons: the gate mass is 53.8 to
+60.0 t, not DC-1's 69.8 t; the S-08 gate over the tower base is not DC-1's gate; and DC-1's approach uses about 5 t,
+which DC-1 did not count.
+
 ## 4. What is reported
 
 - DC-6a: the mission timing and its dv cost against DC-5, the perilune that results, and the dispersed campaign

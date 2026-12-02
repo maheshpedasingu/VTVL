@@ -78,6 +78,12 @@ struct Approach {                        // vehicle-specific (DC1-07)
     double support_fraction{0.8}, support_s{0.2};
     double hang_damping_nm_s{0.0};       // DC1-D3: after cut-off the vehicle's thrusters (RCS) damp the hanging swing,
     double hang_torque_max_nm{0.0};      // torque -c w_transverse (measured rates) limited to this; 0 = none
+    // DC-6d (2026-12-02; owner's answer "Add propellant to the capture"): mass flow. isp_s = 0 (the default) keeps
+    // DC-1's constant mass. Otherwise the engines use thrust / (g0 isp_s) per step; the mass and both inertias
+    // fall with it (inertias in proportion to the mass: the thin-shell placeholder); when propellant_kg is used up
+    // before cut-off the engines stop (flame-out) and the run is a failure, whatever the criteria.
+    double isp_s{0.0};
+    double propellant_kg{0.0};
 };
 
 struct ArmLogic {
@@ -135,6 +141,9 @@ struct CaptureRun {
     double meas_pos_err_rms_m{0.0};      // measured minus true reference position (the sensing check)
     double filt_pos_err_rms_m{0.0};      // filtered minus true (per axis)
     double max_abs_ey_closing_m{0.0};    // true |e_y| while any arm is commanded and before contact
+    double propellant_used_kg{0.0};      // to cut-off (or the end), with mass flow on (Approach::isp_s > 0)
+    double flameout_s{-1.0};             // propellant ran out before cut-off (-1: never)
+    double mass_end_kg{0.0};
     std::vector<std::array<double, 27>> trace;   // t, state[22], thrust, then latched since the previous row: hardpoint on arm 0 throughout,
                                                  // on arm 1 throughout, any strike (every 0.05 s)
 };

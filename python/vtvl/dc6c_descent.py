@@ -36,6 +36,22 @@ TOWER_LAT = 28.5
 GUIDANCE_SETTINGS: tuple = ("--bank-rate", "45")
 # SENSITIVITY only (empty for the official runs): options that replace GUIDANCE_SETTINGS, e.g. ("--bank-rate", "30").
 GUIDANCE_SENSITIVITY: tuple = ()
+# DC-6d (2026-12-02; owner's answer "Retarget DC-6c to DC-1's gate"): the landing burn ends at DC-1's spacecraft gate,
+# the centre of mass on the catch axis: (east, north, height) from the tower base, with the tower's catch side (T x)
+# facing east (UNRESOLVED placeholder). None: the S-08 gate over the tower base (0, 0, 200 m), as first run.
+GATE: tuple | None = None
+# DC-6d: a step applied to every finished row before it is stored (the capture); None for DC-6c alone.
+POST = None
+
+
+def dc1_gate() -> tuple[float, float, float]:
+    """DC-1's spacecraft gate as a centre-of-mass point in the tower frame (x east, y north, z up): the hardpoint
+    midpoint height_above_seat above the seat on the catch axis, the vehicle upright (config/tower/*.toml)."""
+    from vtvl import tower as T
+    tw = T.tower_from_file()
+    v = T.interface_from_file(T.SPACECRAFT_FILE)
+    cs = T.capture_from_file(T.SPACECRAFT_FILE)
+    return (tw.catch_x, 0.0, T.seat_height(tw, v) + cs.gate_height - (v.hardpoints[0].station - v.x_cg))
 A_WGS84 = 6_378_137.0
 E2_WGS84 = 6.69437999014e-3
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-6c terminal descent; entry guidance aimed uprange of the tower by the "
@@ -70,6 +86,8 @@ def guided(exe: Path, tdb: float, state: dict, lat: float, lon: float) -> dict:
 def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_only: bool) -> dict:
     args = ["descent", repr(float(tdb)), "--state", *(repr(float(x)) for x in final["r"] + final["v"]), "--mass", repr(float(mass)),
             "--site", repr(TOWER_LAT), repr(float(lon))]
+    if GATE is not None:
+        args += ["--gate", *(repr(float(x)) for x in GATE)]
     return _run(exe, *args, *(["--fall-only"] if fall_only else []))
 
 
@@ -134,7 +152,8 @@ def fly_one(exe: Path, kind: str, lon: float, run: int, tdb: float, state: dict,
                     "max_turn_deg_per_step": d["max_turn_deg_per_step"], "flip_propellant": d["flip_propellant"],
                     "burn_tgo": d["burn_tgo"], "burn_propellant": d["burn_propellant"], "burn_ideal_dv": d["burn_ideal_dv"],
                     "tgo_feasible": d["tgo_feasible"], "propellant_25km": mass - d["dry"], "propellant_left": d["propellant_left"],
-                    "gate": d["gate"], "y_end": d["y_end"], "final_tdb_s": a["tf"],
+                    "gate": d["gate"], "y_end": d["y_end"], "final_tdb_s": a["tf"], "axis_end": d["axis_end"],
+                    "gate_point": d["gate_point"], "dry": d["dry"],
                     "flip_offset_m": math.hypot(*d["flip_start"]["pos"][:2])})
     else:
         out["why"] = a.get("why")
@@ -163,8 +182,12 @@ def main(argv=None) -> int:
     ap.add_argument("--lons", type=float, nargs="*", default=None, help="only these campaign longitudes (a SENSITIVITY subset)")
     ap.add_argument("--no-calibrate", action="store_true",
                     help="SENSITIVITY: aim off the fall's drift only, not the guidance's steady miss (DC6-04-A2)")
+    ap.add_argument("--gate", choices=("dc1", "s08"), default="dc1",
+                    help="dc1: DC-1's spacecraft gate on the catch axis (official since DC-6d); s08: over the tower base (the record)")
+    ap.add_argument("--name", default="dc6c_descent", help="output file stem")
     a = ap.parse_args(argv)
-    global GUIDANCE_SENSITIVITY
+    global GUIDANCE_SENSITIVITY, GATE
+    GATE = dc1_gate() if a.gate == "dc1" else None
     GUIDANCE_SENSITIVITY = tuple(a.guidance_sensitivity.split())
     rdir = a.out / "runs"
     rdir.mkdir(parents=True, exist_ok=True)
@@ -200,6 +223,8 @@ def main(argv=None) -> int:
         if f.exists():
             return json.loads(f.read_text())
         r = fly_one(a.exe, kind, lon, run, tdb, st, m, tuple(bias.get((kind, lon), (0.0, 0.0))))
+        if POST is not None:
+            r = POST(r)
         f.write_text(json.dumps(r))
         return r
 
@@ -228,14 +253,15 @@ def main(argv=None) -> int:
             continue
         summary[lon] = summ([r for r in cr if r["run"] > 0])
         summary[lon]["error_free"] = next(r for r in cr if r["run"] == 0)
-    label = LABEL
+    label = LABEL + (f"; gate: DC-1's on the catch axis, centre of mass at {GATE} m (east, north, up; catch side east, "
+                     "UNRESOLVED)" if GATE is not None else "; gate: S-08 over the tower base (as first run)")
     if GUIDANCE_SENSITIVITY:
         label += "; SENSITIVITY: entry guidance settings " + " ".join(GUIDANCE_SENSITIVITY) + " instead of " + " ".join(GUIDANCE_SETTINGS)
     if a.no_calibrate:
         label += "; SENSITIVITY: aim not calibrated by the guidance's steady miss"
     if a.runs is not None or a.lons is not None:
         label += f"; SENSITIVITY SUBSET: runs 0..{a.runs}, longitudes {a.lons}"
-    (a.out / "dc6c_descent.json").write_text(json.dumps({"label": label, "guidance_sensitivity": list(GUIDANCE_SENSITIVITY),
+    (a.out / f"{a.name}.json").write_text(json.dumps({"label": label, "gate": GATE, "guidance_sensitivity": list(GUIDANCE_SENSITIVITY),
                                                         "guidance_settings": list(GUIDANCE_SENSITIVITY or GUIDANCE_SETTINGS),
                                                         "calibration_bias_en_m": {f"{k[0]} {k[1]:g}": v for k, v in bias.items()}, "summary": summary, "rows": rows}, indent=1))
     return 0

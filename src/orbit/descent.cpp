@@ -173,6 +173,7 @@ struct BurnRun {
     Y y_end{};
     std::vector<GateCheck> gate;
     double max_turn{0.0};
+    Vec3 b_end;
     std::vector<Segment> segs;
 };
 
@@ -228,6 +229,7 @@ BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool 
     }
     br.t_end = t;
     br.y_end = y;
+    br.b_end = b;
     if (!br.why.empty()) return br;
     br.gate_evaluated = true;
     br.gate = gate_checks(c, t, y);
@@ -253,7 +255,9 @@ void Vehicle::validate() const {
 }
 
 void Site::validate() const {
-    if (!(std::abs(lat_deg) <= 90.0 && std::isfinite(lon_deg) && gate_height > 0.0)) throw std::invalid_argument("descent: invalid site");
+    if (!(std::abs(lat_deg) <= 90.0 && std::isfinite(lon_deg) && gate_height > 0.0 && std::isfinite(gate_east) && std::isfinite(gate_north))) {
+        throw std::invalid_argument("descent: invalid site");
+    }
 }
 
 void Plan::validate() const {
@@ -295,7 +299,7 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
     c.te = {-std::sin(base.lon), std::cos(base.lon), 0.0};
     c.tu = {std::cos(base.lat) * std::cos(base.lon), std::cos(base.lat) * std::sin(base.lon), std::sin(base.lat)};
     c.tn = cross(c.tu, c.te);
-    c.gate = geodetic_to_ecef({base.lat, base.lon, s.gate_height});
+    c.gate = geodetic_to_ecef({base.lat, base.lon, s.gate_height}) + c.te * s.gate_east + c.tn * s.gate_north;
 
     Result r;
     r.start = point(c, 0.0, y0);
@@ -401,6 +405,7 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
         if (keep_segments) r.segments.insert(r.segments.end(), br.segs.begin(), br.segs.end());
         t = br.t_end;
         y = br.y_end;
+        b = br.b_end;
         if (br.feasible) {
             r.outcome = Outcome::GateReached;
         } else if (!br.gate_evaluated) {
@@ -414,6 +419,10 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
     }
     r.end = point(c, t, y);
     r.y_end = y;
+    {
+        const Vec3 be = rot_z(b, -theta(c, t));
+        r.axis_end = {dot(be, c.te), dot(be, c.tn), dot(be, c.tu)};
+    }
     r.mass_end = y[6];
     r.propellant_left = y[6] - v.dry;
     r.steps = c.steps;
