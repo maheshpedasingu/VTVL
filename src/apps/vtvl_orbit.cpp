@@ -69,6 +69,7 @@
 #include "orbit/booster6dof_guided.hpp"
 #include "orbit/recovery.hpp"
 #include "orbit/descent.hpp"
+#include "orbit/rendezvous.hpp"
 #include "orbit/time.hpp"
 #include "orbit/transfer.hpp"
 
@@ -104,6 +105,8 @@ int usage() {
                  "  vtvl_orbit guided-state TDB_S --state x y z vx vy vz --target LAT_DEG LON_DEG [--log FILE]   DC-6b\n"
                  "                     [--period S --predictor-sample S --predictor-rtol X --deadband-low DEG --bank-rate DEG_S]\n"
                  "                     (change Phase 16's settings; DC-6 uses --bank-rate 45, DC6-04-A2)\n"
+                 "  vtvl_orbit rendezvous --target x y z vx vy vz --tanker x y z vx vy vz --mass KG\n"
+                 "                     [--phasing-alt M] [--rtol X] [--min-wait S] [--pointmass]   DC-4b rendezvous\n"
                  "  vtvl_orbit descent TDB_S --state x y z vx vy vz --mass KG --site LAT_DEG LON_DEG [--fall-only]\n"
                  "                     [--segments FILE] [--gate EAST NORTH HEIGHT]   DC-6c terminal descent to the approach gate\n"
                  "                     (the gate's centre-of-mass point from the tower base, m; default 0 0 200, S-08)\n"
@@ -1213,6 +1216,69 @@ int main(int argc, char** argv) {
                 print_result("result", r);
             }
             std::printf("}\n");
+            return 0;
+        }
+        if (mode == "rendezvous") {
+            // DC-4b: the tanker's rendezvous with the waiting spacecraft (rendezvous.hpp).
+            std::vector<std::string> raw(argv + 2, argv + argc);
+            std::vector<double> tg, tk;
+            double mass = std::numeric_limits<double>::quiet_NaN();
+            namespace rv = vtvl::orbit::rendezvous;
+            rv::Plan plan;
+            bool pointmass = false;
+            vtvl::orbit::IntegrationOptions io;
+            io.rtol = 1e-11;
+            io.atol = 1e-6;
+            for (std::size_t k = 0; k < raw.size(); ++k) {
+                if ((raw[k] == "--target" || raw[k] == "--tanker") && k + 6 < raw.size()) {
+                    auto& dst = raw[k] == "--target" ? tg : tk;
+                    for (std::size_t i = 1; i <= 6; ++i) dst.push_back(num(raw[k + i].c_str()));
+                    k += 6;
+                } else if (raw[k] == "--mass" && k + 1 < raw.size()) {
+                    mass = num(raw[++k].c_str());
+                } else if (raw[k] == "--phasing-alt" && k + 1 < raw.size()) {
+                    plan.phasing_altitude = num(raw[++k].c_str());
+                } else if (raw[k] == "--rtol" && k + 1 < raw.size()) {
+                    io.rtol = num(raw[++k].c_str());
+                } else if (raw[k] == "--min-wait" && k + 1 < raw.size()) {
+                    plan.min_wait_s = num(raw[++k].c_str());
+                } else if (raw[k] == "--pointmass") {
+                    pointmass = true;   // the closed-form checks (Hohmann, phasing) need it
+                } else {
+                    throw std::invalid_argument("rendezvous: unknown argument " + raw[k]);
+                }
+            }
+            if (tg.size() != 6 || tk.size() != 6 || !std::isfinite(mass)) {
+                throw std::invalid_argument("rendezvous needs --target (6), --tanker (6) and --mass");
+            }
+            const vtvl::orbit::State s_tg{{tg[0], tg[1], tg[2]}, {tg[3], tg[4], tg[5]}};
+            const vtvl::orbit::State s_tk{{tk[0], tk[1], tk[2]}, {tk[3], tk[4], tk[5]}};
+            vtvl::orbit::GravityModel g;
+            g.kind = pointmass ? vtvl::orbit::Gravity::PointMass : vtvl::orbit::Gravity::J2;
+            const auto r = rv::fly(s_tg, s_tk, mass, plan, rv::Docking{}, g, io);
+            const auto v3 = [](const vtvl::core::Vec3& a) {
+                char b[128];
+                std::snprintf(b, sizeof b, "[%.17g, %.17g, %.17g]", a.x, a.y, a.z);
+                return std::string(b);
+            };
+            std::printf("{\"ok\": %s, \"reason\": \"%s\", \"wait_s\": %.17g, \"t_hold\": %.17g, \"hold_s\": %.17g, \"t_contact\": %.17g, "
+                        "\"arrival_lvlh\": %s, \"arrival_node_difference_deg\": %.17g, "
+                        "\"arrival_inclination_difference_deg\": %.17g, \"hold_error_lvlh\": %s, \"contact_position_lvlh\": %s, \"contact_velocity_lvlh\": %s, "
+                        "\"contact_speed\": %.17g, \"approach_speed\": %.17g, \"lateral_offset\": %.17g, \"misalignment_deg\": %.17g, "
+                        "\"docking_ok\": %s, \"dv_total\": %.17g, \"propellant\": %.17g, \"mass_end\": %.17g, \"newton_iterations\": %ld, "
+                        "\"phasing_altitude\": %.17g, \"hold_distance\": %.17g, \"burns\": [",
+                        r.ok ? "true" : "false", r.reason.c_str(), r.wait_s, r.t_hold, r.hold_s, r.t_contact, v3(r.arrival_lvlh).c_str(), r.arrival_node_difference_deg,
+                        r.arrival_inclination_difference_deg,
+                        v3(r.hold_error_lvlh).c_str(), v3(r.contact_position_lvlh).c_str(), v3(r.contact_velocity_lvlh).c_str(),
+                        r.contact_speed, r.approach_speed, r.lateral_offset, r.misalignment_deg, r.docking_ok ? "true" : "false",
+                        r.dv_total, r.propellant, r.mass_end, r.newton_iterations, plan.phasing_altitude, plan.hold_distance);
+            for (std::size_t k = 0; k < r.burns.size(); ++k) {
+                const auto& b = r.burns[k];
+                std::printf("%s{\"name\": \"%s\", \"t\": %.17g, \"dv\": %s, \"mass_before\": %.17g, \"mass_after\": %.17g}", k ? ", " : "",
+                            b.name.c_str(), b.t, v3(b.dv).c_str(), b.mass_before, b.mass_after);
+            }
+            std::printf("], \"tanker_end\": {\"r\": %s, \"v\": %s}, \"target_end\": {\"r\": %s, \"v\": %s}}\n", v3(r.tanker_end.r).c_str(),
+                        v3(r.tanker_end.v).c_str(), v3(r.target_end.r).c_str(), v3(r.target_end.v).c_str());
             return 0;
         }
         if (mode == "descent") {

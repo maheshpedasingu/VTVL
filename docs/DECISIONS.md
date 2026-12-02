@@ -1781,3 +1781,12 @@ first (Recommended)", then "Approve, scale β with mass (Recommended)").**
 - The spacecraft must reach the entry interface with 20 t more propellant (UNRESOLVED); N tankers computed for it
   (about +48 t before TLI). DC-4b and DC-4c as approved; then DC-6e flies the mission at the refuelled mass, with the
   entry's ballistic coefficient scaled with the entry mass.
+
+**DC-4b placeholders and result (2026-12-02; answer "170 km, half-orbit steps (Recommended)").**
+- Phasing at 170 km; the HCW transfer to the hold point (1 km behind) and the closing each half an orbit; one orbit
+  at the hold point. UNRESOLVED.
+- New module `src/orbit/rendezvous.{hpp,cpp}`, command `vtvl_orbit rendezvous`, driver
+  `python/vtvl/dc4b_rendezvous.py`. Tests: `tests/unit/test_dc4_rendezvous.cpp`, `python/tests/test_dc4b.py`.
+- Result: on each of 7 launch days after the spacecraft, the tanker docks inside DC4-04's criteria for 46 to 68 m/s
+  (2.1 to 3.0 t of its 9.3 t margin). The two-impulse closing brakes at contact (0.3 m/s just before): an idealisation
+  of DC4-04, open for the owner. Report: `docs/reports/DC4B_RENDEZVOUS.md`.
