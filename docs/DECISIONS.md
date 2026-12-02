@@ -1774,3 +1774,10 @@ changed. On 61 runs at 0°: a moving or lower gate and a shorter final descent s
 catches 21 of 61; an upright, steady end of the burn mostly misses the gate. The burn and the capture need about
 12.9 t against about 11.9 t at entry. Next: refuelling (DC-4b, DC-4c), sized from the study (DC-6d report, section 3).
 Windows MSVC run of DC-6d recorded (the `Setup` name clash, fixed in `51d701c`; 19 of 19 and 47 of 47).
+
+**DC4-01-A1 and DC4-06-A2: refuelling for +20 t at the entry interface (2026-12-02; answers "Measure +12 and +20 t
+first (Recommended)", then "Approve, scale β with mass (Recommended)").**
+- Study (61 runs at 0°): +12 t caught 31, +20 t caught 46 (+6 t: 21; 0 t: 2).
+- The spacecraft must reach the entry interface with 20 t more propellant (UNRESOLVED); N tankers computed for it
+  (about +48 t before TLI). DC-4b and DC-4c as approved; then DC-6e flies the mission at the refuelled mass, with the
+  entry's ballistic coefficient scaled with the entry mass.

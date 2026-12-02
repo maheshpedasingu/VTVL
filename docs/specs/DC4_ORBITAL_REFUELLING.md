@@ -77,6 +77,22 @@ the entry guidance's along-track reach. Effects, re-computed: DC-4a needs 85.2 t
 tanker, 13.2 t margin; DC-5b has 5.36 t above the reserve after the full allowance (was 7.96 t); DC-5c 200 of 200
 (unchanged); DC-6a 200 of 200 at each longitude (was 185, 184 and 187).
 
+**Amendments DC4-01-A1 and DC4-06-A2 (2026-12-02; answer "Approve, scale β with mass (Recommended)").**
+- **DC4-01-A1: propellant for the return.** The spacecraft must reach the entry interface with **20 t more
+  propellant** than DC-4a's design (**UNRESOLVED placeholder**), for DC-6's landing burn and capture. The reason: DC-6d
+  caught 5, 4 and 11 of 200 runs, because the landing burn and the capture need about 12.9 t against about 11.9 t at
+  entry; in the propellant study (61 runs at 0°) +6, +12 and +20 t at entry caught 21, 31 and 46
+  (`docs/reports/DC6D_CATCH_END_TO_END.md`, section 3).
+- **DC4-06-A2: the tanker count.** N is the smallest number of tankers for which, after every loss and every
+  rendezvous propellant, the spacecraft holds before TLI the propellant that brings it to the entry interface with
+  that extra 20 t (about +48 t before TLI, by the rocket equation through TLI and the corrections). DC4-03 to DC4-05,
+  DC4-07 and DC4-08 are unchanged: DC-4b builds the rendezvous, DC-4c the transfer and the campaign.
+- **DC-6e (added to DC-6's increments):** the mission flown again at the refuelled mass (the finite TLI burn, the
+  site-targeted return and its corrections, the entry, the descent and the capture), as the end-to-end campaign.
+  In DC-6e the entry's ballistic coefficient scales with the entry mass (300 kg/m² at the mass DC-6 used, about
+  65 t; placeholder), so the heavier entry is flown as heavier.
+- DC4-01 and DC4-06 above are kept as approved.
+
 ## 5. What is reported
 
 - For DC-4a: the TLI dv and departure date from the real orbit, compared with Phase 13; the propellant needed in

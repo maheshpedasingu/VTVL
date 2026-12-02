@@ -79,6 +79,8 @@ The official chain at 0°, runs 0 to 60 (the same error draws), with one thing c
 | B + C + D | 31 | 2 | 26 (and 3 aborts) | | 4.9 t | 26 s |
 | E: +3 t at the entry interface | 57 | 4 | 50 | 7.7 t | 6.2 t | 35 s |
 | F: +6 t at the entry interface | 57 | **21** | 26 | 7.4 t | 9.0 t | 50 s |
+| K: +12 t at the entry interface | 57 | 31 | 11 (and 12 aborts, 3 strikes) | 8.7 t | 10.3 t | 51 s |
+| L: +20 t at the entry interface | 57 | **46** | 2 (and 6 aborts, 3 strikes) | 9.4 t | 11.5 t | 54 s |
 | H: burn must end upright (tilt ≤ 4°) and steady (≤ 0.5 m/s across), 0 t | 6 | 2 | 4 | 5.1 t | 5.3 t | 32 s |
 | I: as H, +3 t | 7 | 1 | 5 | 9.8 t | 6.2 t | 34 s |
 | J: as H, +6 t | 10 | 2 | 7 | 11.5 t | 7.2 t | 35 s |
@@ -95,6 +97,9 @@ Findings:
   within 4° of vertical; most runs miss the gate on tilt and drift, and those that reach it pay far more in the burn.
   Even upright, the capture costs about 5.3 t: about 30 s is built into DC-1's approach (about 13 s of transit
   from 100 m above the seat, then the alignment and the final descent).
+- **At +20 t almost no run runs out;** the remaining failures are aborts and tower strikes in the capture, from
+  the heavier spacecraft reaching the gate more tilted (median 28°). That is a hand-over problem, separate from the
+  propellant.
 - **The budget:** the landing burn (median 7.6 t) and the capture (5.3 t) need about 12.9 t; the spacecraft carries
   about 11.9 t at entry. Only more propellant moved the result. The next step is refuelling (DC-4b, DC-4c), sized from
   these numbers; a faster capture approach designed for the spacecraft would lower the need.
@@ -152,6 +157,7 @@ box, with a tilt check); the drivers' `--gate-velocity`, `--gate-above-seat`, `-
 
 ## 6. Open for the owner
 
-- The propellant budget (sections 2 and 3): refuelling (DC-4b, DC-4c) is next, sized from the study.
+- The propellant budget (sections 2 and 3): refuelling adopted for +20 t at entry (DC4-01-A1, DC4-06-A2,
+  2026-12-02); DC-4b, DC-4c, then DC-6e.
 - The time-to-go search of the landing burn (DC-6c), still a method choice of ours.
 - The tower's catch side (east) is a placeholder.
