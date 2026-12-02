@@ -153,16 +153,22 @@ Point point(const Ctx& c, double t, const Y& y) {
     return {t, {dot(d, c.te), dot(d, c.tn), dot(d, c.tu)}, {dot(w, c.te), dot(w, c.tn), dot(w, c.tu)}, height(y)};
 }
 
-std::vector<GateCheck> gate_checks(const Ctx& c, double t, const Y& y) {   // as recovery.cpp
+std::vector<GateCheck> gate_checks(const Ctx& c, double t, const Y& y, const Vec3& b) {   // as recovery.cpp
     const Vec3 d = ecef_of(c, y, t) - c.gate;
     const Vec3 w = ground_vel_ecef(c, y, t);
     const auto mk = [](const char* n, double value, double limit) {
         return GateCheck{n, value, limit, limit - std::abs(value), std::abs(value) <= limit};
     };
-    return {mk("horizontal position error [m]", std::hypot(dot(d, c.te), dot(d, c.tn)), c.tol.horizontal_position),
-            mk("vertical position error [m]", dot(d, c.tu), c.tol.vertical_position),
-            mk("horizontal speed [m/s]", std::hypot(dot(w, c.te), dot(w, c.tn)), c.tol.horizontal_speed),
-            mk("vertical speed [m/s]", dot(w, c.tu), c.tol.vertical_speed)};
+    std::vector<GateCheck> g{mk("horizontal position error [m]", std::hypot(dot(d, c.te), dot(d, c.tn)), c.tol.horizontal_position),
+                             mk("vertical position error [m]", dot(d, c.tu), c.tol.vertical_position),
+                             mk("horizontal speed [m/s]", std::hypot(dot(w, c.te), dot(w, c.tn)), c.tol.horizontal_speed),
+                             mk("vertical speed [m/s]", dot(w, c.tu), c.tol.vertical_speed)};
+    if (c.tol.max_tilt_deg < 180.0) {
+        const Vec3 be = rot_z(b, -theta(c, t));
+        const Vec3 up = normalized(ecef_of(c, y, t));   // geocentric up: within 0.2 deg of the geodetic one here
+        g.push_back(mk("tilt [deg]", angle(be, up) / kDeg, c.tol.max_tilt_deg));
+    }
+    return g;
 }
 
 struct BurnRun {
@@ -200,7 +206,7 @@ BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool 
         Vec3 acmd;
         if (tgo > 1e-6) {
             const Vec3 zem = (p + vv * tgo + gt * (0.5 * tgo * tgo)) * -1.0;
-            const Vec3 zev = (vv + gt * tgo) * -1.0;
+            const Vec3 zev = c.s.gate_velocity - (vv + gt * tgo);
             acmd = zem * (6.0 / (tgo * tgo)) - zev * (2.0 / tgo);
         }
         Cmd cmd;
@@ -232,7 +238,7 @@ BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool 
     br.b_end = b;
     if (!br.why.empty()) return br;
     br.gate_evaluated = true;
-    br.gate = gate_checks(c, t, y);
+    br.gate = gate_checks(c, t, y, b);
     br.feasible = std::all_of(br.gate.begin(), br.gate.end(), [](const GateCheck& g) { return g.pass; });
     for (const auto& g : br.gate) {
         if (!g.pass) br.why += (br.why.empty() ? "" : "; ") + g.name + " = " + std::to_string(g.value);
@@ -255,7 +261,8 @@ void Vehicle::validate() const {
 }
 
 void Site::validate() const {
-    if (!(std::abs(lat_deg) <= 90.0 && std::isfinite(lon_deg) && gate_height > 0.0 && std::isfinite(gate_east) && std::isfinite(gate_north))) {
+    if (!(std::abs(lat_deg) <= 90.0 && std::isfinite(lon_deg) && gate_height > 0.0 && std::isfinite(gate_east) && std::isfinite(gate_north) &&
+          std::isfinite(gate_velocity.x) && std::isfinite(gate_velocity.y) && std::isfinite(gate_velocity.z))) {
         throw std::invalid_argument("descent: invalid site");
     }
 }

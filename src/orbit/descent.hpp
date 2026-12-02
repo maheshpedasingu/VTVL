@@ -59,6 +59,8 @@ struct Site {                          // the tower base on the ellipsoid; gate 
     double gate_height{200.0};
     double gate_east{0.0};             // DC-6d: the gate's horizontal offset from the base (m, tower frame), so it can
     double gate_north{0.0};            // be DC-1's gate on the catch axis (12 m from the column)
+    core::Vec3 gate_velocity;          // the burn's target velocity at the gate, ground-relative (east, north, up);
+                                       // 0 (the default): at rest, as the recovery's ZEM/ZEV
     void validate() const;
 };
 
@@ -67,6 +69,8 @@ struct Tolerance {                     // S-08 gate box (UNRESOLVED)
     double vertical_position{5.0};
     double horizontal_speed{2.0};
     double vertical_speed{5.0};
+    double max_tilt_deg{180.0};        // propellant study after DC-6d (SENSITIVITY): the body axis from vertical at the end of
+                                       // the burn; 180 (the default) leaves it out of the gate checks
 };
 
 struct Plan {

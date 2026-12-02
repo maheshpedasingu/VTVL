@@ -1767,3 +1767,10 @@ strategy). Campaign scope: answer "200 runs at 3 longitudes (Recommended)".**
   default, a post-step), `python/vtvl/dc6d_catch.py`. Tests: `tests/unit/test_dc6_catch.cpp`,
   `python/tests/test_dc6d.py`. Report: `docs/reports/DC6D_CATCH_END_TO_END.md`.
 - Windows MSVC run of DC-6c recorded: 18 of 18 passed, committed as `46f8802`.
+
+**Propellant study after DC-6d (2026-12-02; answers "Study the propellant options (Recommended)" with refuelling to
+follow, then "Test an upright, steady hand-over (Recommended)", then "go").** SENSITIVITIES only; nothing official
+changed. On 61 runs at 0°: a moving or lower gate and a shorter final descent save 0.3 to 0.7 t; +6 t at entry
+catches 21 of 61; an upright, steady end of the burn mostly misses the gate. The burn and the capture need about
+12.9 t against about 11.9 t at entry. Next: refuelling (DC-4b, DC-4c), sized from the study (DC-6d report, section 3).
+Windows MSVC run of DC-6d recorded (the `Setup` name clash, fixed in `51d701c`; 19 of 19 and 47 of 47).

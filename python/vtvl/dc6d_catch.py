@@ -32,6 +32,7 @@ from vtvl import tower as T
 
 ISP_SL = 330.0               # the catch engines' sea-level Isp (descent.hpp, DC6-05; UNRESOLVED)
 CAPTURE_DURATION_S = 130.0   # as DC-1's scenario runs: room for the approach, cut-off and the 30 s hold
+CAPTURE_APPROACH: dict = {}  # SENSITIVITY only: DC-1 approach values replaced in the capture, e.g. {"v_descent": 0.6}
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-6d tower catch; DC-6c to DC-1's gate (catch side east), then DC-1's "
          "spacecraft capture at the arriving mass with propellant (Isp 330 s); every value UNRESOLVED")
 
@@ -73,7 +74,7 @@ def catch(exe: Path, row: dict) -> dict:
     s0 = capture_state(tw, v, cs, row["end"]["pos"], row["end"]["vel"], row["axis_end"])
     seed = 20261129 if row["run"] <= 0 else row["run"]
     r = T.run_capture(exe, tw, v, cs, s0, CAPTURE_DURATION_S, sensing={"seed": seed},
-                      approach={"isp": ISP_SL, "propellant": max(0.0, m - row["dry"])})
+                      approach={**CAPTURE_APPROACH, "isp": ISP_SL, "propellant": max(0.0, m - row["dry"])})
     keep = ("outcome", "cap", "reasons", "first_contact_s", "cutoff_s", "abort_s", "first_strike_s", "lateral_error_at_contact_m",
             "vertical_speed_at_contact_m_s", "lateral_speed_at_contact_m_s", "tilt_at_contact_deg", "max_arm_load_n",
             "hover_margin", "propellant_used_kg", "flameout_s", "mass_end_kg")
@@ -111,8 +112,31 @@ def summary(rows: list[dict]) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tower-exe", type=Path, required=True)
+    ap.add_argument("--gate-velocity", type=float, nargs=3, default=None, help="SENSITIVITY: the burn's target velocity at the gate")
+    ap.add_argument("--gate-above-seat", type=float, default=None, help="SENSITIVITY: the hardpoints' height above the seat at the gate")
+    ap.add_argument("--extra-propellant", type=float, default=0.0, help="SENSITIVITY: propellant added at the entry interface, kg")
+    ap.add_argument("--capture-set", nargs="*", default=[], help="SENSITIVITY: DC-1 approach values, NAME=VALUE")
+    ap.add_argument("--gate-tol", type=float, nargs=5, default=None,
+                    help="SENSITIVITY: the burn's end box: horizontal and vertical position, horizontal and vertical speed, tilt (deg)")
     a, rest = ap.parse_known_args(argv)
     tower_exe = a.tower_exe
+    sens = []
+    if a.gate_velocity is not None:
+        d6.GATE_VELOCITY = tuple(a.gate_velocity)
+        sens.append(f"gate velocity {a.gate_velocity}")
+    if a.gate_above_seat is not None:
+        d6.GATE_ABOVE_SEAT = a.gate_above_seat
+        sens.append(f"gate {a.gate_above_seat:g} m above the seat")
+    if a.extra_propellant:
+        d6.EXTRA_PROPELLANT_KG = a.extra_propellant
+        sens.append(f"+{a.extra_propellant:g} kg propellant at entry")
+    if a.gate_tol is not None:
+        d6.GATE_TOL = tuple(a.gate_tol)
+        sens.append(f"burn end box {a.gate_tol}")
+    for kv in a.capture_set:
+        k, v = kv.split("=")
+        CAPTURE_APPROACH[k] = float(v)
+        sens.append(f"capture {k} = {v}")
     d6.POST = lambda row: catch(tower_exe, row)
     rest = [*rest, "--name", "dc6c_descent_dc1_gate"]
     d6.main(rest)
@@ -121,7 +145,9 @@ def main(argv=None) -> int:
     for r in rows:   # runs stored before the capture step existed would lack it
         if "catch_failed" not in r:
             catch(tower_exe, r)
-    (out / "dc6d_catch.json").write_text(json.dumps({"label": LABEL, "summary": summary(rows), "rows": rows}, indent=1))
+    label = LABEL + ("; SENSITIVITY: " + ", ".join(sens) if sens else "")
+    (out / "dc6d_catch.json").write_text(json.dumps({"label": label, "sensitivity": sens, "summary": summary(rows), "rows": rows},
+                                                    indent=1))
     return 0
 
 

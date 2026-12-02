@@ -42,6 +42,13 @@ GUIDANCE_SENSITIVITY: tuple = ()
 GATE: tuple | None = None
 # DC-6d: a step applied to every finished row before it is stored (the capture); None for DC-6c alone.
 POST = None
+# SENSITIVITIES only (the propellant study after DC-6d): the burn's target velocity at the gate (east, north, up;
+# None = at rest), the hardpoints' height above the seat at the gate (None = DC-1's 100 m), and propellant added at the
+# entry interface (kg; the entry guidance does not depend on the mass, only the descent and the capture do).
+GATE_VELOCITY: tuple | None = None
+GATE_ABOVE_SEAT: float | None = None
+EXTRA_PROPELLANT_KG: float = 0.0
+GATE_TOL: tuple | None = None   # (horizontal position, vertical position, horizontal speed, vertical speed, tilt deg)
 
 
 def dc1_gate() -> tuple[float, float, float]:
@@ -51,7 +58,8 @@ def dc1_gate() -> tuple[float, float, float]:
     tw = T.tower_from_file()
     v = T.interface_from_file(T.SPACECRAFT_FILE)
     cs = T.capture_from_file(T.SPACECRAFT_FILE)
-    return (tw.catch_x, 0.0, T.seat_height(tw, v) + cs.gate_height - (v.hardpoints[0].station - v.x_cg))
+    h = cs.gate_height if GATE_ABOVE_SEAT is None else GATE_ABOVE_SEAT
+    return (tw.catch_x, 0.0, T.seat_height(tw, v) + h - (v.hardpoints[0].station - v.x_cg))
 A_WGS84 = 6_378_137.0
 E2_WGS84 = 6.69437999014e-3
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-6c terminal descent; entry guidance aimed uprange of the tower by the "
@@ -88,6 +96,10 @@ def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_on
             "--site", repr(TOWER_LAT), repr(float(lon))]
     if GATE is not None:
         args += ["--gate", *(repr(float(x)) for x in GATE)]
+    if GATE_VELOCITY is not None:
+        args += ["--gate-velocity", *(repr(float(x)) for x in GATE_VELOCITY)]
+    if GATE_TOL is not None:
+        args += ["--gate-tol", *(repr(float(x)) for x in GATE_TOL)]
     return _run(exe, *args, *(["--fall-only"] if fall_only else []))
 
 
@@ -135,6 +147,7 @@ def criteria(r: dict) -> list[str]:
 
 
 def fly_one(exe: Path, kind: str, lon: float, run: int, tdb: float, state: dict, mass: float, bias_en=(0.0, 0.0)) -> dict:
+    mass = mass + EXTRA_PROPELLANT_KG
     a = solve_aim(exe, tdb, state, mass, lon, bias_en)
     g = a["g"]
     gg = g["guided"]
@@ -185,6 +198,7 @@ def main(argv=None) -> int:
     ap.add_argument("--gate", choices=("dc1", "s08"), default="dc1",
                     help="dc1: DC-1's spacecraft gate on the catch axis (official since DC-6d); s08: over the tower base (the record)")
     ap.add_argument("--name", default="dc6c_descent", help="output file stem")
+    ap.add_argument("--skip-sweep", action="store_true", help="SENSITIVITY: leave out the 24 error-free longitudes")
     a = ap.parse_args(argv)
     global GUIDANCE_SENSITIVITY, GATE
     GATE = dc1_gate() if a.gate == "dc1" else None
@@ -194,7 +208,7 @@ def main(argv=None) -> int:
     sweep = json.loads(a.sweep.read_text())
     camp = json.loads(a.campaign.read_text())
     jobs = []
-    for row in sweep["rows"]:
+    for row in ([] if a.skip_sweep else sweep["rows"]):
         f = row["finite"]
         jobs.append(("sweep", row["lon"], -1, f["tli_tdb_s"] + f["t_cutoff"] + f["entry_t_s"], f["entry_state"], f["m_end"]))
     for lon, x in camp["lons"].items():

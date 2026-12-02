@@ -4,7 +4,7 @@
 DC6-07, amendment DC6-06-A1). The whole chain, per run: the DC-6a site-targeted return (dispersed), the entry
 guidance with the calibrated aim (DC6-04-A1, A2), the fall, the flip and the landing burn (DC-6c) to DC-1's gate,
 then DC-1's spacecraft capture (CAP-1 to CAP-8). Every value is an UNRESOLVED placeholder. Linux GCC 13, 2026-12-02;
-the Windows run is not yet recorded.
+Windows MSVC recorded in section 5.
 
 ## 1. Answer
 
@@ -66,7 +66,45 @@ cannot carry more without a tanker (DC-4b, DC-4c, built as specified but not nee
 5. **The 200 m/s mid-course allowance** (DC4-06-A1) sets aside no propellant in this flight (only what each run
    used is burned); it is not what limits the result.
 
-## 3. Method
+## 3. The propellant study (SENSITIVITIES, owner's answers "Study the propellant options" and "Test an upright, steady hand-over")
+
+The official chain at 0°, runs 0 to 60 (the same error draws), with one thing changed at a time:
+
+| variant | at DC-1's gate | captured | ran out in the capture | landing burn (median) | capture propellant when it lasts (median) | cut-off (median) |
+| --- | --- | --- | --- | --- | --- | --- |
+| A: official DC-6d | 38 | **2** | 36 | 7.6 t | 5.3 t | 31 s |
+| B: burn ends moving 2.5 m/s down | 33 | 1 | 32 | | 5.2 t | 30 s |
+| C: gate 50 m above the seat (not 100) | 35 | 3 | 32 | | 5.0 t | 29 s |
+| D: shorter final descent (align at 3 m, 0.6 m/s) | 38 | 2 | 30 (and 6 aborts) | | 4.6 t | 23 s |
+| B + C + D | 31 | 2 | 26 (and 3 aborts) | | 4.9 t | 26 s |
+| E: +3 t at the entry interface | 57 | 4 | 50 | 7.7 t | 6.2 t | 35 s |
+| F: +6 t at the entry interface | 57 | **21** | 26 | 7.4 t | 9.0 t | 50 s |
+| H: burn must end upright (tilt ≤ 4°) and steady (≤ 0.5 m/s across), 0 t | 6 | 2 | 4 | 5.1 t | 5.3 t | 32 s |
+| I: as H, +3 t | 7 | 1 | 5 | 9.8 t | 6.2 t | 34 s |
+| J: as H, +6 t | 10 | 2 | 7 | 11.5 t | 7.2 t | 35 s |
+
+Findings:
+- **The gate's place and velocity and DC-1's final descent (B, C, D) save 0.3 to 0.7 t:** not enough. The burn
+  already arrives moving down (median 3.3 m/s, up to 5 m/s, inside the S-08 box), so B changes little.
+- **More propellant at entry helps twice:** more runs reach the gate (the divert has more to spend), and more can pay
+  for the capture. +6 t catches 21 of 61 (34 %).
+- **But the capture costs more as the mass grows** (5.3, 6.2, 9.0 t; 31, 35, 50 s): the heavier spacecraft reaches
+  the gate more tilted (median 10°, 14°, 17°, up to 30°) and further off the axis. The burn's time-to-go search keeps
+  the most propellant by ending anywhere in the S-08 box; DC-1's approach then settles those errors near hover.
+- **Ending the burn upright and steady (H, I, J) does not work with this burn:** the ZEM/ZEV burn rarely ends
+  within 4° of vertical; most runs miss the gate on tilt and drift, and those that reach it pay far more in the burn.
+  Even upright, the capture costs about 5.3 t: about 30 s is built into DC-1's approach (about 13 s of transit
+  from 100 m above the seat, then the alignment and the final descent).
+- **The budget:** the landing burn (median 7.6 t) and the capture (5.3 t) need about 12.9 t; the spacecraft carries
+  about 11.9 t at entry. Only more propellant moved the result. The next step is refuelling (DC-4b, DC-4c), sized from
+  these numbers; a faster capture approach designed for the spacecraft would lower the need.
+
+Tools added for the study (all off by default; the official results are unchanged): `vtvl_orbit descent
+--gate-velocity VE VN VU` (the burn's target velocity at the gate) and `--gate-tol HPOS VPOS HSPD VSPD TILT` (the end
+box, with a tilt check); the drivers' `--gate-velocity`, `--gate-above-seat`, `--extra-propellant`, `--capture-set`,
+`--gate-tol` and `--skip-sweep`, each labelled SENSITIVITY in the output. A C++ test checks a burn ending moving down.
+
+## 4. Method
 
 - **Driver `python -m vtvl.dc6d_catch --tower-exe PATH --exe PATH --sweep FILE --campaign FILE --out DIR
   [--jobs N]`:** DC-6c's chain (`dc6c_descent`, with its calibrated aim and the 45°/s bank rate), then the
@@ -91,7 +129,7 @@ cannot carry more without a tanker (DC-4b, DC-4c, built as specified but not nee
 - **Sensing seeds:** DC-1's default for the error-free entries; the run number for the dispersed ones.
 - **The capture runs 130 s,** as DC-1's scenario runs (room for cut-off and the 30 s hold of CAP-8).
 
-## 4. Verification
+## 5. Verification
 
 - **C++ (`tests/unit/test_dc6_catch.cpp`):**
   - with the mass flow off (`isp 0`, the default), the capture's end state is identical to DC-1's, bit for bit;
@@ -106,10 +144,14 @@ cannot carry more without a tanker (DC-4b, DC-4c, built as specified but not nee
 - **Linux GCC 13 (2026-12-02):**
   - pytest fast: 416 passed, 2 skipped;
   - ctest: 3/3 (the unit-test program: 329 tests, 0 failed).
+- **Windows MSVC (2026-12-02, owner's run):** the first build failed on `test_dc6_catch.cpp`: its helper struct was
+  named `Setup`, which clashes with GoogleTest's `Test::Setup` (the offline shim used on Linux has no such member);
+  the commit `78c0ca7` went through regardless. Renamed `CatchCase`; then the DC-1 and DC-6 tests passed 19 of 19
+  and pytest 47 of 47; committed as `51d701c`.
 - **Run time:** 627 entries and their captures in about 30 minutes on 2 cores.
 
-## 5. Open for the owner
+## 6. Open for the owner
 
-- The propellant budget (section 2): the decision that decides whether DC-6 closes.
+- The propellant budget (sections 2 and 3): refuelling (DC-4b, DC-4c) is next, sized from the study.
 - The time-to-go search of the landing burn (DC-6c), still a method choice of ours.
 - The tower's catch side (east) is a placeholder.

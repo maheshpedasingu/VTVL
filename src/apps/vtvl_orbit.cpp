@@ -107,6 +107,8 @@ int usage() {
                  "  vtvl_orbit descent TDB_S --state x y z vx vy vz --mass KG --site LAT_DEG LON_DEG [--fall-only]\n"
                  "                     [--segments FILE] [--gate EAST NORTH HEIGHT]   DC-6c terminal descent to the approach gate\n"
                  "                     (the gate's centre-of-mass point from the tower base, m; default 0 0 200, S-08)\n"
+                 "                     [--gate-velocity VE VN VU]   (the burn's target velocity at the gate; default 0)\n"
+                 "                     [--gate-tol HPOS VPOS HSPD VSPD TILT_DEG]   (default S-08: 5 5 2 5, tilt 180 = off)\n"
                  "  vtvl_orbit ascent (every scenario option required; see the header of vtvl_orbit.cpp)\n"
                  "                    --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC\n"
                  "                    --ship DRY PROP RESERVE ISP_SL ISP_VAC --booster-tw X --ship-tw X --gmax X\n"
@@ -1221,6 +1223,8 @@ int main(int argc, char** argv) {
             bool fall_only = false;
             std::string seg_file;
             double gate_e = 0.0, gate_n = 0.0, gate_h = 200.0;   // S-08 by default
+            vtvl::core::Vec3 gate_v{0.0, 0.0, 0.0};
+            std::array<double, 5> tol_v{5.0, 5.0, 2.0, 5.0, 180.0};   // S-08; tilt off
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--state" && k + 6 < raw.size()) {
                     st.assign(raw.begin() + static_cast<long>(k) + 1, raw.begin() + static_cast<long>(k) + 7);
@@ -1237,6 +1241,13 @@ int main(int argc, char** argv) {
                     gate_e = num(raw[k + 1].c_str());
                     gate_n = num(raw[k + 2].c_str());
                     gate_h = num(raw[k + 3].c_str());
+                    k += 3;
+                } else if (raw[k] == "--gate-tol" && k + 5 < raw.size()) {
+                    tol_v = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str()), num(raw[k + 4].c_str()),
+                             num(raw[k + 5].c_str())};
+                    k += 5;
+                } else if (raw[k] == "--gate-velocity" && k + 3 < raw.size()) {
+                    gate_v = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str())};
                     k += 3;
                 } else if (raw[k] == "--segments" && k + 1 < raw.size()) {
                     seg_file = raw[++k];
@@ -1259,8 +1270,14 @@ int main(int argc, char** argv) {
             site.gate_east = gate_e;
             site.gate_north = gate_n;
             site.gate_height = gate_h;
+            site.gate_velocity = gate_v;
             const dc::Vehicle veh;
-            const dc::Tolerance tol;
+            dc::Tolerance tol;
+            tol.horizontal_position = tol_v[0];
+            tol.vertical_position = tol_v[1];
+            tol.horizontal_speed = tol_v[2];
+            tol.vertical_speed = tol_v[3];
+            tol.max_tilt_deg = tol_v[4];
             const dc::Plan plan;
             const dc::Options opt;
             const auto r = dc::fly(veh, site, tol, plan, opt, theta0, y0, fall_only, !seg_file.empty());

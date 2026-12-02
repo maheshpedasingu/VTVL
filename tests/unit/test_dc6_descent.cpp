@@ -124,3 +124,18 @@ TEST(DC6Descent, DeterministicAndInvalidInputsRefused) {
     y[6] = 0.0;
     EXPECT_TRUE(refused([&] { (void)dc::fly({}, s, {}, {}, {}, 0.0, y); }));
 }
+
+TEST(DC6Descent, BurnCanEndMovingDownAtTheGate) {
+    // Propellant study after DC-6d: the ZEM/ZEV target velocity at the gate (here 2.5 m/s down, DC-1's own gate value).
+    const auto y0 = handover(0.0);
+    dc::Site s = site_under_fall(y0);
+    s.gate_velocity = {0.0, 0.0, -2.5};
+    const auto r = dc::fly({}, s, {}, {}, {}, 0.0, y0);
+    ASSERT_TRUE(r.outcome == dc::Outcome::GateReached);
+    // The time-to-go search keeps the most propellant inside the S-08 box, so the end velocity lies anywhere in the
+    // box, not exactly on the target: it is moving down, within 5 m/s, and nearly vertical.
+    EXPECT_TRUE(r.end.vel.z < 0.0 && r.end.vel.z >= -5.0);
+    EXPECT_TRUE(std::hypot(r.end.vel.x, r.end.vel.y) <= 2.0);
+    const auto rest = dc::fly({}, site_under_fall(y0), {}, {}, {}, 0.0, y0);
+    EXPECT_TRUE(r.propellant_left >= rest.propellant_left - 1.0);   // arriving moving costs no more than arriving at rest
+}
