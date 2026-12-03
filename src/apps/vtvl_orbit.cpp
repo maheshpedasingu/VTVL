@@ -106,6 +106,7 @@ int usage() {
                  "  vtvl_orbit guided-state TDB_S --state x y z vx vy vz --target LAT_DEG LON_DEG [--log FILE]   DC-6b\n"
                  "                     [--period S --predictor-sample S --predictor-rtol X --deadband-low DEG --bank-rate DEG_S]\n"
                  "                     (change Phase 16's settings; DC-6 uses --bank-rate 45, DC6-04-A2)\n"
+                 "                     [--beta KG_M2]   (the vehicle's ballistic coefficient, flown and predicted; DC-6e)\n"
                  "  vtvl_orbit rendezvous --target x y z vx vy vz --tanker x y z vx vy vz --mass KG\n"
                  "                     [--phasing-alt M] [--rtol X] [--min-wait S] [--pointmass]   DC-4b rendezvous\n"
                  "  vtvl_orbit refuel --receiver DRY RESERVE PROPELLANT --tli S --target KG [--capacity KG]\n"
@@ -1493,6 +1494,8 @@ int main(int argc, char** argv) {
                 } else if (raw[k] == "--bank-rate" && k + 1 < raw.size()) {
                     gp.bank_rate_deg = num(raw[++k].c_str());
                     changed = true;
+                } else if (raw[k] == "--beta" && k + 1 < raw.size()) {   // DC-6e: the vehicle's (and the guidance's) beta
+                    gp.model.ballistic_coefficient = num(raw[++k].c_str());
                 } else if (raw[k] == "--target" && k + 2 < raw.size()) {
                     lat = num(raw[k + 1].c_str());
                     lon = num(raw[k + 2].c_str());
@@ -1512,7 +1515,7 @@ int main(int argc, char** argv) {
             const State s0{{num(st[0].c_str()), num(st[1].c_str()), num(st[2].c_str())},
                            {num(st[3].c_str()), num(st[4].c_str()), num(st[5].c_str())}};
             if (!(gp.period > 0.0 && gp.predictor_sample > 0.0 && gp.predictor_rtol > 0.0 && gp.deadband_low_deg >= 0.0 &&
-                  gp.bank_rate_deg > 0.0)) {
+                  gp.bank_rate_deg > 0.0 && gp.model.ballistic_coefficient > 0.0)) {
                 throw std::invalid_argument("guided-state: invalid guidance setting");
             }
             const en::GroundTarget tg{lat * std::numbers::pi / 180.0, lon * std::numbers::pi / 180.0};
@@ -1520,8 +1523,9 @@ int main(int argc, char** argv) {
             std::printf("{\"theta0\": %.17g, \"max_g_limit\": %.17g, \"max_heat_flux_limit\": %.17g, ", theta0,
                         gp.limit_fraction * gp.limits.max_g, gp.max_heat_flux);
             std::printf("\"settings_changed\": %s, \"period\": %.17g, \"predictor_sample\": %.17g, \"predictor_rtol\": %.17g, "
-                        "\"deadband_low_deg\": %.17g, \"bank_rate_deg\": %.17g, ", changed ? "true" : "false", gp.period,
-                        gp.predictor_sample, gp.predictor_rtol, gp.deadband_low_deg, gp.bank_rate_deg);
+                        "\"deadband_low_deg\": %.17g, \"bank_rate_deg\": %.17g, \"ballistic_coefficient\": %.17g, ",
+                        changed ? "true" : "false", gp.period, gp.predictor_sample, gp.predictor_rtol, gp.deadband_low_deg,
+                        gp.bank_rate_deg, gp.model.ballistic_coefficient);
             std::printf("\"guided\": {");
             print_guided_fields(r);
             std::printf(", \"final\": {");

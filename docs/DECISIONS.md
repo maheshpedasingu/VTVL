@@ -1812,3 +1812,23 @@ first (Recommended)", then "Approve, scale β with mass (Recommended)").**
   independent reference `python/vtvl/refuel_ref.py`. Tests: `tests/unit/test_dc4_refuel.cpp`,
   `python/tests/test_dc4c.py`. Report: `docs/reports/DC4C_REFUELLING_CAMPAIGN.md`.
 - Windows MSVC run of DC-4b recorded: 335 of 335 and 3 of 3 passed (`git status` clean after extracting: already committed).
+
+**DC6-01-A1: DC-6e's entry ballistic coefficient and scope (2026-12-02; answers "65,702 kg, guidance knows
+(Recommended)" and "All three, DC-4c per longitude (Recommended)").**
+- β = 300 kg/m² × entry mass / 65,702 kg (DC-6's error-free 0° entry mass), for the vehicle and the guidance alike;
+  DC-6b to DC-6d unchanged (300).
+- DC-6e at 0°, 330° and 225°, each from its own DC-4c plan (new option `dc4c_campaign --lon`).
+
+**DC-6e result (2026-12-02).**
+- DC-4c per longitude: N = 1 at each; spacecraft launch 2027-01-24, transfer ending 19.6, 21.0 and 4.8 h before TLI;
+  149.0 t before TLI; +20 t at entry (error-free).
+- Captured end to end: 112, 124 and 133 of 200 at 0°, 330° and 225° (DC-6d: 5, 4, 11), and the error-free run at
+  each. Returns 200 of 200; at DC-1's gate 189, 188, 188.
+- The loss is now the capture (90 aborts before contact, 93 tower strikes, 13 other of 565 at the gate) and the
+  entry's along-track reach (11 to 12 runs per longitude, as DC-6b). Fewer captures than the propellant study's +20 t
+  case (30 against 46 on 0°'s runs 0 to 60): different returns, faster hand-overs at the gate; not the heavier β (33
+  with 300 kg/m², SENSITIVITY). Reported, nothing tuned; the capture's hand-over is open for the owner.
+- Code: `src/apps/vtvl_orbit.cpp` (`guided-state --beta`), `python/vtvl/dc6c_descent.py` (β by mass, off unless set),
+  `python/vtvl/dc4c_campaign.py` (`--lon`), `python/vtvl/dc6e_campaign.py`. Test: `python/tests/test_dc6e.py`.
+  Report: `docs/reports/DC6E_REFUELLED_END_TO_END.md`.
+- Windows MSVC run of DC-4c recorded: 339 of 339 and 3 of 3 passed.

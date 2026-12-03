@@ -99,3 +99,9 @@ entry misses beyond the reach; gates not reached; captures failed.
 DC-6 does not show that the belly-first entry, the flaps or the flip work. They are represented by the constant
 trim and a rate-limited turn. Attitude dynamics, flip aerodynamics, propellant settling and the structure's
 loads are outside it. Every placeholder is labelled.
+
+**Amendment DC6-01-A1 (2026-12-02, DC-6e; answers "65,702 kg, guidance knows (Recommended)" and "All three, DC-4c per
+longitude (Recommended)").** For DC-6e only: the entry's ballistic coefficient is 300 kg/m² × the run's entry mass /
+65,702 kg (DC-6's error-free 0° entry mass; UNRESOLVED), used by the vehicle and by the guidance's own model alike
+(`guided-state --beta`). DC-6e covers the 0°, 330° and 225° towers, each refuelled by its own DC-4c plan
+(`dc4c_campaign --lon`). DC6-01 above is kept as approved; DC-6b to DC-6d keep 300 kg/m².

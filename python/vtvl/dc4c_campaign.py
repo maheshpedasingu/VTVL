@@ -18,9 +18,12 @@ ANALYSIS, HYPOTHETICAL VEHICLES (E3): every value is an UNRESOLVED placeholder.
   6. The handover to DC-6e: the error-free return flown at the target mass (DC-5c's run 0 machinery) to the entry
      interface, against the same return at the unrefuelled mass.
 
-    python -m vtvl.dc4c_campaign --exe PATH --sweep FILE --out DIR
+    python -m vtvl.dc4c_campaign --exe PATH --sweep FILE --out DIR [--lon DEG]
 
-Writes DIR/dc4c_campaign.json (generated: outside the repository).
+`--lon` (DC-6e, 2026-12-02: answer "All three, DC-4c per longitude"): plan for another of DC-6a's tower longitudes
+(330 and 225 deg); the output is then dc4c_campaign_LON.json.
+
+Writes DIR/dc4c_campaign.json, or DIR/dc4c_campaign_LON.json for another longitude (generated: outside the repository).
 """
 from __future__ import annotations
 
@@ -119,12 +122,13 @@ def run_ledger(exe: Path, args: list[str]) -> dict:
         raise RuntimeError(f"refuel: {(p.stdout + p.stderr)[:300]}")
 
 
-def plan_day(exe: Path, sc_ins: dict, tk_ins: dict, row0: dict, tli_ref: dt.datetime, day: dt.date, capacity: float) -> dict:
+def plan_day(exe: Path, sc_ins: dict, tk_ins: dict, row0: dict, tli_ref: dt.datetime, day: dt.date, capacity: float,
+             lon: float = LON) -> dict:
     L = launch_near(exe, sc_ins, day, tli_ref)
     tli = L["tli"]
-    row = {"lon": LON, "chosen": {"tli_epoch": tli["epoch"].isoformat()}, "tli_state": {"r": tli["r"], "v": tli["v"]}}
+    row = {"lon": lon, "chosen": {"tli_epoch": tli["epoch"].isoformat()}, "tli_state": {"r": tli["r"], "v": tli["v"]}}
     design = sw.targeted(exe, {**row["chosen"], "day": day.isoformat(), "rev": L["k"], "launch_utc": L["launch"].isoformat(),
-                               "r": tli["r"], "v": tli["v"]}, LON)
+                               "r": tli["r"], "v": tli["v"]}, lon)
     out = {"day": day.isoformat(), "rev": L["k"], "launch_utc": L["launch"].isoformat(), "tli_epoch": tli["epoch"].isoformat(),
            "tli_shift_s": (tli["epoch"] - tli_ref).total_seconds(), "design": design, "row": row}
     if not design["ok"]:
@@ -176,10 +180,11 @@ def main(argv=None) -> int:
     ap.add_argument("--exe", type=Path, required=True)
     ap.add_argument("--sweep", type=Path, required=True, help="DC-6a sweep (dc6a_sweep.json): the TLI to keep")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--lon", type=float, default=LON, help="the tower longitude (one of DC-6a's sweep rows)")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     sweep = json.loads(a.sweep.read_text())
-    row0 = next(r for r in sweep["rows"] if r["lon"] == LON)
+    row0 = next(r for r in sweep["rows"] if r["lon"] == a.lon)
     tli_ref = dt.datetime.fromisoformat(row0["chosen"]["tli_epoch"])
     sc_ins = t5.insertion(a.exe)
     tk_ins = r4.insertion(a.exe, r4.TANKER_PAYLOAD)
@@ -187,19 +192,20 @@ def main(argv=None) -> int:
     tried = []
     chosen = None
     for n in DAYS_BEFORE:
-        d = plan_day(a.exe, sc_ins, tk_ins, row0, tli_ref, tli_ref.date() - dt.timedelta(days=n), capacity)
+        d = plan_day(a.exe, sc_ins, tk_ins, row0, tli_ref, tli_ref.date() - dt.timedelta(days=n), capacity, a.lon)
         tried.append(d)
         if d.get("feasible"):
             chosen = d
             break
-    out = {"label": LABEL, "tli_reference_utc": tli_ref.isoformat(), "spacecraft_insertion": sc_ins, "tanker_insertion": tk_ins,
+    out = {"label": LABEL, "lon": a.lon, "tli_reference_utc": tli_ref.isoformat(), "spacecraft_insertion": sc_ins, "tanker_insertion": tk_ins,
            "capacity_kg": capacity, "settings": {"rate_kg_s": RATE_KG_S, "loss": LOSS, "boiloff_per_day": BOILOFF,
                                                   "extra_at_entry_kg": EXTRA_AT_ENTRY_KG, "tanker_dry_kg": TANKER_DRY_KG},
            "tried": tried, "chosen_day": chosen["day"] if chosen else None, "tankers_needed": 1 if chosen else None}
     if chosen:
         out["handover_refuelled"] = handover(a.exe, chosen["row"], chosen["fill"]["m_before_tli_kg"])
         out["handover_unrefuelled"] = handover(a.exe, chosen["row"], sc_ins["mass_kg"])
-    (a.out / "dc4c_campaign.json").write_text(json.dumps(out, indent=1, default=str))
+    name = "dc4c_campaign.json" if a.lon == LON else f"dc4c_campaign_{a.lon:g}.json"
+    (a.out / name).write_text(json.dumps(out, indent=1, default=str))
     return 0
 
 

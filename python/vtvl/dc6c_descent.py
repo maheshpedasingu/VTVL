@@ -49,6 +49,15 @@ GATE_VELOCITY: tuple | None = None
 GATE_ABOVE_SEAT: float | None = None
 EXTRA_PROPELLANT_KG: float = 0.0
 GATE_TOL: tuple | None = None   # (horizontal position, vertical position, horizontal speed, vertical speed, tilt deg)
+# DC-6e (2026-12-02; answer "65,702 kg, guidance knows (Recommended)"): the entry's ballistic coefficient scales with
+# each run's entry mass, BETA_REF at BETA_REF_KG (DC-6's error-free 0 deg entry mass), flown and predicted alike.
+# None: Phase 16's 300 kg/m^2 for every mass (DC-6b to DC-6d).
+BETA_REF = 300.0
+BETA_REF_KG: float | None = None
+
+
+def beta_for(mass: float) -> float | None:
+    return None if BETA_REF_KG is None else BETA_REF * mass / BETA_REF_KG
 
 
 def dc1_gate() -> tuple[float, float, float]:
@@ -85,9 +94,10 @@ def offset_to_latlon(lat_deg: float, lon_deg: float, east: float, north: float) 
     return lat_deg + math.degrees(north / m), lon_deg + math.degrees(east / (n * math.cos(math.radians(lat_deg))))
 
 
-def guided(exe: Path, tdb: float, state: dict, lat: float, lon: float) -> dict:
+def guided(exe: Path, tdb: float, state: dict, lat: float, lon: float, mass: float | None = None) -> dict:
+    b = None if mass is None else beta_for(mass)
     o = _run(exe, "guided-state", repr(float(tdb)), "--state", *(repr(float(x)) for x in state["r"] + state["v"]), "--target",
-             repr(lat), repr(lon), *(GUIDANCE_SENSITIVITY or GUIDANCE_SETTINGS))
+             repr(lat), repr(lon), *(GUIDANCE_SENSITIVITY or GUIDANCE_SETTINGS), *(["--beta", repr(float(b))] if b else []))
     return o
 
 
@@ -110,14 +120,14 @@ def solve_aim(exe: Path, tdb: float, state: dict, mass: float, lon: float, bias_
     instead of converging. The change in the drift between the two flights is reported (`aim_residual_m`).
     bias_en (SENSITIVITY, --calibrate): also subtract the guidance's steady miss, measured on the longitude's
     error-free run (east, north, metres)."""
-    g0 = guided(exe, tdb, state, TOWER_LAT, lon)
+    g0 = guided(exe, tdb, state, TOWER_LAT, lon, mass)
     if not g0["guided"]["reached"]:
         return {"converged": False, "why": "25 km not reached", "iterations": 1, "aim_en_m": [0.0, 0.0], "g": g0}
     f0 = descent(exe, tdb + g0["guided"]["duration"], g0["guided"]["final"], mass, lon, True)
     d0 = np.array(f0["flip_start"]["pos"][:2]) - np.array(f0["start"]["pos"][:2])
     e_aim, n_aim = float(-d0[0] - bias_en[0]), float(-d0[1] - bias_en[1])
     lat_a, lon_a = offset_to_latlon(TOWER_LAT, lon, e_aim, n_aim)
-    g = guided(exe, tdb, state, lat_a, lon_a)
+    g = guided(exe, tdb, state, lat_a, lon_a, mass)
     gg = g["guided"]
     if not gg["reached"]:
         return {"converged": False, "why": "25 km not reached", "iterations": 2, "aim_en_m": [e_aim, n_aim], "g": g}
@@ -155,7 +165,8 @@ def fly_one(exe: Path, kind: str, lon: float, run: int, tdb: float, state: dict,
            "aim_iterations": a["iterations"], "aim_en_m": a["aim_en_m"], "reached": gg["reached"], "miss_m": gg["miss_m"],
            "downrange_miss_m": gg["downrange_miss_m"], "crossrange_miss_m": gg["crossrange_miss_m"], "peak_g": gg["peak_g"],
            "peak_heat_flux": gg["peak_heat_flux"], "g_limit": g["max_g_limit"], "heat_flux_limit": g["max_heat_flux_limit"],
-           "entry_duration": gg["duration"], "aim_residual_m": a.get("aim_residual_m"), "bias_en_m": list(bias_en)}
+           "entry_duration": gg["duration"], "aim_residual_m": a.get("aim_residual_m"), "bias_en_m": list(bias_en),
+           "ballistic_coefficient": g.get("ballistic_coefficient")}
     if "fall" in a:   # the 25 km point and the aim, tower frame: the guidance's miss as a vector
         out["guidance_end_en_m"] = a["fall"]["start"]["pos"][:2]
     if a["converged"]:
