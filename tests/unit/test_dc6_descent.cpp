@@ -227,3 +227,25 @@ TEST(DC6Descent, TimeToGoFloorLeavesTheFlightUnchangedWhenOffAndIsRefusedNegativ
         EXPECT_TRUE(tx && ty);
     }
 }
+
+TEST(DC6Descent, UprightFirstIsOffByDefaultAndStillSettles) {
+    // The settle study's `upright_first` (a sensitivity, off): the default leaves the flight unchanged; on, the settle
+    // first turns upright at minimum throttle and still ends inside its box in this synthetic case.
+    const auto y0 = handover(0.0);
+    const dc::Site s = site_under_fall(y0);
+    dc::Plan p;
+    p.settle.height = 30.0;
+    p.settle.max_tilt_deg = 2.0;
+    p.settle.tol_horizontal_position = 0.5;
+    p.settle.tol_vertical_position = 0.5;
+    p.settle.tol_horizontal_speed = 0.2;
+    p.settle.tol_vertical_speed = 0.3;
+    p.settle.tol_tilt_deg = 1.0;
+    p.settle.tgo_floor_s = 1.0;
+    EXPECT_TRUE(!p.settle.upright_first);
+    dc::Plan u = p;
+    u.settle.upright_first = true;
+    const auto r = dc::fly({}, s, {}, u, {}, 0.0, y0);
+    ASSERT_TRUE(r.outcome == dc::Outcome::GateReached);
+    EXPECT_TRUE(std::acos(std::min(1.0, r.axis_end.z)) / kDeg <= 1.0);
+}

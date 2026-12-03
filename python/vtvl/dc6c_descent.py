@@ -56,6 +56,7 @@ SETTLE: tuple | None = None
 SETTLE_TOL: tuple | None = None
 SETTLE_TGO_FLOOR_S: float = 0.0   # the settle law's least time to go (`--settle-tgo-floor`; 0 = off)
 BURN_TGO_FLOOR_S: float = 0.0     # the burn law's least time to go (`--burn-tgo-floor`; 0 = off, as DC-6c)
+SETTLE_UPRIGHT_FIRST: bool = False   # the settle first turns upright at minimum throttle (`--settle-upright-first`)
 # DC-6e (2026-12-02; answer "65,702 kg, guidance knows (Recommended)"): the entry's ballistic coefficient scales with
 # each run's entry mass, BETA_REF at BETA_REF_KG (DC-6's error-free 0 deg entry mass), flown and predicted alike.
 # None: Phase 16's 300 kg/m^2 for every mass (DC-6b to DC-6d).
@@ -123,6 +124,8 @@ def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_on
         args += ["--settle", *(repr(float(x)) for x in SETTLE)]
         if SETTLE_TOL is not None:
             args += ["--settle-tol", *(repr(float(x)) for x in SETTLE_TOL)]
+        if SETTLE_UPRIGHT_FIRST:
+            args += ["--settle-upright-first"]
         if SETTLE_TGO_FLOOR_S > 0.0:
             args += ["--settle-tgo-floor", repr(float(SETTLE_TGO_FLOOR_S))]
     return _run(exe, *args, *(["--fall-only"] if fall_only else []))

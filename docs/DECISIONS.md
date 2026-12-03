@@ -1856,3 +1856,18 @@ S4, rerun DC-6e (Recommended)").**
   `dc6e_campaign.SETTLE_TGO_FLOOR_S = 1.0`. Test: `DC6Descent.TimeToGoFloor...`; `test_dc6e.py` replays the settle with
   the floor.
 - Windows MSVC run of DC6-06-A2 recorded: 340 of 340 and 12 of 12 passed.
+
+**DC6-03-A2: DC-6e's first correction keeps DC-5c's target (2026-12-03; answers "Study the settle next, then adopt
+both (Recommended)", "Turn upright at minimum thrust first (Recommended)", then "Adopt the correction fix only
+(Recommended)").**
+- Found: all 35 DC-6e entry misses arrived 2 to 4 h late (same runs at every tower, TLI over-burn +0.06 to +0.10 %);
+  the first correction, aimed at the tower, took an expensive late branch (150 to 158 m/s).
+- Adopted: the first correction keeps DC-5c's target; the later ones aim at the tower (DC6-03-A1).
+- DC-6e rerun: captured 182, 173, 178 of 200 at 0°, 330°, 225° (was 182, 176, 172); no entry misses; settle misses
+  14, 22, 19; capture failures 3, 4, 1; the largest set of corrections 79, 62, 82 m/s.
+- Not adopted, recorded: the settle's limitation (the burn hands over tilted up to 50°; a 3-DoF thrust-direction
+  limit cannot recover the sideways throw), and the sensitivities tried on it (burn floor, burn-end tilt limits,
+  higher settle start, upright-first: 185 at 0° with more propellant and deep dips). For the 6-DoF Phase 30.
+- Code: `dc6e_campaign.SITE_FROM`; `Settle::upright_first` with `--settle-upright-first` (off). Tests in
+  `test_dc6e.py`.
+- Windows MSVC run of DC6-06-A3 recorded: 341 of 341 and 12 of 12 passed.

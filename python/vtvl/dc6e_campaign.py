@@ -3,7 +3,8 @@ of amendment DC4-06-A2; the owner's answers of 2026-12-02: "65,702 kg, guidance 
 DC-4c per longitude (Recommended)"). ANALYSIS, HYPOTHETICAL VEHICLE (E3); every value an UNRESOLVED placeholder.
 
 For each tower longitude (0, 330 and 225 deg), from DC-4c's plan for it (`dc4c_campaign --lon`):
-  1. The return: DC-6a's dispersed campaign (DC-5c's errors, corrections aimed at the site as DC6-03-A1), unchanged,
+  1. The return: DC-6a's dispersed campaign (DC-5c's errors; corrections aimed at the site as DC6-03-A1 from the
+     second correction on, the first keeping DC-5c's target, DC6-03-A2), otherwise unchanged,
      from DC-4c's TLI state at DC-4c's refuelled mass before TLI (filled to DC-6's own arrival plus 20 t at the
      entry interface, DC4-06-A3): the error-free run and 200 dispersed runs.
   2. The entry, descent and capture: DC-6c and DC-6d as official (45 deg/s bank rate, the aim uprange by the fall's drift
@@ -42,12 +43,17 @@ SETTLE_TOL = (0.5, 0.5, 0.2, 0.3, 1.0)
 # go, so its gains do not grow without bound in the last steps (which left runs at rest on the gate but tilted 1.1 to
 # 2 deg). UNRESOLVED placeholder.
 SETTLE_TGO_FLOOR_S = 1.0
+# DC6-03-A2 (2026-12-03; answer "Adopt the correction fix only (Recommended)"): the first mid-course correction (6 h
+# after the TLI) keeps DC-5c's target; the later ones aim at the tower (cross-track, DC6-03-A1). With the tower already
+# aimed at from the first correction, a band of TLI over-burns (+0.06 to +0.10 %) made the solver converge on an
+# expensive solution (150 to 158 m/s) arriving 2 to 4 hours late, beyond the entry guidance's reach.
+SITE_FROM = 1
 BETA_REF_KG = 65_701.98261997015   # DC-6's error-free 0 deg entry mass (dc6a_campaign, lon 0, run 0)
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-6e end to end at the refuelled mass (DC-4c per longitude, filled to "
          "DC-6's arrival + 20 t at entry); DC-6a's dispersed return, DC-6c/6d's entry, descent and capture unchanged except "
          "the entry's ballistic coefficient = 300 kg/m^2 x entry mass / 65,702 kg (vehicle and guidance), and the final "
          "upright settle to rest at DC-1's gate (DC6-06-A2: 30 m, thrust within 2 deg, end box 0.5 m, 0.2/0.3 m/s, 1 deg; "
-         "DC6-06-A3: its law's time to go at least 1 s); "
+         "DC6-06-A3: its law's time to go at least 1 s); the first mid-course correction on DC-5c's target (DC6-03-A2); "
          "every value UNRESOLVED")
 
 
@@ -75,7 +81,7 @@ def returns(exe: Path, dc4c: Path, out: Path, runs: int, jobs: int) -> dict:
                 r = json.loads(f.read_text())
                 r["failed"] = c.criteria(r)
                 return r
-            r = c.one_run(exe, i, nom, d5b["tli_state"], c.SEED, site, 0, True)
+            r = c.one_run(exe, i, nom, d5b["tli_state"], c.SEED, site, SITE_FROM, True)
             f.write_text(json.dumps(r))
             return r
 
@@ -89,7 +95,7 @@ def returns(exe: Path, dc4c: Path, out: Path, runs: int, jobs: int) -> dict:
                                                 "fpa_deg": r["entry_fpa_deg"], "speed": r["entry_speed"],
                                                 "mass_kg": r["mass_at_entry_kg"], "site_along_m": r.get("site_along_m"),
                                                 "site_cross_m": r.get("site_cross_m"), "failed": r["failed"]} for r in rows]}
-    return {"label": LABEL, "seed": c.SEED, "site_from": 0, "cross_only": True, "lons": results}
+    return {"label": LABEL, "seed": c.SEED, "site_from": SITE_FROM, "cross_only": True, "lons": results}
 
 
 def main(argv=None) -> int:

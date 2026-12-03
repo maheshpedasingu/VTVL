@@ -6,7 +6,39 @@ owner's answers of 2026-12-02: "65,702 kg, guidance knows (Recommended)" and "Al
 (Recommended)". True states, 3-DoF, G3 to the entry interface; the Phase 16 entry model and guidance; DC-6c's descent;
 DC-1's capture. Every value is an UNRESOLVED placeholder. Linux GCC 13, 2026-12-02; the Windows run is not yet recorded.
 
-## 0a. Update 2026-12-03 (later): the settle law's time-to-go floor (DC6-06-A3), official
+## 0b. Update 2026-12-03 (latest): the first correction on DC-5c's target (DC6-03-A2), official
+
+**Captured end to end: 182, 173 and 178 of 200 at 0°, 330° and 225° (533 of 600; with section 0a's settings: 182,
+176, 172 = 530), and the error-free run at each. No run misses the tower at entry any more (was 11, 12, 12).**
+
+| tower | return | entry misses | settle misses | burn misses the gate | at the gate | captured | capture fails | corrections (median / max) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0° | 200 | 0 | 14 | 1 | 185 | **182** | 3 | 43 / 79 m/s |
+| 330° | 200 | 0 | 22 | 1 | 177 | **173** | 4 | 27 / 62 m/s |
+| 225° | 200 | 0 | 19 | 2 | 179 | **178** | 1 | 21 / 82 m/s |
+
+- **Why the entry misses happened.** All 35 arrived 2 to 4 hours late, the tower 1,700 to 4,900 km behind the entry
+  point. They were the same runs at all three towers (8, 18, 96, 111, 120, 130, 141, 163, 189, 198 and a few more):
+  a TLI over-burn of +0.06 to +0.10 %, for which the first correction, aimed at the tower from the start, converged
+  on an expensive solution (150 to 158 m/s) that arrives late. Larger over-burns were corrected cheaply.
+- **Adopted (DC6-03-A2, answer "Adopt the correction fix only (Recommended)"):** the first correction keeps DC-5c's
+  target; the later ones aim at the tower. For run 8 the first correction then costs 6.7 m/s instead of 156 m/s. The
+  largest set of corrections drops from 181 to 79 to 82 m/s; the median rises at 0° (20 to 43 m/s).
+- **Why the catch count barely moves:** the rescued runs now reach the gate but many miss at the settle (55 of 600,
+  was 26), and the capture swing (CAP-8) fails 8 at the gate.
+- **The settle limitation (a finding, not fixed).** The landing burn hands over with the vehicle tilted up to about
+  50°. The settle limits the commanded thrust direction to 2°, but the vehicle turns at 20°/s, so for 2 to 3 s it
+  keeps thrusting along the old tilted axis: it is thrown about 8 m/s sideways and up to 86 m off the gate, and the
+  2° limit then cannot bring it back. Tried on the 14 settle misses at 0° (SENSITIVITIES): a 1 s floor on the burn's
+  law (4 fixed), 3 s (0), the burn ending within 25° or 15° of upright (0; 15° also lost 2 good runs), the settle
+  starting 60 or 100 m up (0), turning upright at minimum thrust first (5 fixed; on all 200 runs, 185 captured
+  against 182, but more propellant, a median 2.3 t, and dips of up to 110 m below the gate). None adopted. Doing this
+  properly needs the vehicle's attitude and thrust controlled together: the 6-DoF return and landing (Phase 30).
+- **Code:** `dc6e_campaign.SITE_FROM = 1`; `Settle::upright_first` (`descent --settle-upright-first`, the drivers'
+  `SETTLE_UPRIGHT_FIRST`), off. **Tests:** `test_first_correction_keeps_dc5c_target`; the full-validation
+  `test_late_branch_of_the_first_correction` re-measures run 8's two solutions (needs DC-4c's plan; skipped without it).
+
+## 0a. Update 2026-12-03 (later): the settle law's time-to-go floor (DC6-06-A3) (superseded by 0b)
 
 **Captured end to end: 182, 176 and 172 of 200 at 0°, 330° and 225°** (with the settle of section 0 alone: 181, 156,
 152), and the error-free run at each. Settle misses fall from 8, 31, 35 to 3, 11, 12.

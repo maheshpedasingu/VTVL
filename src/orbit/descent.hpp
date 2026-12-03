@@ -90,6 +90,7 @@ struct Settle {
     double tgo_max{60.0};
     double tgo_step{0.5};
     double tgo_floor_s{0.0};           // the settle law's least time to go (0: off; the settle-miss study of 2026-12-03)
+    bool upright_first{false};         // turn upright at minimum throttle before the settle law (the settle study, 2026-12-03)
     [[nodiscard]] bool on() const { return height > 0.0; }
 };
 

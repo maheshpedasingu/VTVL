@@ -187,7 +187,7 @@ struct BurnRun {
 // segment), the commanded acceleration's horizontal part is limited to tan(tilt_cap) times its vertical part, so the
 // thrust stays within tilt_cap of the tower's vertical; checked at the end against `tol`.
 BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool keep, const Tolerance& tol, double tilt_cap = 0.0,
-                 Phase phase = Phase::Burn, double tgo_floor = 0.0) {
+                 Phase phase = Phase::Burn, double tgo_floor = 0.0, bool upright_first = false) {
     BurnRun br;
     const double dry = c.v.dry;
     const std::vector<std::function<double(const Y&)>> ev{[dry](const Y& y) { return y[6] - dry; },
@@ -224,7 +224,15 @@ BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool 
         Cmd cmd;
         cmd.belly = false;
         cmd.engines = true;
-        if (norm(acmd) > 1e-9) {
+        const Vec3 up_eci = eci_dir(c, c.tu, t);
+        if (upright_first && angle(b, up_eci) > tilt_cap + 1e-9) {
+            // the settle's first part (upright_first): while the vehicle points more than tilt_cap from the vertical,
+            // it only turns upright, the engines at minimum throttle (accel 0 clamps to throttle_min)
+            const Vec3 nb = turn(b, up_eci, max_turn);
+            br.max_turn = std::max(br.max_turn, angle(b, nb));
+            b = nb;
+            cmd.accel = 0.0;
+        } else if (norm(acmd) > 1e-9) {
             const Vec3 want = eci_dir(c, normalized(c.te * acmd.x + c.tn * acmd.y + c.tu * acmd.z), t);
             const Vec3 nb = turn(b, want, max_turn);
             br.max_turn = std::max(br.max_turn, angle(b, nb));
@@ -458,7 +466,7 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
             const int ns = static_cast<int>(std::floor((p.settle.tgo_max - p.settle.tgo_min) / p.settle.tgo_step + 1e-9)) + 1;
             for (int k = 0; k < ns; ++k) {
                 const double sg = p.settle.tgo_min + k * p.settle.tgo_step;
-                const BurnRun sr = fly_burn(c, t, y, b, sg, false, stol, cap, Phase::Settle, p.settle.tgo_floor_s);
+                const BurnRun sr = fly_burn(c, t, y, b, sg, false, stol, cap, Phase::Settle, p.settle.tgo_floor_s, p.settle.upright_first);
                 if (sr.feasible) {
                     ++r.settle_feasible;
                     if (sr.y_end[6] > sbest_m) {
@@ -480,7 +488,7 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
             }
             const double sg = r.settle_feasible > 0 ? sbest : (sany ? sclose : slate);
             const double m_settle = y[6];
-            BurnRun sr = fly_burn(c, t, y, b, sg, keep_segments, stol, cap, Phase::Settle, p.settle.tgo_floor_s);
+            BurnRun sr = fly_burn(c, t, y, b, sg, keep_segments, stol, cap, Phase::Settle, p.settle.tgo_floor_s, p.settle.upright_first);
             r.settle_tgo = sg;
             r.max_turn_deg_per_step = std::max(r.max_turn_deg_per_step, sr.max_turn / kDeg);
             r.settle_propellant = m_settle - sr.y_end[6];

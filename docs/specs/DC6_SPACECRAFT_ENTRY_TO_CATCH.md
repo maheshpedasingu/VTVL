@@ -122,3 +122,11 @@ UNRESOLVED placeholder). The reason: without it, millimetre residuals in the las
 commands, and runs ended at rest on the gate but tilted 1.1° to 2°, outside the 1° box. The same floor on the landing
 burn, a wider settle thrust limit (4°) and a tighter burn end speed (1 m/s) were tested and not adopted. DC6-06-A2 is
 otherwise kept as approved.
+
+**Amendment DC6-03-A2 (2026-12-03, the entry-miss study; answer "Adopt the correction fix only (Recommended)").** In
+DC-6e the first mid-course correction (6 h after the TLI) keeps DC-5c's target; the corrections after it aim at the
+tower as DC6-03-A1 (cross-track, entry angle, the nominal perilune). The reason: every DC-6e entry miss (35 of 600)
+arrived 2 to 4 hours late, the tower 1,700 to 4,900 km behind the entry point. They were the same runs at all three
+towers: a TLI over-burn of +0.06 to +0.10 %, for which the first correction, aimed at the tower, converged on an
+expensive solution (150 to 158 m/s) with a late arrival. Aimed at DC-5c's target, the same correction costs a few m/s
+(6.7 m/s for run 8) and arrives on time. DC6-03-A1 is otherwise kept as approved; DC-6a's own campaign is unchanged.

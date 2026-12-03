@@ -122,6 +122,7 @@ int usage() {
                  "                     the burn aims HEIGHT_M above the gate, then a settle to rest with the thrust within TILT_DEG\n"
                  "                     of vertical, ending inside --settle-tol, default 1 1 0.5 1 5; off by default)\n"
                  "                     [--settle-tgo-floor S] [--burn-tgo-floor S]   (the laws' least time to go; 0 = off)\n"
+                 "                     [--settle-upright-first]   (the settle first turns upright at minimum throttle)\n"
                  "  vtvl_orbit ascent (every scenario option required; see the header of vtvl_orbit.cpp)\n"
                  "                    --payload KG --booster DRY PROP RESERVE ISP_SL ISP_VAC\n"
                  "                    --ship DRY PROP RESERVE ISP_SL ISP_VAC --booster-tw X --ship-tw X --gmax X\n"
@@ -1376,6 +1377,7 @@ int main(int argc, char** argv) {
             std::array<double, 5> tol_v{5.0, 5.0, 2.0, 5.0, 180.0};   // S-08; tilt off
             double settle_h = 0.0, settle_tilt = 5.0, settle_up = 0.0;   // the hand-over study after DC-6e: off by default
             double burn_floor = 0.0;                                    // the burn law's least time to go (0: off)
+            bool settle_upfirst = false;                                // turn upright at minimum throttle first
             std::array<double, 5> settle_tol{1.0, 1.0, 0.5, 1.0, 5.0};
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--state" && k + 6 < raw.size()) {
@@ -1405,6 +1407,8 @@ int main(int argc, char** argv) {
                     settle_h = num(raw[k + 1].c_str());
                     settle_tilt = num(raw[k + 2].c_str());
                     k += 2;
+                } else if (raw[k] == "--settle-upright-first") {
+                    settle_upfirst = true;
                 } else if (raw[k] == "--burn-tgo-floor" && k + 1 < raw.size()) {
                     burn_floor = num(raw[++k].c_str());
                 } else if (raw[k] == "--settle-tgo-floor" && k + 1 < raw.size()) {
@@ -1452,6 +1456,7 @@ int main(int argc, char** argv) {
             plan.settle.tol_tilt_deg = settle_tol[4];
             plan.settle.tgo_floor_s = settle_up;
             plan.burn_tgo_floor_s = burn_floor;
+            plan.settle.upright_first = settle_upfirst;
             const dc::Options opt;
             const auto r = dc::fly(veh, site, tol, plan, opt, theta0, y0, fall_only, !seg_file.empty());
             const auto pt = [](const char* name, const dc::Point& q) {
@@ -1469,8 +1474,8 @@ int main(int argc, char** argv) {
             std::printf(", ");
             pt("burn_end", r.burn_end);
             std::printf(", \"settle_height\": %.17g, \"settle_max_tilt_deg\": %.17g, \"settle_tgo\": %.17g, \"settle_propellant\": %.17g, "
-                        "\"settle_feasible\": %d, \"settle_tgo_floor_s\": %.17g, \"burn_tgo_floor_s\": %.17g", settle_h, settle_tilt, r.settle_tgo, r.settle_propellant,
-                        r.settle_feasible, settle_up, burn_floor);
+                        "\"settle_feasible\": %d, \"settle_tgo_floor_s\": %.17g, \"burn_tgo_floor_s\": %.17g, \"settle_upright_first\": %s", settle_h, settle_tilt, r.settle_tgo, r.settle_propellant,
+                        r.settle_feasible, settle_up, burn_floor, settle_upfirst ? "true" : "false");
             std::printf(", \"fall_time\": %.17g, \"flip_time\": %.17g, \"max_turn_deg_per_step\": %.17g, \"flip_propellant\": %.17g, "
                         "\"burn_tgo\": %.17g, \"burn_propellant\": %.17g, \"burn_ideal_dv\": %.17g, \"tgo_feasible\": %d, "
                         "\"mass_start\": %.17g, \"mass_end\": %.17g, \"propellant_left\": %.17g, \"dry\": %.17g, \"steps\": %ld, \"gate\": [",
