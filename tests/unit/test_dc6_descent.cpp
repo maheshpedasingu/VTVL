@@ -181,3 +181,49 @@ TEST(DC6Descent, SettleEndsUprightAndAtRestAtTheGate) {
     }
     EXPECT_TRUE(threw);
 }
+
+TEST(DC6Descent, TimeToGoFloorLeavesTheFlightUnchangedWhenOffAndIsRefusedNegative) {
+    // DC6-06-A3: the settle law's least time to go (1 s in DC-6e). With the floor at 0 the flight is DC6-06-A2's exactly;
+    // with 1 s it still ends upright at rest at the gate; a negative floor is refused. The burn's floor (a sensitivity
+    // of the same study, off) behaves the same way.
+    const auto y0 = handover(0.0);
+    const dc::Site s = site_under_fall(y0);
+    dc::Plan p;
+    p.settle.height = 30.0;
+    p.settle.max_tilt_deg = 2.0;
+    p.settle.tol_horizontal_position = 0.5;
+    p.settle.tol_vertical_position = 0.5;
+    p.settle.tol_horizontal_speed = 0.2;
+    p.settle.tol_vertical_speed = 0.3;
+    p.settle.tol_tilt_deg = 1.0;
+    const auto a = dc::fly({}, s, {}, p, {}, 0.0, y0);
+    dc::Plan q = p;
+    q.settle.tgo_floor_s = 0.0;
+    q.burn_tgo_floor_s = 0.0;
+    const auto b = dc::fly({}, s, {}, q, {}, 0.0, y0);
+    EXPECT_TRUE(a.end.t == b.end.t && a.propellant_left == b.propellant_left);   // 0 = off: identical
+    dc::Plan f = p;
+    f.settle.tgo_floor_s = 1.0;
+    const auto r = dc::fly({}, s, {}, f, {}, 0.0, y0);
+    ASSERT_TRUE(r.outcome == dc::Outcome::GateReached);
+    EXPECT_TRUE(std::acos(std::min(1.0, r.axis_end.z)) / kDeg <= 1.0);
+    EXPECT_TRUE(std::hypot(r.end.vel.x, r.end.vel.y) <= 0.2 && std::abs(r.end.vel.z) <= 0.3);
+    for (auto bad : {-1.0}) {
+        dc::Plan x = f;
+        x.settle.tgo_floor_s = bad;
+        dc::Plan y = f;
+        y.burn_tgo_floor_s = bad;
+        bool tx = false, ty = false;
+        try {
+            (void)dc::fly({}, s, {}, x, {}, 0.0, y0);
+        } catch (const std::invalid_argument&) {
+            tx = true;
+        }
+        try {
+            (void)dc::fly({}, s, {}, y, {}, 0.0, y0);
+        } catch (const std::invalid_argument&) {
+            ty = true;
+        }
+        EXPECT_TRUE(tx && ty);
+    }
+}

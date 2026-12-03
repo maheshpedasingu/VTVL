@@ -47,7 +47,8 @@ def test_beta_scales_with_mass_only_when_set():
 
 
 def test_settle_segment_replays_and_ends_upright_at_rest(tmp_path):
-    """DC6-06-A2: with `--settle 30 2 --settle-tol 0.5 0.5 0.2 0.3 1` the C++ descent ends at rest at the gate, upright
+    """DC6-06-A2/A3: with `--settle 30 2 --settle-tol 0.5 0.5 0.2 0.3 1 --settle-tgo-floor 1` (DC-6e's settings) the C++
+    descent ends at rest at the gate, upright
     within 1 deg, and its segments (fall, flip, burn, settle) re-flown by the independent Python reference end at the
     same state."""
     import numpy as np
@@ -61,7 +62,9 @@ def test_settle_segment_replays_and_ends_upright_at_rest(tmp_path):
     f = _cpp(exe, y0, 28.5, 0.0, "--fall-only")
     lat, lon = d.offset_to_latlon(28.5, 0.0, *f["flip_start"]["pos"][:2])
     seg = tmp_path / "seg.csv"
-    o = _cpp(exe, y0, lat, lon, "--segments", str(seg), "--settle", *map(str, e6.SETTLE), "--settle-tol", *map(str, e6.SETTLE_TOL))
+    o = _cpp(exe, y0, lat, lon, "--segments", str(seg), "--settle", *map(str, e6.SETTLE), "--settle-tol", *map(str, e6.SETTLE_TOL),
+             "--settle-tgo-floor", str(e6.SETTLE_TGO_FLOOR_S))
+    assert o["settle_tgo_floor_s"] == e6.SETTLE_TGO_FLOOR_S == 1.0 and o["burn_tgo_floor_s"] == 0.0
     assert o["outcome"] == "gate_reached" and all(g["pass"] for g in o["gate"])
     assert o["settle_feasible"] > 0 and o["settle_propellant"] > 0.0
     assert abs(o["burn_end"]["pos"][2] - (200.0 + 30.0)) <= 5.0 and abs(o["end"]["pos"][2] - 200.0) <= 0.5
@@ -75,4 +78,4 @@ def test_settle_segment_replays_and_ends_upright_at_rest(tmp_path):
     assert np.linalg.norm(y[:3] - ye[:3]) < 0.05 and np.linalg.norm(y[3:6] - ye[3:6]) < 1e-3
     assert y[6] == pytest.approx(ye[6], abs=0.01)
     # off by default: the official DC-6c/6d drivers do not settle
-    assert d.SETTLE is None and d.SETTLE_TOL is None
+    assert d.SETTLE is None and d.SETTLE_TOL is None and d.SETTLE_TGO_FLOOR_S == 0.0 and d.BURN_TGO_FLOOR_S == 0.0

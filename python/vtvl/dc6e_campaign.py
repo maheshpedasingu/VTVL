@@ -38,11 +38,16 @@ LONS = (0.0, 330.0, 225.0)
 # within 0.5 m (horizontal and vertical), 0.2 m/s across, 0.3 m/s vertical and 1 deg of tilt. UNRESOLVED placeholders.
 SETTLE = (30.0, 2.0)
 SETTLE_TOL = (0.5, 0.5, 0.2, 0.3, 1.0)
+# DC6-06-A3 (2026-12-03; answer "Adopt F1, rerun DC-6e (Recommended)"): the settle law uses at least 1 s as its time to
+# go, so its gains do not grow without bound in the last steps (which left runs at rest on the gate but tilted 1.1 to
+# 2 deg). UNRESOLVED placeholder.
+SETTLE_TGO_FLOOR_S = 1.0
 BETA_REF_KG = 65_701.98261997015   # DC-6's error-free 0 deg entry mass (dc6a_campaign, lon 0, run 0)
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-6e end to end at the refuelled mass (DC-4c per longitude, filled to "
          "DC-6's arrival + 20 t at entry); DC-6a's dispersed return, DC-6c/6d's entry, descent and capture unchanged except "
          "the entry's ballistic coefficient = 300 kg/m^2 x entry mass / 65,702 kg (vehicle and guidance), and the final "
-         "upright settle to rest at DC-1's gate (DC6-06-A2: 30 m, thrust within 2 deg, end box 0.5 m, 0.2/0.3 m/s, 1 deg); "
+         "upright settle to rest at DC-1's gate (DC6-06-A2: 30 m, thrust within 2 deg, end box 0.5 m, 0.2/0.3 m/s, 1 deg; "
+         "DC6-06-A3: its law's time to go at least 1 s); "
          "every value UNRESOLVED")
 
 
@@ -103,7 +108,7 @@ def main(argv=None) -> int:
         rf.write_text(json.dumps(returns(a.exe, a.dc4c, a.out, a.runs, a.jobs), indent=1))
     ret = json.loads(rf.read_text())
     d6.BETA_REF_KG = BETA_REF_KG
-    d6.SETTLE, d6.SETTLE_TOL = SETTLE, SETTLE_TOL
+    d6.SETTLE, d6.SETTLE_TOL, d6.SETTLE_TGO_FLOOR_S = SETTLE, SETTLE_TOL, SETTLE_TGO_FLOOR_S
     k6.main(["--tower-exe", str(a.tower_exe), "--exe", str(a.exe), "--sweep", str(a.sweep), "--campaign", str(rf),
              "--out", str(a.out), "--jobs", str(a.jobs), "--skip-sweep"])
     caught = json.loads((a.out / "dc6d_catch.json").read_text())
@@ -123,6 +128,7 @@ def main(argv=None) -> int:
                      "ballistic_coefficient": {"min": float(np.min(betas)), "max": float(np.max(betas))} if betas else None,
                      "settle": settle[lon]}
     (a.out / "dc6e_campaign.json").write_text(json.dumps({"label": LABEL, "beta_ref_kg": BETA_REF_KG, "settle": SETTLE, "settle_tol": SETTLE_TOL,
+                                                          "settle_tgo_floor_s": SETTLE_TGO_FLOOR_S,
                                                           "summary": summ},
                                                          indent=1))
     return 0

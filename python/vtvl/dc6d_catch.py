@@ -123,6 +123,8 @@ def main(argv=None) -> int:
                          "thrust within TILT_DEG of vertical")
     ap.add_argument("--settle-tol", type=float, nargs=5, default=None,
                     help="SENSITIVITY: the settle's end box (horizontal, vertical position; horizontal, vertical speed; tilt deg)")
+    ap.add_argument("--settle-tgo-floor", type=float, default=0.0, help="SENSITIVITY: the settle law's least time to go (s)")
+    ap.add_argument("--burn-tgo-floor", type=float, default=0.0, help="SENSITIVITY: the burn law's least time to go (s)")
     a, rest = ap.parse_known_args(argv)
     tower_exe = a.tower_exe
     sens = []
@@ -142,6 +144,12 @@ def main(argv=None) -> int:
         d6.SETTLE = tuple(a.settle)
         d6.SETTLE_TOL = tuple(a.settle_tol) if a.settle_tol is not None else None
         sens.append(f"settle segment {a.settle[0]:g} m, {a.settle[1]:g} deg" + (f", end box {a.settle_tol}" if a.settle_tol else ""))
+    if a.settle_tgo_floor > 0.0:
+        d6.SETTLE_TGO_FLOOR_S = a.settle_tgo_floor
+        sens.append(f"settle law time-to-go floor {a.settle_tgo_floor:g} s")
+    if a.burn_tgo_floor > 0.0:
+        d6.BURN_TGO_FLOOR_S = a.burn_tgo_floor
+        sens.append(f"burn law time-to-go floor {a.burn_tgo_floor:g} s")
     for kv in a.capture_set:
         k, v = kv.split("=")
         CAPTURE_APPROACH[k] = float(v)

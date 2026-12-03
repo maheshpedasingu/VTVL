@@ -115,3 +115,10 @@ horizontal and vertical, 0.2 m/s across, 0.3 m/s vertical and 1° of tilt. A run
 has not reached the gate. All values UNRESOLVED placeholders. The reason: the capture succeeds far more often from an
 upright hand-over at rest (the study's ideal: 55 of 58 runs, against 30 with the burn's tilted end), and the burn law
 alone cannot end upright. DC-6c and DC-6d's official results (without the settle) are kept as reported.
+
+**Amendment DC6-06-A3 (2026-12-03, the settle-miss study; answer "Adopt F1, rerun DC-6e (Recommended)").** The
+settle's ZEM/ZEV law uses at least 1 s as its time to go (its gains 6/tgo² and 2/tgo stop growing in the last steps;
+UNRESOLVED placeholder). The reason: without it, millimetre residuals in the last 0.1 s step became large sideways
+commands, and runs ended at rest on the gate but tilted 1.1° to 2°, outside the 1° box. The same floor on the landing
+burn, a wider settle thrust limit (4°) and a tighter burn end speed (1 m/s) were tested and not adopted. DC6-06-A2 is
+otherwise kept as approved.

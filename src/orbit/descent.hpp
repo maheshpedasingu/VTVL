@@ -89,6 +89,7 @@ struct Settle {
     double tgo_min{2.0};
     double tgo_max{60.0};
     double tgo_step{0.5};
+    double tgo_floor_s{0.0};           // the settle law's least time to go (0: off; the settle-miss study of 2026-12-03)
     [[nodiscard]] bool on() const { return height > 0.0; }
 };
 
@@ -100,6 +101,7 @@ struct Plan {
     double tgo_min{1.0};
     double tgo_max{120.0};
     double tgo_step{0.5};
+    double burn_tgo_floor_s{0.0};      // the burn law's least time to go (0: off, as DC-6c; the settle-miss study, 2026-12-03)
     Settle settle;                     // off by default
     void validate() const;
 };

@@ -6,9 +6,46 @@ owner's answers of 2026-12-02: "65,702 kg, guidance knows (Recommended)" and "Al
 (Recommended)". True states, 3-DoF, G3 to the entry interface; the Phase 16 entry model and guidance; DC-6c's descent;
 DC-1's capture. Every value is an UNRESOLVED placeholder. Linux GCC 13, 2026-12-02; the Windows run is not yet recorded.
 
+## 0a. Update 2026-12-03 (later): the settle law's time-to-go floor (DC6-06-A3), official
+
+**Captured end to end: 182, 176 and 172 of 200 at 0°, 330° and 225°** (with the settle of section 0 alone: 181, 156,
+152), and the error-free run at each. Settle misses fall from 8, 31, 35 to 3, 11, 12.
+
+| tower | entry misses the tower | settle misses its box | at the gate | captured | capture fails at the gate | settle propellant (median) | left after the catch (median) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0° | 11 | 3 | 186 | **182** | 4 (swing does not decay) | 1.71 t | 15.5 t |
+| 330° | 12 | 11 | 177 | **176** | 1 (swing) | 1.73 t | 14.8 t |
+| 225° | 12 | 12 | 176 | **172** | 4 (3 swing, 1 flame-out) | 1.72 t | 15.0 t |
+
+- **What was wrong:** the settle's ZEM/ZEV command has gains 6/tgo² and 2/tgo, and nothing stopped tgo from shrinking to
+  the last 0.1 s step. Millimetre residuals there became large sideways commands, so runs ended at rest on the gate
+  but tilted 1.1° to 2°, outside the 1° box. No settle time could then finish inside it, and the search fell back to
+  its longest (60 s, about 11.7 t of hover).
+- **Adopted (DC6-06-A3, answer "Adopt F1, rerun DC-6e (Recommended)"):** the law uses at least 1 s as its time to go
+  (UNRESOLVED placeholder; `--settle-tgo-floor 1`).
+- **New at the gate:** 9 capture failures (8 "CAP-8: the swing does not decay", 1 flame-out) among runs that now reach
+  the gate and were settle misses before.
+- **What remains:** 26 settle misses, from burns that end about 2 m/s sideways, which a 2° settle cannot stop in time;
+  and the entry's 11 to 12 along-track misses per tower.
+
+### The study (SENSITIVITIES, runs 0 to 60)
+
+| variant | 330°: captured / settle misses | 225°: captured / settle misses |
+| --- | --- | --- |
+| DC6-06-A2 as adopted | 47 / 9 | 49 / 10 |
+| **F1: settle law time-to-go floor 1 s (adopted)** | 51 / 5 | 54 / 5 |
+| F2: F1 + the same floor on the landing burn | 51 / 3, 2 capture failures | |
+| F3: burn floor alone, no settle (burn end tilt still 21.9° median) | 38 (no settle) | |
+| F4: F1 + settle thrust within 4° | 52 / 1, 3 capture failures (flame-outs) | 54 / 1, 4 capture failures (flame-outs) |
+| F5: F1 + the burn ends at most 1 m/s sideways | 50 / 6, about 2 t more propellant | |
+| each run's settle miss handed to the capture as it ended (all 74) | 38 of 74 captured | |
+
+The landing burn's own 20° to 30° end tilt comes from the braking itself, not from its law's gains (F3). The options
+`--burn-tgo-floor` and the settle's wider thrust limit stay in the code, off.
+
 ## 0. Update 2026-12-03: the final upright settle (DC6-06-A2), official
 
-**With the settle, the spacecraft is caught end to end in 181, 156 and 152 of 200 dispersed runs at 0°, 330° and
+**(Superseded by section 0a.) With the settle, the spacecraft is caught end to end in 181, 156 and 152 of 200 dispersed runs at 0°, 330° and
 225°, and in the error-free run at each. Every run that reaches DC-1's gate is caught except 2 (one tower strike each
 at 330° and 225°).** Sections 1 to 7 below are the first DC-6e result (2026-12-02, without the settle: 112, 124, 133).
 

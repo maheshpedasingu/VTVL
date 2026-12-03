@@ -1843,3 +1843,16 @@ S4, rerun DC-6e (Recommended)").**
 - DC-6e rerun: captured end to end 181, 156, 152 of 200 at 0°, 330°, 225° (was 112, 124, 133); of the runs at the
   gate, all but 2 caught. New loss: 74 runs whose settle ends just outside its box (tilt up to 2.15°, 0.32 m/s).
 - Windows MSVC run of DC-6e recorded: 339 of 339 and 10 of 10 passed; committed as 4acbad6.
+
+**DC6-06-A3: the settle law's time-to-go floor (2026-12-03; answer "Adopt F1, rerun DC-6e (Recommended)").**
+- Found: the settle misses ended at rest on the gate but tilted 1.1° to 2°; the ZEM/ZEV gains (6/tgo², 2/tgo) grew
+  without bound in the last 0.1 s step. Adopted: the settle law's time to go is at least 1 s (UNRESOLVED).
+- Not adopted (study, runs 0 to 60): the same floor on the landing burn, a 4° settle (flame-outs), a 1 m/s burn end
+  speed, handing settle misses to the capture as they ended (38 of 74 caught).
+- DC-6e rerun: captured end to end 182, 176, 172 of 200 at 0°, 330°, 225° (was 181, 156, 152); settle misses 3, 11, 12
+  (was 8, 31, 35); 9 new capture failures at the gate (8 swing does not decay, 1 flame-out).
+- Code: `Settle::tgo_floor_s`, `Plan::burn_tgo_floor_s` (off), `descent --settle-tgo-floor S --burn-tgo-floor S`, the
+  drivers' `SETTLE_TGO_FLOOR_S` / `BURN_TGO_FLOOR_S` and `dc6d_catch --settle-tgo-floor --burn-tgo-floor`;
+  `dc6e_campaign.SETTLE_TGO_FLOOR_S = 1.0`. Test: `DC6Descent.TimeToGoFloor...`; `test_dc6e.py` replays the settle with
+  the floor.
+- Windows MSVC run of DC6-06-A2 recorded: 340 of 340 and 12 of 12 passed.
