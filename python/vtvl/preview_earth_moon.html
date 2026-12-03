@@ -474,7 +474,7 @@ function drawBackground(rot, moonC) {
   gl.uniform2f(u.uRes, bg.width, bg.height); gl.uniform1f(u.uF, F * DPR);
   gl.uniform3fv(u.uRight, B.right); gl.uniform3fv(u.uUp, B.up); gl.uniform3fv(u.uFwd, B.fwd); gl.uniform3fv(u.uSun, SUN);
   gl.uniform3fv(u.uLocalUp, unit(B.pos)); gl.uniform3fv(u.uEoc, oc); gl.uniform1f(u.uEc, c); gl.uniform1f(u.uRot, rot);
-  gl.uniform1f(u.uAlt, key === "launch" ? geoAlt(B.pos) : 1e6);
+  gl.uniform1f(u.uAlt, key === "launch" || key === "catch" ? geoAlt(B.pos) : 1e6);
   if (moonC) { const mo = sub(B.pos, moonC); gl.uniform1i(u.uMoonOn, 1); gl.uniform3fv(u.uMoc, mo); gl.uniform1f(u.uMc, dot3(mo, mo) - RM * RM); gl.uniform1f(u.uMR, RM);
     const e1 = unit(mul(moonC, -1)), nn = unit(sub([0, 0, 1], mul(e1, e1[2]))), e2 = cross(nn, e1);
     gl.uniform3fv(u.uMoonE1, e1); gl.uniform3fv(u.uMoonE2, e2); gl.uniform3fv(u.uMoonN, nn); }
@@ -627,24 +627,48 @@ void main(){
   c += vM.y * uGlow * vec3(1.0, 0.55, 0.22) * 2.2;
   o = vec4(c, 1.0);
 }`;
+// ILLUSTRATIVE engine flames (not computed), drawn after the Starship launch look the owner pointed to: at sea level a
+// long column about the vehicle's width with a white-hot core, yellow-orange body and a salmon-pink tail, faint shock
+// bands; in thin air a bright engine disc and a wide translucent pink-violet plume. Three passes per plume (uLayer):
+// 0 the sheath, 1 the hot core, 2 the engine disc. uVac 0 at sea level, 1 above about 60 km.
 const PL_VS = `#version 300 es
 in vec3 aP; in vec3 aN; in vec3 aC; in vec2 aM;
-uniform mat3 uModel; uniform vec3 uOff; uniform mat3 uView; uniform mat4 uProj; uniform float uLen, uR0, uR1;
+uniform mat3 uModel; uniform vec3 uOff; uniform mat3 uView; uniform mat4 uProj; uniform float uLen, uR0, uR1, uVac, uLayer;
 out float vF; out vec3 vN; out vec3 vW;
-void main(){ float f = -aP.y; vF = f; float r = mix(uR0, uR1, f);
-  vec3 p = vec3(aP.x / max(length(aP.xz), 1e-4) * r * length(aP.xz), -f * uLen, aP.z / max(length(aP.xz), 1e-4) * r * length(aP.xz));
+void main(){ float f = -aP.y; vF = f;
+  float k = uR1 / max(uR0, 1e-3), pw = mix(1.0, 4.0, uVac);
+  float r = uR0 * (1.0 + (k - 1.0) * (1.0 - pow(1.0 - f, pw)));       // sea level: a near-straight column; vacuum: a quick bloom
+  float rr = length(aP.xz), sx = aP.x / max(rr, 1e-4), sz = aP.z / max(rr, 1e-4);
+  vec3 p = vec3(sx * r, -f * uLen, sz * r);                            // the radius from r alone (not the mesh's own taper)
   vec3 w = uModel * p + uOff; vW = w; vN = uModel * vec3(aN.x, aN.y * uR1 / max(uLen, 1.0), aN.z);
   gl_Position = uProj * vec4(uView * w, 1.0); }`;
 const PL_FS = `#version 300 es
 precision highp float;
-in float vF; in vec3 vN; in vec3 vW; uniform float uThr, uTime; out vec4 o;
+in float vF; in vec3 vN; in vec3 vW; uniform float uThr, uTime, uVac, uLayer; out vec4 o;
 void main(){
-  vec3 N = normalize(vN), V = normalize(-vW); float edge = pow(abs(dot(N, V)), 1.6);
-  float flick = 0.85 + 0.15 * sin(uTime * 53.0 + vF * 30.0) * sin(uTime * 31.0 - vF * 17.0);
-  float a = pow(1.0 - vF, 1.35) * edge * flick * (0.5 + 0.5 * uThr);
-  vec3 c = mix(vec3(1.0, 0.97, 0.88), vec3(1.0, 0.62, 0.22), smoothstep(0.0, 0.35, vF));
-  c = mix(c, vec3(0.9, 0.3, 0.12), smoothstep(0.35, 1.0, vF));
-  o = vec4(c * a * 1.25, 0.0);
+  vec3 N = normalize(vN), V = normalize(-vW); float ndv = abs(dot(N, V));
+  float flick = 0.9 + 0.1 * sin(uTime * 47.0 + vF * 23.0) * sin(uTime * 29.0 - vF * 13.0);
+  float sea = 1.0 - uVac, f = vF;
+  vec3 c; float a;
+  if (uLayer > 1.5) {                       // the engine disc: the nozzles' white glow
+    c = vec3(1.0, 0.98, 0.95) * 2.6; a = pow(ndv, 0.5) * (0.6 + 0.4 * uThr);
+  } else if (uLayer > 0.5) {                // the hot core
+    c = mix(vec3(1.0, 0.97, 0.88), vec3(1.0, 0.72, 0.35), smoothstep(0.1, 0.9, f)) * mix(1.05, 0.8, uVac);
+    a = pow(1.0 - f, 1.2) * smoothstep(0.0, 0.55, ndv) * (0.55 + 0.45 * uThr);
+    a *= 1.0 + 0.35 * sea * smoothstep(0.0, 0.08, f) * (0.5 + 0.5 * sin(f * 38.0)) * (1.0 - f);   // faint shock bands
+  } else {                                  // the sheath
+    vec3 seaC = mix(vec3(1.0, 0.93, 0.75), vec3(1.0, 0.6, 0.25), smoothstep(0.02, 0.3, f));
+    seaC = mix(seaC, vec3(1.0, 0.55, 0.5), smoothstep(0.35, 1.0, f));                              // salmon-pink tail
+    vec3 vacC = mix(vec3(1.0, 0.75, 0.55), vec3(0.8, 0.42, 0.78), smoothstep(0.0, 0.45, f));       // pink-violet bloom
+    vacC = mix(vacC, vec3(0.45, 0.3, 0.75), smoothstep(0.6, 1.0, f));
+    c = mix(seaC, vacC, uVac);
+    c = mix(mix(vec3(1.0, 0.45, 0.15), vec3(0.75, 0.3, 0.7), uVac), c, smoothstep(0.15, 0.85, ndv));   // orange (violet) rim
+    float tail = mix(pow(1.0 - f, 0.8), pow(1.0 - f, 1.6), uVac);
+    a = tail * smoothstep(0.0, mix(0.45, 0.8, uVac), ndv) * mix(0.55, 0.42, uVac) * (0.5 + 0.5 * uThr);
+  }
+  // premultiplied: the sheath also covers what is behind it (so the colour shows instead of adding to white); the core
+  // and the disc only add light
+  o = vec4(c * a * flick, uLayer < 0.5 ? clamp(a * 0.75, 0.0, 0.9) : 0.0);
 }`;
 // ILLUSTRATIVE launch smoke and deluge steam (not computed): deterministic particles, a function of time since liftoff.
 const SM_VS = `#version 300 es
@@ -683,7 +707,7 @@ function smokeParticles(padP, tSince, glowAlt) {
     const drift = 0.5 * a;                                                    // a light breeze to the east (illustrative)
     const loc = add(add(mul(east, Math.cos(q.az) * d + drift), mul(north, Math.sin(q.az) * d)), mul(up, hgt));
     const alpha = clamp(a / 0.8, 0, 1) * (1 - clamp((a - 0.55 * q.life) / (0.45 * q.life), 0, 1)) * 0.8;
-    const glow = 0.9 * Math.exp(-glowAlt / 120) * Math.exp(-Math.max(d - R - 10, 0) / 70) * Math.exp(-Math.max(hgt + PAD_H, 0) / 40);
+    const glow = 1.5 * Math.exp(-glowAlt / 250) * Math.exp(-Math.max(d - R - 10, 0) / 110) * Math.exp(-Math.max(hgt + PAD_H, 0) / 60);   // the flame lights the cloud orange
     out.push({ p: add(padP, mul(loc, 1 / 1000)), size: Math.min(q.smax, q.s0 + q.grow * a), alpha, glow, seed: q.seed }); }
   return out;
 }
@@ -787,11 +811,16 @@ function drawVehicles() {
   for (const d of drawList) { gl.bindVertexArray(d.mesh.vao); gl.uniformMatrix3fv(vP.u.uModel, false, d.rot); gl.uniform3fv(vP.u.uOff, d.off); gl.uniform1f(vP.u.uGlow, d.glow); d.mesh.indexed ? gl.drawElements(gl.TRIANGLES, d.mesh.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(gl.TRIANGLES, 0, d.mesh.n); }
   drawSmoke(gl, V, P);
   drawPlasma(gl, V, P);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.useProgram(plP.p); gl.bindVertexArray(meshPl.vao);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.useProgram(plP.p); gl.bindVertexArray(meshPl.vao);
   gl.uniformMatrix3fv(plP.u.uView, false, V); gl.uniformMatrix4fv(plP.u.uProj, false, P); gl.uniform1f(plP.u.uTime, performance.now() / 1000);
   for (const d of drawList) for (const pl of d.plumes || []) {
-    gl.uniformMatrix3fv(plP.u.uModel, false, d.rot); gl.uniform3fv(plP.u.uOff, pl.off); gl.uniform1f(plP.u.uLen, pl.len);
-    gl.uniform1f(plP.u.uR0, pl.r0); gl.uniform1f(plP.u.uR1, pl.r1); gl.uniform1f(plP.u.uThr, pl.thr); gl.drawArrays(gl.TRIANGLES, 0, meshPl.n); }
+    const vac = pl.vac || 0;
+    gl.uniformMatrix3fv(plP.u.uModel, false, d.rot); gl.uniform3fv(plP.u.uOff, pl.off); gl.uniform1f(plP.u.uThr, pl.thr); gl.uniform1f(plP.u.uVac, vac);
+    // sheath, hot core (shorter, narrower; shorter still in vacuum), engine disc (a thin bright slab at the nozzles)
+    for (const [layer, L, r0, r1] of [[0, pl.len, pl.r0, pl.r1], [1, pl.len * (0.42 - 0.27 * vac), pl.r0 * 0.78, pl.r0 * (0.86 + 0.5 * vac)],
+                                      [2, 1.2, pl.r0 * 1.02, pl.r0 * 1.02]]) {
+      gl.uniform1f(plP.u.uLayer, layer); gl.uniform1f(plP.u.uLen, L); gl.uniform1f(plP.u.uR0, r0); gl.uniform1f(plP.u.uR1, r1);
+      gl.drawArrays(gl.TRIANGLES, 0, meshPl.n); } }
   gl.depthMask(true); gl.disable(gl.BLEND);
 }
 function queueBasis(mesh, p, x, y, z) {       // explicit orientation (columns x, y, z), no plumes
@@ -811,8 +840,12 @@ function queue(mesh, p, u, glow, plumes) {    // p in km (world); plumes along -
   drawList.push({ mesh, rot, off: offM, dist: len(offM), glow,
     plumes: (plumes || []).filter(q => q.thr > 0.001).map(q => ({ ...q, off: add(offM, mul(u, q.y0)) })) });
 }
-function plume(thr, alt, y0, r0, vacGrow) { const vac = clamp(alt / 60, 0, 1);
-  return { thr, y0, len: (24 + 46 * thr) * (1 + 1.4 * vac), r0, r1: r0 * (1.2 + vacGrow * vac) }; }
+function plume(thr, alt, y0, r0, vacGrow, ground) { const vac = clamp(alt / 60, 0, 1);   // ILLUSTRATIVE sizes (see PL_FS)
+  // `ground`: the nozzles' height above the ground (m) when the flame points down at it; the flame stops there and
+  // spreads (the ground and the pad would otherwise not hide it: the Earth is drawn on another layer)
+  const full = (60 + 95 * thr) * (1 + 0.9 * vac), len = ground === undefined ? full : clamp(ground, 1, full);
+  const splash = 1 + 1.6 * (1 - len / full);
+  return { thr, y0, vac, len, r0: r0 * 0.95, r1: r0 * (1.3 + (1.6 * vacGrow + 1.0) * vac) * splash }; }
 
 // ================= 2D overlay: trails, markers, labels =================
 function trail(p, tNow, color) {
@@ -887,7 +920,10 @@ function drawLaunch() {
     const s0 = stackAt(tc), thr = t < 0 ? 0 : s0.thr, alt = geoAlt(s0.p);
     // Draw offset (illustrative): at the pad the engine exits sit on the computed point; it fades out in the first 15 s
     const s = { ...s0, p: add(s0.p, mul(s0.u, BEXIT / 1000 * clamp(1 - tc / 15, 0, 1))) };
-    if (bigEnough(s.p, LB + LS)) { queue(meshB, s.p, s.u, thr, [plume(thr, alt, -BEXIT, 4.4, 2.2)]); queue(meshS, s.p, s.u, 0, []); label(s.p, "Stack", "#ffcf70"); }
+    // the nozzles' height above the ground (the pad's ground, PAD_H below the table), along the flame
+    const nozzle = add(s.p, mul(s.u, -BEXIT / 1000)), down = dot3(s.u, unit(padNow));
+    const clear = down > 0.2 ? (dot3(sub(nozzle, padNow), unit(padNow)) * 1000 + PAD_H) / down : undefined;
+    if (bigEnough(s.p, LB + LS)) { queue(meshB, s.p, s.u, thr, [plume(thr, alt, -BEXIT, 4.4, 2.2, clear)]); queue(meshS, s.p, s.u, 0, []); label(s.p, "Stack", "#ffcf70"); }
     else marker(s.p, "#ffb454", "Stack");
   } else {
     const b = boosterAt(t), s = shipAt(t);
@@ -992,14 +1028,16 @@ function drawCatch() {
   const bx = Td(qrot(q, [1, 0, 0])), by = Td(qrot(q, [0, 1, 0])), bz = Td(qrot(q, [0, 0, 1])), cg = [r[1], r[2], r[3]];
   const atBody = s => Tw(add(cg, qrot(q, [s - v.x_cg_m, 0, 0])));
   const thr = clamp(r[12] / v.max_thrust_n, 0, 1);
+  const zb = add(cg, qrot(q, [-v.x_cg_m, 0, 0]))[2], axz = qrot(q, [1, 0, 0])[2];   // the base's height over the ground; the axis' up part
+  const clearC = axz > 0.2 ? Math.max(zb, 0) / axz : undefined;                      // the flame stops at the ground
   if (c.who === "booster") {
     const p = atBody(v.length_m), offM = mul(sub(p, B.pos), 1000);
     drawList.push({ mesh: meshB, rot: [...bz, ...bx, ...by], off: offM, dist: len(offM), glow: thr,
-      plumes: thr > 0.001 ? [{ ...plume(thr, 0, -BEXIT, 4.4, 0), off: add(offM, mul(bx, -BEXIT)) }] : [] });
+      plumes: thr > 0.001 ? [{ ...plume(thr, 0, -BEXIT, 4.4, 0, clearC), off: add(offM, mul(bx, -BEXIT)) }] : [] });
   } else {
     const p = atBody(0), offM = mul(sub(p, B.pos), 1000);
     drawList.push({ mesh: meshS, rot: [...bz, ...bx, ...by], off: offM, dist: len(offM), glow: thr,
-      plumes: thr > 0.001 ? [{ ...plume(thr, 0, SEXIT, 4.6, 0), off: add(offM, mul(bx, SEXIT)) }] : [] });
+      plumes: thr > 0.001 ? [{ ...plume(thr, 0, SEXIT, 4.6, 0, clearC), off: add(offM, mul(bx, SEXIT)) }] : [] });
   }
   for (const h of v.hardpoints) {                                // the hardpoints, where the simulation puts them
     const az = h.azimuth_deg * Math.PI / 180, er = [0, Math.cos(az), Math.sin(az)];
