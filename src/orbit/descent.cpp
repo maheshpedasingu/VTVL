@@ -153,20 +153,20 @@ Point point(const Ctx& c, double t, const Y& y) {
     return {t, {dot(d, c.te), dot(d, c.tn), dot(d, c.tu)}, {dot(w, c.te), dot(w, c.tn), dot(w, c.tu)}, height(y)};
 }
 
-std::vector<GateCheck> gate_checks(const Ctx& c, double t, const Y& y, const Vec3& b) {   // as recovery.cpp
+std::vector<GateCheck> gate_checks(const Ctx& c, const Tolerance& tol, double t, const Y& y, const Vec3& b) {   // as recovery.cpp
     const Vec3 d = ecef_of(c, y, t) - c.gate;
     const Vec3 w = ground_vel_ecef(c, y, t);
     const auto mk = [](const char* n, double value, double limit) {
         return GateCheck{n, value, limit, limit - std::abs(value), std::abs(value) <= limit};
     };
-    std::vector<GateCheck> g{mk("horizontal position error [m]", std::hypot(dot(d, c.te), dot(d, c.tn)), c.tol.horizontal_position),
-                             mk("vertical position error [m]", dot(d, c.tu), c.tol.vertical_position),
-                             mk("horizontal speed [m/s]", std::hypot(dot(w, c.te), dot(w, c.tn)), c.tol.horizontal_speed),
-                             mk("vertical speed [m/s]", dot(w, c.tu), c.tol.vertical_speed)};
-    if (c.tol.max_tilt_deg < 180.0) {
+    std::vector<GateCheck> g{mk("horizontal position error [m]", std::hypot(dot(d, c.te), dot(d, c.tn)), tol.horizontal_position),
+                             mk("vertical position error [m]", dot(d, c.tu), tol.vertical_position),
+                             mk("horizontal speed [m/s]", std::hypot(dot(w, c.te), dot(w, c.tn)), tol.horizontal_speed),
+                             mk("vertical speed [m/s]", dot(w, c.tu), tol.vertical_speed)};
+    if (tol.max_tilt_deg < 180.0) {
         const Vec3 be = rot_z(b, -theta(c, t));
         const Vec3 up = normalized(ecef_of(c, y, t));   // geocentric up: within 0.2 deg of the geodetic one here
-        g.push_back(mk("tilt [deg]", angle(be, up) / kDeg, c.tol.max_tilt_deg));
+        g.push_back(mk("tilt [deg]", angle(be, up) / kDeg, tol.max_tilt_deg));
     }
     return g;
 }
@@ -183,8 +183,11 @@ struct BurnRun {
     std::vector<Segment> segs;
 };
 
-// ZEM/ZEV to the gate at t0 + tgo (recovery.cpp fly_landing's law, in the tower frame).
-BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool keep) {
+// ZEM/ZEV to c.gate at t0 + tgo (recovery.cpp fly_landing's law, in the tower frame). With tilt_cap > 0 (the settle
+// segment), the commanded acceleration's horizontal part is limited to tan(tilt_cap) times its vertical part, so the
+// thrust stays within tilt_cap of the tower's vertical; checked at the end against `tol`.
+BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool keep, const Tolerance& tol, double tilt_cap = 0.0,
+                 Phase phase = Phase::Burn) {
     BurnRun br;
     const double dry = c.v.dry;
     const std::vector<std::function<double(const Y&)>> ev{[dry](const Y& y) { return y[6] - dry; },
@@ -206,8 +209,13 @@ BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool 
         Vec3 acmd;
         if (tgo > 1e-6) {
             const Vec3 zem = (p + vv * tgo + gt * (0.5 * tgo * tgo)) * -1.0;
-            const Vec3 zev = c.s.gate_velocity - (vv + gt * tgo);
+            const Vec3 zev = (phase == Phase::Settle ? Vec3{0.0, 0.0, 0.0} : c.s.gate_velocity) - (vv + gt * tgo);   // the settle ends at rest
             acmd = zem * (6.0 / (tgo * tgo)) - zev * (2.0 / tgo);
+        }
+        if (tilt_cap > 0.0) {
+            const double up = std::max(acmd.z, 1e-6), across = std::hypot(acmd.x, acmd.y), lim = up * std::tan(tilt_cap);
+            const double f = across > lim ? lim / across : 1.0;
+            acmd = {acmd.x * f, acmd.y * f, up};
         }
         Cmd cmd;
         cmd.belly = false;
@@ -221,7 +229,7 @@ BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool 
         }
         cmd.b = b;
         const Advance a = advance(c, cmd, t, y, tn, ev);
-        if (keep && a.t > t) br.segs.push_back({t, a.t, Phase::Burn, false, b, true, cmd.accel});
+        if (keep && a.t > t) br.segs.push_back({t, a.t, phase, false, b, true, cmd.accel});
         t = a.t;
         y = a.y;
         if (a.event == 0) {
@@ -238,7 +246,7 @@ BurnRun fly_burn(Ctx& c, double t0, const Y& y0, Vec3 b, double tgo_total, bool 
     br.b_end = b;
     if (!br.why.empty()) return br;
     br.gate_evaluated = true;
-    br.gate = gate_checks(c, t, y, b);
+    br.gate = gate_checks(c, tol, t, y, b);
     br.feasible = std::all_of(br.gate.begin(), br.gate.end(), [](const GateCheck& g) { return g.pass; });
     for (const auto& g : br.gate) {
         if (!g.pass) br.why += (br.why.empty() ? "" : "; ") + g.name + " = " + std::to_string(g.value);
@@ -269,7 +277,10 @@ void Site::validate() const {
 
 void Plan::validate() const {
     if (!(flip_height > 0.0 && flip_tolerance_deg > 0.0 && dt > 0.0 && fall_step > 0.0 && tgo_min > 0.0 && tgo_max >= tgo_min &&
-          tgo_step > 0.0)) {
+          tgo_step > 0.0 && settle.height >= 0.0 && settle.max_tilt_deg > 0.0 && settle.max_tilt_deg < 90.0 && settle.tgo_min > 0.0 &&
+          settle.tgo_max >= settle.tgo_min && settle.tgo_step > 0.0 && settle.tol_horizontal_position > 0.0 &&
+          settle.tol_vertical_position > 0.0 && settle.tol_horizontal_speed > 0.0 && settle.tol_vertical_speed > 0.0 &&
+          settle.tol_tilt_deg > 0.0)) {
         throw std::invalid_argument("descent: invalid plan");
     }
 }
@@ -279,6 +290,7 @@ const char* to_string(Phase p) {
         case Phase::Fall: return "fall";
         case Phase::Flip: return "flip";
         case Phase::Burn: return "burn";
+        case Phase::Settle: return "settle";
     }
     return "?";
 }
@@ -373,6 +385,8 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
     r.flip_time = t - t_flip;
     r.flip_propellant = m_flip - y[6];
     r.flip_end = point(c, t, y);
+    const Vec3 gate_final = c.gate;
+    if (p.settle.on()) c.gate = gate_final + c.tu * p.settle.height;   // the burn aims above the gate
     if (r.outcome == Outcome::None) {
         // Burn: the time to go by prediction search.
         double best_m = -kInf, best_tgo = 0.0, closest_score = -kInf, closest_tgo = p.tgo_min, latest_end = -kInf,
@@ -381,7 +395,7 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
         const int n = static_cast<int>(std::floor((p.tgo_max - p.tgo_min) / p.tgo_step + 1e-9)) + 1;
         for (int k = 0; k < n; ++k) {
             const double tgo = p.tgo_min + k * p.tgo_step;
-            const BurnRun br = fly_burn(c, t, y, b, tgo, false);
+            const BurnRun br = fly_burn(c, t, y, b, tgo, false, c.tol);
             if (br.feasible) {
                 ++r.tgo_feasible;
                 if (br.y_end[6] > best_m) {
@@ -403,7 +417,7 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
         }
         const double tgo = r.tgo_feasible > 0 ? best_tgo : (any_gate ? closest_tgo : latest_tgo);
         const double m_burn = y[6], dv0 = y[7];
-        BurnRun br = fly_burn(c, t, y, b, tgo, keep_segments);
+        BurnRun br = fly_burn(c, t, y, b, tgo, keep_segments, c.tol);
         r.burn_tgo = tgo;
         r.max_turn_deg_per_step = std::max(r.max_turn_deg_per_step, br.max_turn / kDeg);
         r.burn_propellant = m_burn - br.y_end[6];
@@ -423,7 +437,66 @@ Result fly(const Vehicle& v, const Site& s, const Tolerance& tol, const Plan& p,
             r.reason = br.why;
         }
         if (r.tgo_feasible == 0) r.reason = "no feasible time to go; the closest: " + r.reason;
+        if (p.settle.on() && r.outcome == Outcome::GateReached) {
+            // Settle: to the gate itself at rest, the thrust within max_tilt_deg of vertical; time to go by search.
+            r.burn_end = point(c, t, y);
+            c.gate = gate_final;
+            Tolerance stol;
+            stol.horizontal_position = p.settle.tol_horizontal_position;
+            stol.vertical_position = p.settle.tol_vertical_position;
+            stol.horizontal_speed = p.settle.tol_horizontal_speed;
+            stol.vertical_speed = p.settle.tol_vertical_speed;
+            stol.max_tilt_deg = p.settle.tol_tilt_deg;
+            const double cap = p.settle.max_tilt_deg * kDeg;
+            double sbest_m = -kInf, sbest = 0.0, sclose_score = -kInf, sclose = p.settle.tgo_min, slate_end = -kInf,
+                   slate = p.settle.tgo_min;
+            bool sany = false;
+            const int ns = static_cast<int>(std::floor((p.settle.tgo_max - p.settle.tgo_min) / p.settle.tgo_step + 1e-9)) + 1;
+            for (int k = 0; k < ns; ++k) {
+                const double sg = p.settle.tgo_min + k * p.settle.tgo_step;
+                const BurnRun sr = fly_burn(c, t, y, b, sg, false, stol, cap, Phase::Settle);
+                if (sr.feasible) {
+                    ++r.settle_feasible;
+                    if (sr.y_end[6] > sbest_m) {
+                        sbest_m = sr.y_end[6];
+                        sbest = sg;
+                    }
+                } else if (sr.gate_evaluated) {
+                    double score = 0.0;
+                    for (const auto& g : sr.gate) score += std::min(0.0, g.margin);
+                    if (!sany || score > sclose_score) {
+                        sclose_score = score;
+                        sclose = sg;
+                    }
+                    sany = true;
+                } else if (sr.t_end > slate_end) {
+                    slate_end = sr.t_end;
+                    slate = sg;
+                }
+            }
+            const double sg = r.settle_feasible > 0 ? sbest : (sany ? sclose : slate);
+            const double m_settle = y[6];
+            BurnRun sr = fly_burn(c, t, y, b, sg, keep_segments, stol, cap, Phase::Settle);
+            r.settle_tgo = sg;
+            r.max_turn_deg_per_step = std::max(r.max_turn_deg_per_step, sr.max_turn / kDeg);
+            r.settle_propellant = m_settle - sr.y_end[6];
+            if (keep_segments) r.segments.insert(r.segments.end(), sr.segs.begin(), sr.segs.end());
+            t = sr.t_end;
+            y = sr.y_end;
+            b = sr.b_end;
+            r.gate = sr.gate;
+            if (sr.feasible) {
+                r.reason.clear();
+            } else if (!sr.gate_evaluated) {
+                r.outcome = sr.why.find("propellant") != std::string::npos ? Outcome::PropellantDepleted : Outcome::GroundImpact;
+                r.reason = "settle: " + sr.why;
+            } else {
+                r.outcome = Outcome::GateMissed;
+                r.reason = std::string(r.settle_feasible == 0 ? "settle: no feasible time to go; the closest: " : "settle: ") + sr.why;
+            }
+        }
     }
+    c.gate = gate_final;
     r.end = point(c, t, y);
     r.y_end = y;
     {

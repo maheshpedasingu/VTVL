@@ -1832,3 +1832,14 @@ first (Recommended)", then "Approve, scale β with mass (Recommended)").**
   `python/vtvl/dc4c_campaign.py` (`--lon`), `python/vtvl/dc6e_campaign.py`. Test: `python/tests/test_dc6e.py`.
   Report: `docs/reports/DC6E_REFUELLED_END_TO_END.md`.
 - Windows MSVC run of DC-4c recorded: 339 of 339 and 3 of 3 passed.
+
+**DC6-06-A2: the final upright settle (2026-12-03; answers "Add a final upright segment (Recommended)", then "Adopt
+S4, rerun DC-6e (Recommended)").**
+- The study (0°, runs 0 to 60): the hand-over's tilt decides the capture (upright and at rest: 55 of 58; as flown: 30).
+  Ending the burn slow, upright, or higher up did not help (26, 15, 32).
+- Adopted: the burn aims 30 m above DC-1's gate; a settle segment to rest at the gate, thrust within 2° of vertical,
+  ending within 0.5 m, 0.2/0.3 m/s and 1° (UNRESOLVED). Off by default in the C++ and the DC-6c/6d drivers; on in
+  DC-6e.
+- DC-6e rerun: captured end to end 181, 156, 152 of 200 at 0°, 330°, 225° (was 112, 124, 133); of the runs at the
+  gate, all but 2 caught. New loss: 74 runs whose settle ends just outside its box (tilt up to 2.15°, 0.32 m/s).
+- Windows MSVC run of DC-6e recorded: 339 of 339 and 10 of 10 passed; committed as 4acbad6.

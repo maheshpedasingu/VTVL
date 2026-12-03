@@ -73,6 +73,25 @@ struct Tolerance {                     // S-08 gate box (UNRESOLVED)
                                        // the burn; 180 (the default) leaves it out of the gate checks
 };
 
+// The capture hand-over study after DC-6e (2026-12-03; answer "Add a final upright segment (Recommended)"), a
+// SENSITIVITY until approved: the landing burn aims `height` above the gate (same law, same box there), then a settle
+// segment flies ZEM/ZEV to the gate itself at rest with the thrust kept within `max_tilt_deg` of vertical, its time to
+// go searched like the burn's (the most propellant kept among those ending inside `tol`, which includes a tilt check).
+// height 0 (the default): no settle segment, the burn ends at the gate as before. Values UNRESOLVED.
+struct Settle {
+    double height{0.0};                // m above the gate; 0: off
+    double max_tilt_deg{5.0};
+    double tol_horizontal_position{1.0};
+    double tol_vertical_position{1.0};
+    double tol_horizontal_speed{0.5};
+    double tol_vertical_speed{1.0};
+    double tol_tilt_deg{5.0};
+    double tgo_min{2.0};
+    double tgo_max{60.0};
+    double tgo_step{0.5};
+    [[nodiscard]] bool on() const { return height > 0.0; }
+};
+
 struct Plan {
     double flip_height{1500.0};        // DC6-05 (UNRESOLVED)
     double flip_tolerance_deg{1.0};    // as the recovery (P19-03)
@@ -81,6 +100,7 @@ struct Plan {
     double tgo_min{1.0};
     double tgo_max{120.0};
     double tgo_step{0.5};
+    Settle settle;                     // off by default
     void validate() const;
 };
 
@@ -90,7 +110,7 @@ struct Options {
     double max_steps_per_second{200'000.0};
 };
 
-enum class Phase { Fall, Flip, Burn };
+enum class Phase { Fall, Flip, Burn, Settle };
 [[nodiscard]] const char* to_string(Phase p);
 
 enum class Outcome { None, GateReached, GateMissed, PropellantDepleted, GroundImpact };
@@ -136,6 +156,10 @@ struct Result {
     double burn_propellant{0.0};
     double burn_ideal_dv{0.0};
     int tgo_feasible{0};                 // number of feasible times to go in the search
+    Point burn_end;                      // with a settle segment: the end of the burn (the aim point above the gate)
+    double settle_tgo{0.0};
+    double settle_propellant{0.0};
+    int settle_feasible{0};
     double mass_start{0.0};
     double mass_end{0.0};
     double propellant_left{0.0};         // mass_end - dry

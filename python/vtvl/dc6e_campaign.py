@@ -33,11 +33,17 @@ from vtvl import dc6c_descent as d6
 from vtvl import dc6d_catch as k6
 
 LONS = (0.0, 330.0, 225.0)
+# DC6-06-A2 (2026-12-03; answer "Adopt S4, rerun DC-6e (Recommended)"): the landing burn aims 30 m above DC-1's gate,
+# then a settle segment brings the spacecraft to rest at the gate with the thrust within 2 deg of vertical, ending
+# within 0.5 m (horizontal and vertical), 0.2 m/s across, 0.3 m/s vertical and 1 deg of tilt. UNRESOLVED placeholders.
+SETTLE = (30.0, 2.0)
+SETTLE_TOL = (0.5, 0.5, 0.2, 0.3, 1.0)
 BETA_REF_KG = 65_701.98261997015   # DC-6's error-free 0 deg entry mass (dc6a_campaign, lon 0, run 0)
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-6e end to end at the refuelled mass (DC-4c per longitude, filled to "
          "DC-6's arrival + 20 t at entry); DC-6a's dispersed return, DC-6c/6d's entry, descent and capture unchanged except "
-         "the entry's ballistic coefficient = 300 kg/m^2 x entry mass / 65,702 kg (vehicle and guidance); every value "
-         "UNRESOLVED")
+         "the entry's ballistic coefficient = 300 kg/m^2 x entry mass / 65,702 kg (vehicle and guidance), and the final "
+         "upright settle to rest at DC-1's gate (DC6-06-A2: 30 m, thrust within 2 deg, end box 0.5 m, 0.2/0.3 m/s, 1 deg); "
+         "every value UNRESOLVED")
 
 
 def plan(dc4c: Path, lon: float) -> dict:
@@ -97,20 +103,27 @@ def main(argv=None) -> int:
         rf.write_text(json.dumps(returns(a.exe, a.dc4c, a.out, a.runs, a.jobs), indent=1))
     ret = json.loads(rf.read_text())
     d6.BETA_REF_KG = BETA_REF_KG
+    d6.SETTLE, d6.SETTLE_TOL = SETTLE, SETTLE_TOL
     k6.main(["--tower-exe", str(a.tower_exe), "--exe", str(a.exe), "--sweep", str(a.sweep), "--campaign", str(rf),
              "--out", str(a.out), "--jobs", str(a.jobs), "--skip-sweep"])
     caught = json.loads((a.out / "dc6d_catch.json").read_text())
     rows = caught["rows"]
     summ = {}
+    settle = {}
     for lon, x in ret["lons"].items():
         lr = [r for r in rows if r["kind"] == "campaign" and r["lon"] == float(lon)]
         disp = [r for r in lr if r["run"] > 0]
         betas = [r["ballistic_coefficient"] for r in disp if r.get("ballistic_coefficient")]
+        sp = [r["settle_propellant"] for r in disp if not r["failed"] and r.get("settle_propellant") is not None]
+        settle[lon] = {"propellant_kg": {"p50": float(np.median(sp)), "max": float(np.max(sp))} if sp else None,
+                       "missed": sum(1 for r in disp if (r.get("reason") or "").startswith("settle"))}
         summ[lon] = {"return": x["summary"], "m_before_tli_kg": x["m_before_tli_kg"],
                      "error_free_entry_propellant_kg": x["error_free"]["propellant_at_entry_kg"],
                      "catch": caught["summary"].get(f"{float(lon):g}"),
-                     "ballistic_coefficient": {"min": float(np.min(betas)), "max": float(np.max(betas))} if betas else None}
-    (a.out / "dc6e_campaign.json").write_text(json.dumps({"label": LABEL, "beta_ref_kg": BETA_REF_KG, "summary": summ},
+                     "ballistic_coefficient": {"min": float(np.min(betas)), "max": float(np.max(betas))} if betas else None,
+                     "settle": settle[lon]}
+    (a.out / "dc6e_campaign.json").write_text(json.dumps({"label": LABEL, "beta_ref_kg": BETA_REF_KG, "settle": SETTLE, "settle_tol": SETTLE_TOL,
+                                                          "summary": summ},
                                                          indent=1))
     return 0
 

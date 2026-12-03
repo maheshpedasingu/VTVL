@@ -105,3 +105,13 @@ longitude (Recommended)").** For DC-6e only: the entry's ballistic coefficient i
 65,702 kg (DC-6's error-free 0° entry mass; UNRESOLVED), used by the vehicle and by the guidance's own model alike
 (`guided-state --beta`). DC-6e covers the 0°, 330° and 225° towers, each refuelled by its own DC-4c plan
 (`dc4c_campaign --lon`). DC6-01 above is kept as approved; DC-6b to DC-6d keep 300 kg/m².
+
+**Amendment DC6-06-A2 (2026-12-03, the capture hand-over study after DC-6e; answers "Add a final upright segment
+(Recommended)" and "Adopt S4, rerun DC-6e (Recommended)").** From DC-6e on, the landing burn aims 30 m above DC-1's
+gate (the same ZEM/ZEV law, the same S-08 box there), and a settle segment then brings the spacecraft to rest at the
+gate: ZEM/ZEV to the gate at zero velocity with the commanded thrust kept within 2° of vertical, its time to go
+searched (2 to 60 s, 0.5 s steps; the most propellant kept among those ending inside its box), the box 0.5 m
+horizontal and vertical, 0.2 m/s across, 0.3 m/s vertical and 1° of tilt. A run whose settle cannot end inside the box
+has not reached the gate. All values UNRESOLVED placeholders. The reason: the capture succeeds far more often from an
+upright hand-over at rest (the study's ideal: 55 of 58 runs, against 30 with the burn's tilted end), and the burn law
+alone cannot end upright. DC-6c and DC-6d's official results (without the settle) are kept as reported.

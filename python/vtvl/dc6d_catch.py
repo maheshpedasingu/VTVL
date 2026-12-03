@@ -118,6 +118,11 @@ def main(argv=None) -> int:
     ap.add_argument("--capture-set", nargs="*", default=[], help="SENSITIVITY: DC-1 approach values, NAME=VALUE")
     ap.add_argument("--gate-tol", type=float, nargs=5, default=None,
                     help="SENSITIVITY: the burn's end box: horizontal and vertical position, horizontal and vertical speed, tilt (deg)")
+    ap.add_argument("--settle", type=float, nargs=2, default=None, metavar=("HEIGHT_M", "TILT_DEG"),
+                    help="SENSITIVITY (hand-over study): the burn aims HEIGHT_M above the gate, then a settle to rest with the "
+                         "thrust within TILT_DEG of vertical")
+    ap.add_argument("--settle-tol", type=float, nargs=5, default=None,
+                    help="SENSITIVITY: the settle's end box (horizontal, vertical position; horizontal, vertical speed; tilt deg)")
     a, rest = ap.parse_known_args(argv)
     tower_exe = a.tower_exe
     sens = []
@@ -133,6 +138,10 @@ def main(argv=None) -> int:
     if a.gate_tol is not None:
         d6.GATE_TOL = tuple(a.gate_tol)
         sens.append(f"burn end box {a.gate_tol}")
+    if a.settle is not None:
+        d6.SETTLE = tuple(a.settle)
+        d6.SETTLE_TOL = tuple(a.settle_tol) if a.settle_tol is not None else None
+        sens.append(f"settle segment {a.settle[0]:g} m, {a.settle[1]:g} deg" + (f", end box {a.settle_tol}" if a.settle_tol else ""))
     for kv in a.capture_set:
         k, v = kv.split("=")
         CAPTURE_APPROACH[k] = float(v)

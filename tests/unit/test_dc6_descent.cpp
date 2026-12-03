@@ -5,6 +5,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 
 #include "orbit/constants.hpp"
 #include "orbit/descent.hpp"
@@ -138,4 +139,45 @@ TEST(DC6Descent, BurnCanEndMovingDownAtTheGate) {
     EXPECT_TRUE(std::hypot(r.end.vel.x, r.end.vel.y) <= 2.0);
     const auto rest = dc::fly({}, site_under_fall(y0), {}, {}, {}, 0.0, y0);
     EXPECT_TRUE(r.propellant_left >= rest.propellant_left - 1.0);   // arriving moving costs no more than arriving at rest
+}
+
+TEST(DC6Descent, SettleEndsUprightAndAtRestAtTheGate) {
+    // DC6-06-A2 (the hand-over study after DC-6e): the burn aims 30 m above the gate, then the settle segment brings the
+    // vehicle to rest at the gate with the thrust within 2 deg of vertical, ending inside its box (0.5 m, 0.2/0.3 m/s, 1 deg).
+    const auto y0 = handover(0.0);
+    const dc::Site s = site_under_fall(y0);
+    dc::Plan p;
+    p.settle.height = 30.0;
+    p.settle.max_tilt_deg = 2.0;
+    p.settle.tol_horizontal_position = 0.5;
+    p.settle.tol_vertical_position = 0.5;
+    p.settle.tol_horizontal_speed = 0.2;
+    p.settle.tol_vertical_speed = 0.3;
+    p.settle.tol_tilt_deg = 1.0;
+    const auto r = dc::fly({}, s, {}, p, {}, 0.0, y0, false, true);
+    ASSERT_TRUE(r.outcome == dc::Outcome::GateReached);
+    EXPECT_TRUE(r.settle_feasible > 0 && r.settle_tgo > 0.0 && r.settle_propellant > 0.0);
+    // the burn ended near the aim point 30 m above the gate; the settle at the gate itself
+    EXPECT_NEAR(r.burn_end.pos.z, s.gate_height + 30.0, 5.0);
+    EXPECT_NEAR(r.end.pos.z, s.gate_height, 0.5);
+    EXPECT_TRUE(std::hypot(r.end.vel.x, r.end.vel.y) <= 0.2 && std::abs(r.end.vel.z) <= 0.3);
+    EXPECT_TRUE(std::acos(std::min(1.0, r.axis_end.z)) / kDeg <= 1.0);
+    bool settle_seg = false;
+    for (const auto& sg : r.segments) settle_seg = settle_seg || sg.phase == dc::Phase::Settle;
+    EXPECT_TRUE(settle_seg);
+    EXPECT_TRUE(std::string(dc::to_string(dc::Phase::Settle)) == "settle");
+    // off by default: the same flight as before, no settle
+    const auto off = dc::fly({}, s, {}, {}, {}, 0.0, y0);
+    EXPECT_TRUE(off.settle_tgo == 0.0 && off.settle_propellant == 0.0);
+    EXPECT_TRUE(off.propellant_left > r.propellant_left);   // the settle costs propellant
+    // invalid settle values are refused
+    dc::Plan bad = p;
+    bad.settle.max_tilt_deg = 0.0;
+    bool threw = false;
+    try {
+        (void)dc::fly({}, s, {}, bad, {}, 0.0, y0);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
 }

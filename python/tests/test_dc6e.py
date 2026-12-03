@@ -44,3 +44,35 @@ def test_beta_scales_with_mass_only_when_set():
         assert abs(d6.beta_for(85_738.3043) - 300.0 * 85_738.3043 / 65_701.98261997015) < 1e-9
     finally:
         d6.BETA_REF_KG = None
+
+
+def test_settle_segment_replays_and_ends_upright_at_rest(tmp_path):
+    """DC6-06-A2: with `--settle 30 2 --settle-tol 0.5 0.5 0.2 0.3 1` the C++ descent ends at rest at the gate, upright
+    within 1 deg, and its segments (fall, flip, burn, settle) re-flown by the independent Python reference end at the
+    same state."""
+    import numpy as np
+    import pytest
+    from test_dc6c import _cpp, _handover, _theta0
+    from vtvl import dc6c_descent as d
+    from vtvl import descent_ref as ref
+    exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
+    th = _theta0(exe)
+    y0 = _handover(th)
+    f = _cpp(exe, y0, 28.5, 0.0, "--fall-only")
+    lat, lon = d.offset_to_latlon(28.5, 0.0, *f["flip_start"]["pos"][:2])
+    seg = tmp_path / "seg.csv"
+    o = _cpp(exe, y0, lat, lon, "--segments", str(seg), "--settle", *map(str, e6.SETTLE), "--settle-tol", *map(str, e6.SETTLE_TOL))
+    assert o["outcome"] == "gate_reached" and all(g["pass"] for g in o["gate"])
+    assert o["settle_feasible"] > 0 and o["settle_propellant"] > 0.0
+    assert abs(o["burn_end"]["pos"][2] - (200.0 + 30.0)) <= 5.0 and abs(o["end"]["pos"][2] - 200.0) <= 0.5
+    assert np.hypot(*o["end"]["vel"][:2]) <= 0.2 and abs(o["end"]["vel"][2]) <= 0.3
+    assert np.degrees(np.arccos(min(1.0, o["axis_end"][2]))) <= 1.0
+    segs = ref.read_segments(seg)
+    assert {s["phase"] for s in segs} == {"fall", "flip", "burn", "settle"}
+    t, y = ref.replay(y0, segs)
+    ye = np.array(o["y_end"])
+    assert t == pytest.approx(o["end"]["t"], abs=1e-9)
+    assert np.linalg.norm(y[:3] - ye[:3]) < 0.05 and np.linalg.norm(y[3:6] - ye[3:6]) < 1e-3
+    assert y[6] == pytest.approx(ye[6], abs=0.01)
+    # off by default: the official DC-6c/6d drivers do not settle
+    assert d.SETTLE is None and d.SETTLE_TOL is None

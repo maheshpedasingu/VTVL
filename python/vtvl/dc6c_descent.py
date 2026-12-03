@@ -49,6 +49,11 @@ GATE_VELOCITY: tuple | None = None
 GATE_ABOVE_SEAT: float | None = None
 EXTRA_PROPELLANT_KG: float = 0.0
 GATE_TOL: tuple | None = None   # (horizontal position, vertical position, horizontal speed, vertical speed, tilt deg)
+# The hand-over study after DC-6e (2026-12-03, SENSITIVITY): the burn aims SETTLE[0] m above the gate, then a settle
+# segment to rest at the gate with the thrust within SETTLE[1] deg of vertical (`descent --settle`); SETTLE_TOL its end
+# box (horizontal and vertical position, horizontal and vertical speed, tilt; None = the C++ default 1 1 0.5 1 5).
+SETTLE: tuple | None = None
+SETTLE_TOL: tuple | None = None
 # DC-6e (2026-12-02; answer "65,702 kg, guidance knows (Recommended)"): the entry's ballistic coefficient scales with
 # each run's entry mass, BETA_REF at BETA_REF_KG (DC-6's error-free 0 deg entry mass), flown and predicted alike.
 # None: Phase 16's 300 kg/m^2 for every mass (DC-6b to DC-6d).
@@ -110,6 +115,10 @@ def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_on
         args += ["--gate-velocity", *(repr(float(x)) for x in GATE_VELOCITY)]
     if GATE_TOL is not None:
         args += ["--gate-tol", *(repr(float(x)) for x in GATE_TOL)]
+    if SETTLE is not None:
+        args += ["--settle", *(repr(float(x)) for x in SETTLE)]
+        if SETTLE_TOL is not None:
+            args += ["--settle-tol", *(repr(float(x)) for x in SETTLE_TOL)]
     return _run(exe, *args, *(["--fall-only"] if fall_only else []))
 
 
@@ -176,6 +185,8 @@ def fly_one(exe: Path, kind: str, lon: float, run: int, tdb: float, state: dict,
                     "max_turn_deg_per_step": d["max_turn_deg_per_step"], "flip_propellant": d["flip_propellant"],
                     "burn_tgo": d["burn_tgo"], "burn_propellant": d["burn_propellant"], "burn_ideal_dv": d["burn_ideal_dv"],
                     "tgo_feasible": d["tgo_feasible"], "propellant_25km": mass - d["dry"], "propellant_left": d["propellant_left"],
+                    "settle_tgo": d.get("settle_tgo"), "settle_propellant": d.get("settle_propellant"),
+                    "settle_feasible": d.get("settle_feasible"), "burn_end": d.get("burn_end"),
                     "gate": d["gate"], "y_end": d["y_end"], "final_tdb_s": a["tf"], "axis_end": d["axis_end"],
                     "gate_point": d["gate_point"], "dry": d["dry"],
                     "flip_offset_m": math.hypot(*d["flip_start"]["pos"][:2])})

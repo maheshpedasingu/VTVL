@@ -6,6 +6,52 @@ owner's answers of 2026-12-02: "65,702 kg, guidance knows (Recommended)" and "Al
 (Recommended)". True states, 3-DoF, G3 to the entry interface; the Phase 16 entry model and guidance; DC-6c's descent;
 DC-1's capture. Every value is an UNRESOLVED placeholder. Linux GCC 13, 2026-12-02; the Windows run is not yet recorded.
 
+## 0. Update 2026-12-03: the final upright settle (DC6-06-A2), official
+
+**With the settle, the spacecraft is caught end to end in 181, 156 and 152 of 200 dispersed runs at 0°, 330° and
+225°, and in the error-free run at each. Every run that reaches DC-1's gate is caught except 2 (one tower strike each
+at 330° and 225°).** Sections 1 to 7 below are the first DC-6e result (2026-12-02, without the settle: 112, 124, 133).
+
+| tower | return | entry misses the tower | settle misses its box | at the gate | **captured end to end** | capture propellant (median) | left after the catch (median) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0° | 200 | 11 | 8 | 181 | **181** | 5.6 t | 15.3 t |
+| 330° | 200 | 12 | 31 | 157 | **156** | 5.5 t | 15.0 t |
+| 225° | 200 | 12 | 35 | 153 | **152** | 5.6 t | 15.2 t |
+
+- **What changed (DC6-06-A2, answers "Add a final upright segment (Recommended)" and "Adopt S4, rerun DC-6e
+  (Recommended)"):** the landing burn aims 30 m above the gate; a settle segment then brings the spacecraft to rest at
+  the gate with the thrust within 2° of vertical, ending within 0.5 m, 0.2 m/s across, 0.3 m/s vertical and 1° of
+  tilt (UNRESOLVED placeholders). The settle costs a median 1.9 to 2.1 t (up to 12.1 t when it needs a long time to
+  go); the capture then costs 4.8 to 6.3 t, about half of the tilted hand-over's (10.7 to 11.2 t). No flame-outs.
+- **The new loss: the settle misses its own box in 74 runs** (8, 31, 35). They end just outside it: tilt 1.01° to
+  2.15° (median 1.36°, against the 1° limit) or 0.20 to 0.32 m/s across (against 0.2 m/s), with 4 further from the
+  gate. The capture would probably take most of them (its abort tilt is 5°), but by the approved rule they have not
+  reached the gate and count as failures. Why 330° and 225° miss more often than 0° is not yet understood.
+- The entry's along-track misses are unchanged (11, 12, 12).
+
+### The study (SENSITIVITIES, 0°, runs 0 to 60, DC-6e's returns)
+
+| variant | at the gate | captured |
+| --- | --- | --- |
+| DC-6e as first run (burn ends tilted, median 23°) | 58 | 30 |
+| burn must end slow (≤ 1 m/s down, ≤ 0.5 m/s across) | 58 | 26 |
+| burn must end within 5° of vertical | 26 | 15 |
+| capture starts 200 m above the seat (not 100 m) | 58 | 32 |
+| ideal: each run's hand-over made upright (its motion kept) | 58 | 43 |
+| ideal: each run's hand-over brought to rest (its tilt kept) | 58 | 24 |
+| ideal: upright and at rest at the gate | 58 | 55 |
+| S1: settle 30 m, thrust ≤ 5°, end box 1 m, 0.5/1 m/s, 5° | 58 | 42 |
+| S2: thrust ≤ 2°, end box 0.5 m, 0.2/0.3 m/s, 2° | 57 | 51 |
+| S3: thrust ≤ 1°, end box 0.5 m, 0.2/0.3 m/s, 1° | 55 | 54 |
+| **S4 (adopted): thrust ≤ 2°, end box 0.5 m, 0.2/0.3 m/s, 1°** | 55 | **55** |
+
+- The tilt, not the speed, decides the capture. For tilted hand-overs the result also depends on the sensing noise:
+  20 seeds caught one run 3 times, another 13 times, a third never; DC-1's own upright gate state is caught 19 of 20.
+- **Code:** `src/orbit/descent.{hpp,cpp}` (`Plan::settle`, `Phase::Settle`; off by default, so DC-6c/6d are unchanged),
+  `vtvl_orbit descent --settle HEIGHT TILT --settle-tol ...`, the drivers' `SETTLE` / `--settle`, and
+  `dc6e_campaign.py` (DC6-06-A2 on). **Tests:** `DC6Descent.SettleEndsUprightAndAtRestAtTheGate`; in
+  `python/tests/test_dc6e.py`, the settle's segments re-flown by the independent reference end at the C++ state.
+
 ## 1. Answer
 
 **With the refuelling, the spacecraft is caught end to end in 112, 124 and 133 of 200 dispersed runs at the 0°, 330°
