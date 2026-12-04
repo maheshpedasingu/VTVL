@@ -44,6 +44,7 @@ set(VTVL_UNIT_TEST_SOURCES
   unit/test_dc6_site.cpp
   unit/test_dc6_descent.cpp
   unit/test_dc6_catch.cpp
+  unit/test_dc3a_tracking.cpp
 )
 
 add_executable(vtvl_unit_tests ${VTVL_UNIT_TEST_SOURCES})

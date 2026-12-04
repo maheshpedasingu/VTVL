@@ -19,6 +19,9 @@
 //      each glide update; the glide stops at ignition;
 //   5. Landing burn: the approved P19-05 ZEM/ZEV law on the 6-DoF state to the approach gate; the thrust
 //      direction turns at most turn_rate; the gate criteria are evaluated at the planned gate time.
+//   5'. DC-3a stage 2 (docs/specs/DC3A_STAGE2_PLAN_TRACKING.md, S2-01/S2-02; off unless a LandingPlan is
+//      given): the glide flies unchanged to the plan's first time, then the landing burn tracks the plan
+//      (track(), every control period) to its last time, where the gate is checked.
 // Events (depletion, ground) are found at the control period (0.02 s).
 // Feasible (P21 test, unchanged): GATE_REACHED and the entry burn COMPLETE or NOT_NEEDED; the flown peak
 // q and heating are reported against the limits as well.
@@ -42,6 +45,69 @@ struct Glide {                   // RB-c-1 (UNRESOLVED placeholders)
     void validate() const;
 };
 
+// DC-3a stage 2c (docs/specs/DC3A_STAGE2C_ENTRY_AIM.md, S2c-01/02, S2c-A1; off unless given): during the entry
+// burn the thrust is the retrograde direction tilted toward the velocity change that cancels the impact miss
+// predicted with the rest of the burn flown retrograde to its stop condition, then the coast; over tau_s, at most
+// cap_deg. UNRESOLVED placeholders.
+struct EntryAim {
+    double tau_s{3.0};
+    double cap_deg{3.0};
+    double probe_mps{1.0};   // finite-difference velocity step of the miss sensitivity
+    double burn_step_s{0.1}; // S2c-A1: the predictor flies the rest of the burn with this step,
+    double check_s{0.5};     //   testing the entry's stop condition this often
+    void validate() const;
+};
+struct EntryAimCommand {
+    core::Vec3 u;            // thrust direction (unit)
+    double tilt_deg{0.0};
+};
+// S2c-02, given the predicted miss (east, north), its sensitivity J (2x2, metres per m/s along the lift axes d and
+// c), the retrograde direction, the axes, and the thrust acceleration.
+[[nodiscard]] EntryAimCommand entry_aim_command(const EntryAim& a, double miss_e, double miss_n, const double J[2][2],
+                                                const core::Vec3& retro, const core::Vec3& d, const core::Vec3& c,
+                                                double thrust_accel);
+
+// DC-3a stage 2 (S2-01): a planned landing burn (from python/vtvl/landing_opt.py), ECI, linear between nodes.
+struct LandingPlan {
+    std::vector<double> t;
+    std::vector<core::Vec3> r, v, F;   // position, velocity [ECI], thrust [N]
+    std::vector<double> m;
+    double wp{0.5};                    // S2-02 position-loop frequency [rad/s] (UNRESOLVED); 0: no feedback
+    double zeta{0.8};                  // S2-02 damping (UNRESOLVED)
+    double cone_deg{30.0};             // flown thrust cone about the gate's vertical (DC3a-03 placeholder)
+    struct Point {
+        core::Vec3 r, v, F;
+        double m{0.0};
+    };
+    [[nodiscard]] bool empty() const { return t.empty(); }
+    [[nodiscard]] Point at(double time) const;   // held at the ends
+    void validate() const;
+};
+// One CSV row per node: t,x,y,z,vx,vy,vz,m,Fx,Fy,Fz (header line first).
+[[nodiscard]] LandingPlan read_landing_plan(const std::string& path);
+
+struct PlanCommand {
+    core::Vec3 u;          // thrust direction to command (unit, ECI)
+    double accel{0.0};     // commanded thrust acceleration [m/s^2]
+    bool cone_limited{false};
+    double position_error{0.0}, velocity_error{0.0};
+};
+// S2-02: a = F_plan/m_plan + wp^2 (r_plan - r) + 2 zeta wp (v_plan - v); its direction limited to the cone about
+// `up`, then turned from u_prev by at most max_turn [rad]. The errors are taken at t; the feed-forward F/m at t_ff
+// (the middle of the held control period, so the zero-order hold is centred on the plan).
+[[nodiscard]] PlanCommand track(const LandingPlan& p, double t, double t_ff, const core::Vec3& r, const core::Vec3& v,
+                                const core::Vec3& up, const core::Vec3& u_prev, double max_turn);
+
+struct PlanFlight {        // S2-06 (c)/(d): the plan flown in Ideal mode (attitude = command)
+    double t_end{0.0};
+    X x_end{};
+    std::vector<recovery::GateCheck> gate;
+    double max_position_error{0.0}, max_velocity_error{0.0};
+};
+[[nodiscard]] PlanFlight fly_plan_ideal(const recovery::Booster& b, const Body& body, const recovery::Environment& env,
+                                        const recovery::Site& site, const recovery::GateTolerance& tol, const LandingPlan& plan,
+                                        const recovery::Y& y0, double h);
+
 struct GuidedResult {
     recovery::Outcome outcome{recovery::Outcome::None};
     std::string reason;
@@ -61,6 +127,17 @@ struct GuidedResult {
     double miss_at_ignition_m{0.0};          // predicted ground-impact miss at the landing ignition
     double impact_distance_m{0.0};           // from the site, when the flight ends on the ground
     long planner_calls{0};
+    bool plan_used{false};                   // DC-3a stage 2
+    double plan_start_position_error{0.0};   // |r - r_plan| at the plan's first time [m]
+    double plan_start_velocity_error{0.0};
+    double plan_max_position_error{0.0};     // during the tracked burn
+    double plan_max_velocity_error{0.0};
+    double plan_cone_limited_s{0.0};
+    double plan_max_turn_cmd_deg_s{0.0};
+    bool entry_aim_used{false};              // DC-3a stage 2c
+    double entry_aim_max_tilt_deg{0.0};
+    double entry_miss_start_m{0.0};          // predicted ballistic miss when the entry burn starts and ends
+    double entry_miss_end_m{0.0};
     ControlStats control;
     std::vector<Sample> samples;             // every guidance period
     [[nodiscard]] bool feasible() const;
@@ -69,6 +146,7 @@ struct GuidedResult {
 [[nodiscard]] GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actuation& act, const Glide& glide,
                                       const recovery::Site& site, const recovery::GateTolerance& tol, const recovery::Limits& lim,
                                       const recovery::Guidance& g, const recovery::Options& o, double t0, const recovery::Y& y0,
-                                      bool launch_site);
+                                      bool launch_site, const LandingPlan* plan = nullptr,
+                                      const EntryAim* aim = nullptr);
 
 }  // namespace vtvl::orbit::recovery6

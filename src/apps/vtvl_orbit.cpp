@@ -601,6 +601,11 @@ int run_recover(const std::vector<std::string>& a) {
     bool guided6 = false;
     vtvl::orbit::recovery6::Glide glide6;
     std::string guided6_csv;
+    std::string landing_plan_file;     // DC-3a stage 2 (S2-01)
+    double plan_wp = 0.5, plan_zeta = 0.8;   // S2-02 (UNRESOLVED)
+    bool plan_ideal = false;
+    bool entry_aim = false;            // DC-3a stage 2c (S2c-01)
+    double aim_tau = 3.0, aim_cap = 3.0;
     bool aero6_given = false;
     try {
         using Set = std::function<void(const std::vector<double>&)>;
@@ -672,6 +677,23 @@ int run_recover(const std::vector<std::string>& a) {
             } else if (x == "--guided6-csv") {
                 if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --guided6-csv");
                 guided6_csv = a[++k];
+            } else if (x == "--landing-plan") {   // DC-3a stage 2: FILE (t,x,y,z,vx,vy,vz,m,Fx,Fy,Fz)
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --landing-plan");
+                landing_plan_file = a[++k];
+            } else if (x == "--landing-plan-gains") {   // WP_RAD_S ZETA (S2-02 placeholders)
+                if (k + 2 >= a.size()) throw std::invalid_argument("missing values after --landing-plan-gains");
+                plan_wp = num(a[k + 1].c_str());
+                plan_zeta = num(a[k + 2].c_str());
+                k += 2;
+            } else if (x == "--entry-aim") {   // DC-3a stage 2c: aim the entry burn [TAU_S CAP_DEG]
+                entry_aim = true;
+                if (k + 2 < a.size() && a[k + 1].rfind("--", 0) != 0) {
+                    aim_tau = num(a[k + 1].c_str());
+                    aim_cap = num(a[k + 2].c_str());
+                    k += 2;
+                }
+            } else if (x == "--landing-plan-ideal") {   // S2-06 (c)/(d): the plan alone, attitude = command
+                plan_ideal = true;
             } else if (x == "--no-glide6") {
                 glide6.enabled = false;
             } else if (x == "--glide6") {   // ALPHA_MAX_DEG TRIM_FRACTION UPDATE_S (RB-c-1 placeholders)
@@ -779,6 +801,9 @@ int run_recover(const std::vector<std::string>& a) {
             glide6.validate();
             if (replay6_dt > 0.0) throw std::invalid_argument("give --guided6 or --replay6, not both");
         }
+        if (!landing_plan_file.empty() && !guided6) throw std::invalid_argument("--landing-plan needs --guided6");
+        if (entry_aim && !guided6) throw std::invalid_argument("--entry-aim needs --guided6");
+        if ((plan_ideal) && landing_plan_file.empty()) throw std::invalid_argument("--landing-plan-ideal needs --landing-plan");
         if (uprange > 0.0 && given_site) throw std::invalid_argument("give --downrange or --downrange-site, not both");
         if (uprange > 0.0 || given_site) {
             if (!start_given) start = rc::Phase::Coast;  // no boostback downrange (P20-02)
@@ -802,7 +827,33 @@ int run_recover(const std::vector<std::string>& a) {
         if (guided6 && !site_only) {   // Phase RB-c
             namespace r6 = vtvl::orbit::recovery6;
             const bool launch_site = !(uprange > 0.0 || given_site);
-            const auto gr = r6::fly_guided(b, body6, act6, glide6, s, tol, lim, g, o, t0, y0, launch_site);
+            r6::LandingPlan plan;
+            if (!landing_plan_file.empty()) {
+                plan = r6::read_landing_plan(landing_plan_file);
+                plan.wp = plan_wp;
+                plan.zeta = plan_zeta;
+                plan.validate();
+            }
+            if (plan_ideal) {   // DC-3a S2-06 (c)/(d): from the plan's first state, attitude = command
+                rc::Y yp{plan.r[0].x, plan.r[0].y, plan.r[0].z, plan.v[0].x, plan.v[0].y, plan.v[0].z, plan.m[0], 0.0};
+                const auto pf = r6::fly_plan_ideal(b, body6, o.env, s, tol, plan, yp, act6.control_period);
+                std::printf("{\"recovery\": {\"ok\": true, \"plan_ideal\": true, \"t_end\": %.17g, ", pf.t_end);
+                print_arr("x_end", pf.x_end);
+                std::printf(",\n \"max_position_error\": %.17g, \"max_velocity_error\": %.17g, \"gate\": [", pf.max_position_error,
+                            pf.max_velocity_error);
+                for (std::size_t i = 0; i < pf.gate.size(); ++i) {
+                    const auto& gc = pf.gate[i];
+                    std::printf("%s{\"name\": \"%s\", \"value\": %.17g, \"limit\": %.17g, \"pass\": %s}", i ? ", " : "",
+                                gc.name.c_str(), gc.value, gc.limit, gc.pass ? "true" : "false");
+                }
+                std::printf("]}}\n");
+                return 0;
+            }
+            r6::EntryAim aim;
+            aim.tau_s = aim_tau;
+            aim.cap_deg = aim_cap;
+            const auto gr = r6::fly_guided(b, body6, act6, glide6, s, tol, lim, g, o, t0, y0, launch_site,
+                                           plan.empty() ? nullptr : &plan, entry_aim ? &aim : nullptr);
             const auto& c = gr.control;
             std::printf("{\"recovery\": {\"ok\": true, \"guided6\": true, \"outcome\": \"%s\", \"reason\": \"%s\", \"feasible\": %s, "
                         "\"site\": \"%s\", \"entry_status\": \"%s\", \"t_end\": %.17g, ",
@@ -828,6 +879,19 @@ int run_recover(const std::vector<std::string>& a) {
                         "\"fin_saturated_s\": %.17g, \"rcs_saturated_s\": %.17g, \"control_steps\": %ld},\n",
                         c.max_error_deg, c.rms_error_deg, c.max_gimbal_deg, c.max_fin_deg, c.max_fin_hinge_nm, c.max_rcs_nm,
                         c.gimbal_saturated_s, c.fin_saturated_s, c.rcs_saturated_s, c.control_steps);
+            if (gr.entry_aim_used) {
+                std::printf(" \"entry_aim\": {\"tau_s\": %.17g, \"cap_deg\": %.17g, \"max_tilt_deg\": %.17g, "
+                            "\"miss_start_m\": %.17g, \"miss_end_m\": %.17g},\n",
+                            aim.tau_s, aim.cap_deg, gr.entry_aim_max_tilt_deg, gr.entry_miss_start_m, gr.entry_miss_end_m);
+            }
+            if (gr.plan_used) {
+                std::printf(" \"landing_plan\": {\"file\": \"%s\", \"wp\": %.17g, \"zeta\": %.17g, \"start_position_error_m\": %.17g, "
+                            "\"start_velocity_error_mps\": %.17g, \"max_position_error_m\": %.17g, \"max_velocity_error_mps\": %.17g, "
+                            "\"cone_limited_s\": %.17g, \"max_turn_cmd_deg_s\": %.17g},\n",
+                            json_escape(landing_plan_file).c_str(), plan.wp, plan.zeta, gr.plan_start_position_error,
+                            gr.plan_start_velocity_error, gr.plan_max_position_error, gr.plan_max_velocity_error,
+                            gr.plan_cone_limited_s, gr.plan_max_turn_cmd_deg_s);
+            }
             std::printf(" \"labels\": {\"model\": \"RB-c: 6-DoF booster, placeholder aerodynamics, actuators and glide values (UNRESOLVED)\", "
                         "\"capture\": \"reaching the approach gate is NOT tower capture\"}}}\n");
             if (!guided6_csv.empty()) {

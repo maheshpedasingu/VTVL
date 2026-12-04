@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <limits>
+#include <sstream>
 #include <numbers>
 #include <stdexcept>
 
@@ -151,7 +153,169 @@ Prediction predict(const recovery::Booster& b, const Body& body, const recovery:
     return o;
 }
 
+// S2c-A1: the impact if the entry burn continues retrograde (point mass, Ideal mode) until the coast prediction's
+// peaks are within the limits, then coasts. Not found if the reserve is reached, the air velocity turns upward or
+// 300 s pass.
+Prediction predict_through_burn(const recovery::Booster& b, const Body& body, const recovery::Environment& env,
+                                const recovery::Frames& fr, const recovery::Limits& lim, double t, X x, const EntryAim& aim,
+                                double reserve_mass, double predictor_step) {
+    const auto over = [&](const Prediction& q) { return !q.found || q.peak_q > lim.q_limit || q.peak_heat > lim.heat_limit; };
+    double next_check = t;
+    for (int k = 0; k < static_cast<int>(300.0 / aim.burn_step_s); ++k) {
+        if (t >= next_check - 1e-9) {
+            const Prediction q = predict(b, body, env, fr, t, x, 0.0, 0.0, predictor_step);
+            if (!over(q)) return q;
+            next_check = t + aim.check_s;
+        }
+        const Air A = air(env, pos(x));
+        const Vec3 va = detail::air_velocity(env, pos(x), vel(x), A.g);
+        if (dot(va, normalized(pos(x))) > 0.0 || x[13] <= reserve_mass) break;
+        x = rk4(b, body, env, Command{-1.0 * normalized(va), b.entry_fraction, kInf}, Mode::Ideal, x, aim.burn_step_s);
+        t += aim.burn_step_s;
+    }
+    return Prediction{};
+}
+
+std::vector<recovery::GateCheck> gate_checks(const recovery::Frames& fr, const recovery::GateTolerance& tol, double t, const X& x) {
+    const Vec3 d = recovery::eci_to_ecef(pos(x), t) - fr.gate;
+    const Vec3 w = recovery::ground_velocity_ecef(y3(x), t);
+    const auto mk = [](const char* n, double value, double limit) {
+        return recovery::GateCheck{n, value, limit, limit - std::abs(value), std::abs(value) <= limit};
+    };
+    return {mk("horizontal position error [m]", std::hypot(dot(d, fr.te), dot(d, fr.tn)), tol.horizontal_position),
+            mk("vertical position error [m]", dot(d, fr.tu), tol.vertical_position),
+            mk("horizontal speed [m/s]", std::hypot(dot(w, fr.te), dot(w, fr.tn)), tol.horizontal_speed),
+            mk("vertical speed [m/s]", dot(w, fr.tu), tol.vertical_speed)};
+}
+
+// The gate's local vertical in ECI at time t.
+Vec3 gate_up(const recovery::Frames& fr, double t) { return normalized(rot_z(fr.tu, earth::kRotationRate * t)); }
+
 }  // namespace
+
+// --- DC-3a stage 2c: the aimed entry burn ------------------------------------------------------------
+
+void EntryAim::validate() const {
+    if (!(tau_s > 0.0 && cap_deg >= 0.0 && cap_deg < 90.0 && probe_mps > 0.0 && burn_step_s > 0.0 && check_s >= burn_step_s)) {
+        throw std::invalid_argument("entry aim: tau, the probe and the steps must be > 0, check >= step, the cap in [0, 90) deg");
+    }
+}
+
+EntryAimCommand entry_aim_command(const EntryAim& a, double miss_e, double miss_n, const double J[2][2], const Vec3& retro,
+                                  const Vec3& d, const Vec3& c, double thrust_accel) {
+    EntryAimCommand o{retro, 0.0};
+    const double det = J[0][0] * J[1][1] - J[0][1] * J[1][0];
+    if (std::abs(det) < 1e-12 || !(thrust_accel > 0.0)) return o;
+    const double dvd = -(J[1][1] * miss_e - J[0][1] * miss_n) / det;   // along d, c [m/s]
+    const double dvc = -(-J[1][0] * miss_e + J[0][0] * miss_n) / det;
+    const Vec3 side = (d * dvd + c * dvc) * (1.0 / a.tau_s);
+    const double s = norm(side);
+    if (!(s > 0.0)) return o;
+    const double tilt = std::min(std::atan(s / thrust_accel), a.cap_deg * kDeg);
+    o.u = normalized(retro * std::cos(tilt) + normalized(side) * std::sin(tilt));
+    o.tilt_deg = tilt / kDeg;
+    return o;
+}
+
+// --- DC-3a stage 2: the planned landing burn ---------------------------------------------------------
+
+LandingPlan::Point LandingPlan::at(double time) const {
+    if (time <= t.front()) return {r.front(), v.front(), F.front(), m.front()};
+    if (time >= t.back()) return {r.back(), v.back(), F.back(), m.back()};
+    const auto it = std::upper_bound(t.begin(), t.end(), time);
+    const auto k = static_cast<std::size_t>(it - t.begin()) - 1;
+    const double s = (time - t[k]) / (t[k + 1] - t[k]);
+    const auto lerp = [s](const Vec3& a, const Vec3& b) { return a * (1.0 - s) + b * s; };
+    return {lerp(r[k], r[k + 1]), lerp(v[k], v[k + 1]), lerp(F[k], F[k + 1]), m[k] * (1.0 - s) + m[k + 1] * s};
+}
+
+void LandingPlan::validate() const {
+    const std::size_t n = t.size();
+    if (n < 2 || r.size() != n || v.size() != n || F.size() != n || m.size() != n) {
+        throw std::invalid_argument("landing plan: need at least two nodes, every column the same length");
+    }
+    for (std::size_t k = 0; k < n; ++k) {
+        if (!std::isfinite(t[k]) || !(m[k] > 0.0) || !std::isfinite(norm(r[k]) + norm(v[k]) + norm(F[k]))) {
+            throw std::invalid_argument("landing plan: non-finite value or mass <= 0");
+        }
+        if (k > 0 && !(t[k] > t[k - 1])) throw std::invalid_argument("landing plan: times must increase");
+    }
+    if (!(wp >= 0.0 && zeta >= 0.0 && cone_deg > 0.0 && cone_deg < 90.0)) {
+        throw std::invalid_argument("landing plan: gains must be >= 0 and the cone in (0, 90) deg");
+    }
+}
+
+LandingPlan read_landing_plan(const std::string& path) {
+    std::ifstream f(path);
+    if (!f) throw std::invalid_argument("landing plan: cannot open " + path);
+    LandingPlan p;
+    std::string line;
+    std::getline(f, line);   // header
+    while (std::getline(f, line)) {
+        if (line.empty()) continue;
+        std::stringstream ss(line);
+        std::string cell;
+        std::vector<double> c;
+        while (std::getline(ss, cell, ',')) c.push_back(std::stod(cell));
+        if (c.size() != 11) throw std::invalid_argument("landing plan: each row needs 11 values (t,x,y,z,vx,vy,vz,m,Fx,Fy,Fz)");
+        p.t.push_back(c[0]);
+        p.r.push_back({c[1], c[2], c[3]});
+        p.v.push_back({c[4], c[5], c[6]});
+        p.m.push_back(c[7]);
+        p.F.push_back({c[8], c[9], c[10]});
+    }
+    p.validate();
+    return p;
+}
+
+PlanCommand track(const LandingPlan& p, double t, double t_ff, const Vec3& r, const Vec3& v, const Vec3& up, const Vec3& u_prev,
+                  double max_turn) {
+    const auto q = p.at(t);
+    const auto f = p.at(t_ff);
+    const Vec3 dr = q.r - r;
+    const Vec3 dv = q.v - v;
+    const Vec3 a = f.F * (1.0 / f.m) + dr * (p.wp * p.wp) + dv * (2.0 * p.zeta * p.wp);
+    PlanCommand c;
+    c.position_error = norm(dr);
+    c.velocity_error = norm(dv);
+    c.accel = norm(a);
+    Vec3 want = c.accel > 1e-9 ? normalized(a) : u_prev;
+    const double cone = p.cone_deg * kDeg;
+    if (angle(want, up) > cone) {
+        c.cone_limited = true;
+        Vec3 side = want - up * dot(want, up);
+        if (norm(side) < 1e-12) side = cross(up, std::abs(up.x) < 0.9 ? Vec3{1.0, 0.0, 0.0} : Vec3{0.0, 1.0, 0.0});
+        want = normalized(up * std::cos(cone) + normalized(side) * std::sin(cone));
+    }
+    c.u = turn(u_prev, want, max_turn);
+    return c;
+}
+
+PlanFlight fly_plan_ideal(const recovery::Booster& b, const Body& body, const recovery::Environment& env, const recovery::Site& site,
+                          const recovery::GateTolerance& tol, const LandingPlan& plan, const recovery::Y& y0, double h) {
+    plan.validate();
+    if (!(h > 0.0)) throw std::invalid_argument("fly_plan_ideal: step must be > 0");
+    const recovery::Frames fr = recovery::make_frames(site);
+    const double t0 = plan.t.front();
+    const double t1 = plan.t.back();
+    X x = from_3dof(y0, normalized(plan.F.front()));
+    Vec3 u = normalized(plan.F.front());
+    PlanFlight out;
+    double t = t0;
+    while (t < t1 - 1e-9) {
+        const double hh = std::min(h, t1 - t);
+        const auto c = track(plan, t, t + 0.5 * hh, pos(x), vel(x), gate_up(fr, t), u, b.turn_rate_deg * kDeg * hh);
+        u = c.u;
+        out.max_position_error = std::max(out.max_position_error, c.position_error);
+        out.max_velocity_error = std::max(out.max_velocity_error, c.velocity_error);
+        x = rk4(b, body, env, Command{u, b.landing_fraction, c.accel}, Mode::Ideal, x, hh);
+        t += hh;
+    }
+    out.t_end = t;
+    out.x_end = x;
+    out.gate = gate_checks(fr, tol, t, x);
+    return out;
+}
 
 void Glide::validate() const {
     if (!(alpha_max_deg >= 0.0 && alpha_max_deg < 45.0 && trim_fraction > 0.0 && trim_fraction <= 1.0 && update_s > 0.0 &&
@@ -166,11 +330,14 @@ bool GuidedResult::feasible() const {
 
 GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actuation& act, const Glide& glide,
                         const recovery::Site& site, const recovery::GateTolerance& tol, const recovery::Limits& lim,
-                        const recovery::Guidance& g, const recovery::Options& o, double t0, const recovery::Y& y0, bool launch_site) {
+                        const recovery::Guidance& g, const recovery::Options& o, double t0, const recovery::Y& y0, bool launch_site,
+                        const LandingPlan* plan, const EntryAim* aim) {
     b.validate();
     body.validate(0.5 * b.diameter);
     act.validate();
     glide.validate();
+    if (plan) plan->validate();
+    if (aim) aim->validate();
     const recovery::Frames fr = recovery::make_frames(site);
     recovery::Options po = o;
     po.abort_enabled = false;   // the planner is used for its plan, not for its abort verdicts
@@ -272,6 +439,7 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
             R.entry_status = "NOT_NEEDED";
         } else {
             bool burning = false;
+            Vec3 aim_dir{0.0, 0.0, 0.0};   // S2c: the steering, as an offset from retrograde
             double reserve = kInf;
             double next_reserve = t;
             double next_pred = t;
@@ -295,6 +463,37 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
                         R.entry_status = "COMPLETE";
                         break;
                     }
+                    if (aim) {   // S2c-02: the miss and its sensitivity to the velocity along the lift axes
+                        const Air Aa = air(env, pos(x));
+                        const Basis bs = basis(detail::air_velocity(env, pos(x), vel(x), Aa.g), pos(x));
+                        const double res_m = b.dry + (std::isfinite(reserve) ? reserve : 0.0);
+                        const Prediction pb = predict_through_burn(b, body, env, fr, lim, t, x, *aim, res_m, glide.predictor_step_s);
+                        if (!R.entry_aim_used) R.entry_miss_start_m = pb.found ? pb.miss() : -1.0;
+                        R.entry_aim_used = true;
+                        aim_dir = Vec3{0.0, 0.0, 0.0};
+                        if (bs.ok && pb.found) {
+                            double J[2][2];
+                            bool okj = true;
+                            const Vec3 ax[2] = {bs.d, bs.c};
+                            for (int j = 0; j < 2 && okj; ++j) {
+                                X xp = x;
+                                xp[3] += ax[j].x * aim->probe_mps;
+                                xp[4] += ax[j].y * aim->probe_mps;
+                                xp[5] += ax[j].z * aim->probe_mps;
+                                const Prediction pp = predict_through_burn(b, body, env, fr, lim, t, xp, *aim, res_m, glide.predictor_step_s);
+                                okj = pp.found;
+                                J[0][j] = (pp.miss_e - pb.miss_e) / aim->probe_mps;
+                                J[1][j] = (pp.miss_n - pb.miss_n) / aim->probe_mps;
+                            }
+                            if (okj) {
+                                const Vec3 retro0 = -1.0 * normalized(detail::air_velocity(env, pos(x), vel(x), Aa.g));
+                                const double f = detail::thrust_n(b, Command{retro0, b.entry_fraction, kInf}, x[13], Aa.p);
+                                const auto ac = entry_aim_command(*aim, pb.miss_e, pb.miss_n, J, retro0, bs.d, bs.c, f / x[13]);
+                                aim_dir = ac.u - retro0;   // held as an offset from retrograde until the next update
+                                if (burning) R.entry_aim_max_tilt_deg = std::max(R.entry_aim_max_tilt_deg, ac.tilt_deg);
+                            }
+                        }
+                    }
                 }
                 const Air A = air(env, pos(x));
                 const Vec3 va = detail::air_velocity(env, pos(x), vel(x), A.g);
@@ -309,9 +508,10 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
                     break;
                 }
                 const Vec3 retro = -1.0 * normalized(va);
-                if (!burning && angle(body_x(x), retro) <= g.flip_tolerance_deg * kDeg) burning = true;
-                const Command c{retro, burning ? b.entry_fraction : 0.0, kInf};
-                const int ev = step(c, retro, hc);
+                const Vec3 dir = aim ? normalized(retro + aim_dir) : retro;
+                if (!burning && angle(body_x(x), dir) <= g.flip_tolerance_deg * kDeg) burning = true;
+                const Command c{dir, burning ? b.entry_fraction : 0.0, kInf};
+                const int ev = step(c, dir, hc);
                 if (ev == 1) {
                     R.entry_status = "DEPLETED";
                     R.entry_propellant = m_start - x[13];
@@ -321,6 +521,7 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
             }
         }
         R.entry_propellant = m_start - x[13];
+        if (aim) R.entry_miss_end_m = predict(b, body, env, fr, t, x, 0.0, 0.0, glide.predictor_step_s).miss();
     }
 
     // 3-4. Glide with the predictor-corrector until the planned landing ignition.
@@ -328,6 +529,12 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
     double ad = 0.0;
     double ac = 0.0;
     double t_ig = kInf;
+    if (plan) {   // S2-01: the glide flies unchanged to the plan's first time
+        if (plan->t.front() < t - 1e-9) {
+            throw std::invalid_argument("landing plan: its first time is before the glide starts");
+        }
+        t_ig = plan->t.front();
+    }
     double next_update = t;
     R.alpha_cap_min_deg = glide.alpha_max_deg;
     std::string plan_why;
@@ -338,7 +545,13 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
             // Ignition from the approved planner (ballistic descent from this state).
             const auto pl = recovery::fly_return(b, site, tol, lim, g, po, t, y3(x), false, recovery::Phase::Descent);
             ++R.planner_calls;
-            if (pl.landing_ignition > 0.0 && pl.landing_ignition <= t + glide.update_s) t_ig = std::max(t, pl.landing_ignition);
+            if (plan) {
+                if (pl.landing_ignition > 0.0 && pl.landing_ignition < t_ig - 1e-9) {
+                    throw std::invalid_argument("landing plan: the glide's own landing ignition comes before the plan's first time");
+                }
+            } else if (pl.landing_ignition > 0.0 && pl.landing_ignition <= t + glide.update_s) {
+                t_ig = std::max(t, pl.landing_ignition);
+            }
             if (pl.landing_ignition <= 0.0) plan_why = pl.reason;
             if (glide.enabled) {
                 const MassProperties mp = mass_properties(b, body, x[13]);
@@ -382,6 +595,34 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
     }
     R.landing_ignition = t;
     R.miss_at_ignition_m = predict(b, body, env, fr, t, x, 0.0, 0.0, glide.predictor_step_s).miss();
+
+    // 5'. DC-3a stage 2: track the plan (S2-02) every control period, then the gate at the plan's last time.
+    if (plan) {
+        R.plan_used = true;
+        R.plan_start_position_error = norm(plan->r.front() - pos(x));
+        R.plan_start_velocity_error = norm(plan->v.front() - vel(x));
+        Vec3 u = body_x(x);
+        const double t_end = plan->t.back();
+        while (t < t_end - 1e-9) {
+            const double h = std::min(hc, t_end - t);
+            const auto pc = track(*plan, t, t + 0.5 * h, pos(x), vel(x), gate_up(fr, t), u, b.turn_rate_deg * kDeg * h);
+            R.plan_max_turn_cmd_deg_s = std::max(R.plan_max_turn_cmd_deg_s, angle(u, pc.u) / kDeg / h);
+            u = pc.u;
+            R.plan_max_position_error = std::max(R.plan_max_position_error, pc.position_error);
+            R.plan_max_velocity_error = std::max(R.plan_max_velocity_error, pc.velocity_error);
+            if (pc.cone_limited) R.plan_cone_limited_s += h;
+            const int ev = step(Command{u, b.landing_fraction, pc.accel}, u, h);
+            if (ev == 1) return fall("propellant ran out during the planned landing burn");
+            if (ev == 2) return finish(recovery::Outcome::GroundImpact, "reached the ground before the plan's end");
+        }
+        R.gate = gate_checks(fr, tol, t, x);
+        std::string failed;
+        for (const auto& gc : R.gate) {
+            if (!gc.pass) failed += (failed.empty() ? "" : ", ") + gc.name;
+        }
+        return finish(failed.empty() ? recovery::Outcome::GateReached : recovery::Outcome::GateMissed,
+                      failed.empty() ? "" : "approach gate missed: " + failed);
+    }
 
     // 5. Landing burn: P19-05 ZEM/ZEV to the approach gate on the 6-DoF state.
     const Air Aig = air(env, pos(x));
