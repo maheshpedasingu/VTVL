@@ -78,6 +78,8 @@ struct Approach {                        // vehicle-specific (DC1-07)
     double support_fraction{0.8}, support_s{0.2};
     double hang_damping_nm_s{0.0};       // DC1-D3: after cut-off the vehicle's thrusters (RCS) damp the hanging swing,
     double hang_torque_max_nm{0.0};      // torque -c w_transverse (measured rates) limited to this; 0 = none
+    double hang_filter_tau_s{0.0};       // DC1-D3-A2: the damper's rate, low-passed (first order) with this time
+                                         // constant over the sensing samples; 0 = the raw measured rate
     // DC-6d (2026-12-02; owner's answer "Add propellant to the capture"): mass flow. isp_s = 0 (the default) keeps
     // DC-1's constant mass. Otherwise the engines use thrust / (g0 isp_s) per step; the mass and both inertias
     // fall with it (inertias in proportion to the mass: the thin-shell placeholder); when propellant_kg is used up

@@ -60,6 +60,7 @@ support_fraction = 0.8
 support_s = 0.2
 hang_damping_nm_s = 1.0e8        # DC1-D3 as amended (2026-11-29; first 7.0e7): after cut-off the thrusters damp the swing
 hang_torque_max_nm = 5.0e5        # about the pin axis (torque -c x measured rate, limited); inside torque_max_nm. Placeholders.
+hang_filter_tau_s = 0.0          # DC1-D3-A2: the raw measured rate (unchanged for the booster; the filter is the ship's)
 
 [arms]                           # DC1-08 (placeholders)
 open_deg = -20.0

@@ -347,7 +347,7 @@ _APPROACH_KEYS = {  # config key -> CLI name
     ("guidance", "abort_lateral_x_m"): "abort_lateral_x",
     ("guidance", "abort_tilt_deg"): "abort_tilt_deg", ("guidance", "support_fraction"): "support_fraction",
     ("guidance", "support_s"): "support_s", ("guidance", "hang_damping_nm_s"): "hang_damping",
-    ("guidance", "hang_torque_max_nm"): "hang_torque_max",
+    ("guidance", "hang_torque_max_nm"): "hang_torque_max", ("guidance", "hang_filter_tau_s"): "hang_filter_tau",
 }
 
 

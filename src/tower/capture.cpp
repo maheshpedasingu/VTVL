@@ -46,6 +46,7 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
     S s = s0;
     core::Rng rng(se.seed, 7);
     if (!(ap.isp_s >= 0.0 && ap.propellant_kg >= 0.0)) throw std::invalid_argument("capture: invalid isp or propellant");
+    if (!(ap.hang_filter_tau_s >= 0.0)) throw std::invalid_argument("capture: hang_filter_tau must be >= 0");
     const bool flow = ap.isp_s > 0.0;
     Interface vv = v;                                    // the vehicle as it is now (its mass falls with flow on)
     double W = v.mass_kg * tw.gravity;
@@ -60,6 +61,8 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
     const long m_every = std::max(1L, static_cast<long>(std::llround(1.0 / (se.rate_hz * dt_s))));
     const long tr_every = std::max(1L, static_cast<long>(std::llround(0.05 / dt_s)));
     Vec3 mp{}, mv{}, mw{}, raw{};
+    Vec3 hw{};                         // DC1-D3-A2: the damper's filtered rate
+    bool have_hw = false;
     bool have_meas = false;
     double sqf = 0.0;
     Quaternion mq = q_of(s);
@@ -94,6 +97,12 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
                 mq = core::normalized(mq * core::from_axis_angle(Vec3{0.0, 1.0, 0.0}, se.att_bias_y_deg * kDeg));
             mw = at(s, WX) + Vec3{rng.normal(se.rate_sigma_deg_s * kDeg), rng.normal(se.rate_sigma_deg_s * kDeg),
                                   rng.normal(se.rate_sigma_deg_s * kDeg)};
+            if (!have_hw || !(ap.hang_filter_tau_s > 0.0)) {
+                hw = mw;
+                have_hw = true;
+            } else {
+                hw = hw + std::min(1.0, dtm / ap.hang_filter_tau_s) * (mw - hw);
+            }
             sq += dot(raw - rp, raw - rp);
             sqf += dot(mp - rp, mp - rp);
             ++nm;
@@ -215,7 +224,7 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
             in.torque_B = {0.0, 0.0, 0.0};
         }
         if (cut && ap.hang_damping_nm_s > 0.0) {   // DC1-D3: the thrusters damp the hanging swing
-            Vec3 tq{0.0, -ap.hang_damping_nm_s * mw.y, -ap.hang_damping_nm_s * mw.z};
+            Vec3 tq{0.0, -ap.hang_damping_nm_s * hw.y, -ap.hang_damping_nm_s * hw.z};   // hw = mw when the filter is off
             for (double* c : {&tq.y, &tq.z}) *c = std::clamp(*c, -ap.hang_torque_max_nm, ap.hang_torque_max_nm);
             in.torque_B = tq;
         }

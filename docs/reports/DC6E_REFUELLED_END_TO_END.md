@@ -6,7 +6,33 @@ owner's answers of 2026-12-02: "65,702 kg, guidance knows (Recommended)" and "Al
 (Recommended)". True states, 3-DoF, G3 to the entry interface; the Phase 16 entry model and guidance; DC-6c's descent;
 DC-1's capture. Every value is an UNRESOLVED placeholder. Linux GCC 13, 2026-12-02; the Windows run is not yet recorded.
 
-## 0b. Update 2026-12-03 (latest): the first correction on DC-5c's target (DC6-03-A2), official
+## 0c. Update 2026-12-04 (latest): CAP-8, the hang damper's rate filtered (DC1-D3-A2), official
+
+**Captured end to end: 185, 176 and 178 of 200 at 0°, 330° and 225° (539 of 600; was 533), and the error-free run
+at each.** Only the capture changed. The 544 gate states of section 0b were captured again with DC1-D3-A2; 542 are
+captured.
+
+- **What failed before.** All eight DC-6e capture failures broke only CAP-8 ("the swing does not decay"), with
+  near-perfect contact: 0.002 to 0.028 m off, 0.4 m/s down, tilt 0.02 to 0.06°. They were the quietest catches,
+  with an early swing of 0.017 to 0.028 °/s against 0.07 to 0.13 °/s in passing runs.
+- **The cause.** After cut-off the swing does not settle to zero but to a floor of about 0.01 °/s, in passes and
+  failures alike. With the sensed rate noise set to zero, the floor drops 10 to 20 times, and all three failures
+  re-run that way are captured. The hang damper (DC1-D3, torque −1.5e7 × the measured rate) used the raw 20 Hz rate
+  with its 0.05 °/s noise. So it pushed sensor noise into the hanging ship, and a near-motionless catch then failed
+  the ratio test (late ≤ 0.5 × early) against that floor.
+- **The fix (DC1-D3-A2, approved 2026-12-04).** The damper's rate is low-passed (first order, τ = 1 s, UNRESOLVED;
+  `hang_filter_tau_s` in `capture_spacecraft.toml`; the booster's is 0, unchanged).
+- **Choosing τ.** A sweep of τ on 11 cases (the eight failures plus three passes) captured 3, 9, 9, 6 and 3 for
+  τ = 0, 1, 2, 3 and 5 s. A longer filter lags the swing and damps it less.
+- **What is left.** Two failures, both CAP-8 only: 330° run 198 (ratio 0.59) and 225° run 56 (0.53). Their early
+  swings (0.025 and 0.017 °/s) are below one standard deviation of the rate sensor's noise.
+- **Checks.**
+  - DC-1's study: 40 seeds × three clearances all captured for the spacecraft; the failure scenarios keep their
+    outcomes.
+  - C++ 346 tests and the tower, DC-6d and DC-6e Python tests (`--full`) pass.
+  - CAP-8 itself is unchanged.
+
+## 0b. Update 2026-12-03: the first correction on DC-5c's target (DC6-03-A2), official (captures superseded by 0c)
 
 **Captured end to end: 182, 173 and 178 of 200 at 0°, 330° and 225° (533 of 600; with section 0a's settings: 182,
 176, 172 = 530), and the error-free run at each. No run misses the tower at entry any more (was 11, 12, 12).**

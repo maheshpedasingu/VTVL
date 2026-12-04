@@ -87,6 +87,7 @@ bool set_capture(Capture& c, const std::string& g, const std::string& k, double 
             {"abort_height", &a.abort_height_m}, {"abort_lateral", &a.abort_lateral_m}, {"abort_lateral_x", &a.abort_lateral_x_m}, {"abort_tilt_deg", &a.abort_tilt_deg},
             {"support_fraction", &a.support_fraction}, {"support_s", &a.support_s},
             {"hang_damping", &a.hang_damping_nm_s}, {"hang_torque_max", &a.hang_torque_max_nm},
+            {"hang_filter_tau", &a.hang_filter_tau_s},
             {"isp", &a.isp_s}, {"propellant", &a.propellant_kg}};   // DC-6d mass flow (isp 0: off, DC-1)
         const auto it = m.find(k);
         if (it == m.end()) throw std::invalid_argument("unknown approach value: " + k);

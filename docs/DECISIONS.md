@@ -1871,3 +1871,94 @@ both (Recommended)", "Turn upright at minimum thrust first (Recommended)", then 
 - Code: `dc6e_campaign.SITE_FROM`; `Settle::upright_first` with `--settle-upright-first` (off). Tests in
   `test_dc6e.py`.
 - Windows MSVC run of DC6-06-A3 recorded: 341 of 341 and 12 of 12 passed.
+
+**DC-3a: optimised landing guidance for the booster (2026-12-03; answers "Optimised landing guidance study
+(Recommended)", then "Two stages, as proposed (Recommended)", "Six H2 cells + 2 diagnostics (Recommended)", "Accept
+as UNRESOLVED placeholders (Recommended)").**
+- Spec `docs/specs/DC3A_OPTIMISED_LANDING_GUIDANCE.md` approved: stage 1 plans the landing burn offline (Python,
+  SciPy collocation) from the flown 6-DoF glide; stage 2 (6-DoF flight in C++) only if a burn exists, after a
+  check-in. Placeholders (UNRESOLVED): thrust cone 30 deg, glide slope 5 deg, N = 40.
+- Stage 1 result (`docs/reports/DC3A_LANDING_OPTIMISATION.md`): a burn to the gate exists for five of the six H2
+  cells (N2 at 0.40, 0.30, 0.20; N3 at 0.30, 0.20): ignition 1.4 to 2 km above the gate, 11 to 12.5 s, 4.7 to 5.3 t
+  left at the gate, every plan replayed inside the full box. None found for N3 at 0.40 (its minimum thrust reaches
+  4 g after 7 t) nor for the two diagnostics outside H2 (solver only). Every plan bounds the 30 deg cone: at 15 deg
+  N2 at 0.40 has none, N2 at 0.30 still has one.
+- Not met, reported: the mesh criterion (0.5 %) for N2 at 0.40 (0.78 % at 2N, 1.25 % at 4N) and N3 at 0.30
+  (0.98 %); 4N run on one cell only; trust-constr confirms feasibility but stops at its evaluation limit.
+- DC3a-A1 (how stage 1 was carried out, including the new planning-box placeholder at half the S-08 box) PROPOSED.
+- Found (fundamental, for DC-3): with two engines the minimum thrust is 2.1 times the weight at the gate, so DC-1's
+  hovering capture does not apply as it stands (DC1-D1 to be reconciled, DC3a-09).
+- Code: `python/vtvl/landing_opt.py` (new), `python/tests/test_landing_opt.py` (5 tests, 2 of them `full`). No
+  existing code changed.
+
+**DC3a-A1 and DC3a-A2: the DC-3a stage-1 check-in (2026-12-03; answers "2 engines, min 0.30 (Recommended)", "Approve
+DC3a-A1 (Recommended)", "Accept, report the 2N value (Recommended)").**
+- DC3a-A1 approved: stage 1 as carried out (planning box at half the S-08 box, UNRESOLVED; ignition at samples of the
+  flown glide; turn rate as a constraint; minimum throttle and 4 g both hard; the 1-D reference; bounds for
+  infeasibility).
+- Mesh shortfall accepted: propellant reported at 2N, uncertain by about 1 %.
+- DC3a-A2 approved: stage 2 flies two of nine engines at minimum throttle 0.30 (DC-2 cell N2_t0.30) as the booster's
+  landing-engine placeholder (UNRESOLVED). DC1-D1 still to be reconciled before DC-3.
+
+**DC3a-A3: stage 2 tracks the plan, no re-solve (2026-12-03; answer "Track the plan, no re-solve (Recommended)").**
+- Fundamental issue: the C++ code has no optimiser and no solver library is available. Stage 2 flies the stage-1
+  plan (Python, once) in the 6-DoF model: attitude and throttle follow the plan, with feedback on the deviation from
+  the planned trajectory (gains to be proposed, UNRESOLVED). DC3a-02's in-flight re-solve is replaced; no C++ solver.
+
+**DC-3a stage 2: the plan flown in 6-DoF (2026-12-03; answers "Both plans, margins as proposed (Recommended)", "wp
+0.5, ζp 0.8 (Recommended)", "Approve S2-01, S2-04 to S2-07 (Recommended)").**
+- Spec `docs/specs/DC3A_STAGE2_PLAN_TRACKING.md` approved and built.
+- Code: `--landing-plan FILE`, `--landing-plan-gains WP ZETA` and `--landing-plan-ideal` on `vtvl_orbit recover
+  --guided6`; `LandingPlan`, `track`, `fly_plan_ideal` in `booster6dof_guided`. The feed-forward is taken at the
+  middle of each control period. `landing_opt.py --stage2`. Tests: `test_dc3a_tracking.cpp` (4),
+  `test_dc3a_stage2.py` (2, one `full`).
+- Corrected (my error): the DC-3a spec and stage-1 report said the 6-DoF model has a 0.2 s throttle lag; it has none.
+- Result: no flight reaches the gate (N2_t0.30, three ignitions × two plans). Stage-1 plans miss by 75 to 423 m or
+  run out of propellant. Margin plans exist only at the best ignition, and that flight loses control.
+- Found (fundamental): the plan is a point mass with drag only. In 6-DoF its 30° thrust tilt at 200 to 300 m/s is
+  an angle of attack of up to 41°, about 2 MN of normal force that the plan doesn't have. The linear,
+  no-stall normal force is outside its range there (the glide is capped at 10°). Ways forward proposed in the
+  report, section 4; nothing decided.
+
+**DC-3a stage 2b, step 1: plan with the 6-DoF aerodynamics (2026-12-04; answers "Both: aero planner, then re-aim
+glide (Recommended)", then "Change the limits" → "10° (proposed)", "2 kPa (proposed)"; step-2 preference "Aim the
+entry burn").**
+- Corrected (my error): the stage-2 report said the glide ends short because of its aim. It aims at the site, but
+  its angle of attack sits on the fin-trim cap (4.11°) for the whole glide, so the 356 m miss is a limit of
+  authority. "Re-aim the glide" is withdrawn; the owner chose to aim the entry burn instead.
+- Spec `docs/specs/DC3A_STAGE2B_AERO_PLANNER.md` approved and built: `landing_opt.py --aero` (the RB-a axial and
+  normal force with the body axis along the thrust, the angle of attack ≤ 10° while q ≥ 2 kPa, UNRESOLVED), the
+  trim report, and a closest-miss diagnostic. Test: the planner force against `booster6dof.aero_load`.
+- Result: no burn for N2_t0.30 (41 samples: 38 solver-only, 3 proven too low). The smallest reachable miss is
+  about 185 m (ignition 1.8 km above the gate). Stage 2 was not flown again.
+- Proposed next: `docs/specs/DC3A_STAGE2C_ENTRY_AIM.md` (aim the entry burn; PROPOSED).
+
+**DC-3a stage 2c: aim the entry burn (2026-12-04; answers "Approve as proposed (Recommended)", then "Predict through
+the burn's end (Recommended)").**
+- Built: `--entry-aim [TAU CAP]` (off by default), `EntryAim`, `entry_aim_command`, and the through-burn predictor
+  (S2c-A1). Unit test `DC3aEntryAim.NoMissNoTiltAndTheCapHolds`.
+- Result: aiming makes it worse. The glide's miss is 3.8 km (first law) and 5.2 km (S2c-A1) against 356 m unaimed.
+  The tilt sits on its 3° cap throughout; H2 holds (59.77 and 59.87 kPa).
+- Found (fundamental): the unaimed miss is along the track (−356 m, 8 m across). The along-track impact is set by
+  when the entry burn stops, which is checked every 0.1 s (about 4 m/s, likely hundreds of metres at the ground;
+  inferred, not yet measured). Landing farther needs an earlier stop, which H2 (59.90 of 60 kPa) does not allow.
+  Options in the report, section 4; nothing decided.
+
+**DC3a-CLOSE: DC-3a closed (2026-12-04; answer "Close DC-3a, move on (Recommended)").**
+- No feasible booster return for N2_t0.30 under the current placeholders. DC-3 and DC-7 remain BLOCKED.
+- The stage 2/2b/2c options (`--landing-plan`, `--entry-aim`, `landing_opt.py --aero/--stage2`) stay in the code,
+  off by default, with their tests.
+- Open levers, not decided: a continuous entry cutoff with cross-track aim; more glide authority (fin
+  placeholders). Next work: the other DC programme items (DC1-D1 reconciliation, CAP-8, the DC-4b/4c open items).
+
+**DC1-D3-A2: the hang damper's rate filtered (2026-12-04; answers "CAP-8 swing failures (Recommended)", then "Low-pass
+the damper's rate (Recommended)").**
+- Found: all eight DC-6e capture failures broke only CAP-8. The hang damper used the raw sensed rate (0.05 °/s noise)
+  and pushed the noise into the hanging ship, leaving a ~0.01 °/s floor. The quietest catches then failed the
+  ratio test. With zero rate noise, the failures are captured.
+- Change: `Approach::hang_filter_tau_s` (first-order low-pass of the damper's rate over the sensing samples; 0 = the
+  raw rate, as before). Spacecraft 1.0 s (UNRESOLVED), booster 0 (unchanged). CLI `--set approach.hang_filter_tau`.
+  CAP-8 unchanged.
+- Result: DC-6e captures 542 of 544 gate states; end to end 539 of 600 (was 533). Two CAP-8 failures remain, with
+  early swings below the rate sensor's 1σ. τ sweep (11 cases): 0/1/2/3/5 s → 3/9/9/6/3 captured. DC-1's
+  spacecraft seeds and scenarios unchanged in outcome. All tests pass.

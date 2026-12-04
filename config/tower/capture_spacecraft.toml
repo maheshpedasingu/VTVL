@@ -61,6 +61,8 @@ support_fraction = 0.8
 support_s = 0.2
 hang_damping_nm_s = 1.5e7        # DC1-D3 as amended (2026-11-29): the spacecraft's own thruster damping (without it, 33 of
 hang_torque_max_nm = 2.0e5        # 40 seeds fail CAP-8). Placeholders.
+hang_filter_tau_s = 1.0          # DC1-D3-A2 (2026-12-04): the damper's rate low-passed; the raw rate fed the 0.05 deg/s
+                                 # sensor noise into the hanging vehicle (the CAP-8 failures of DC-6e). UNRESOLVED.
 
 [arms]
 open_deg = -20.0
