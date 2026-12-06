@@ -301,3 +301,35 @@ preview/         vtvl_preview.html: the ready-made mission preview, opens in a b
 **The 3D models** keep their licences above.
 
 **Not affiliated with any company.** The vehicles are hypothetical. The Starship model is only a visual stand-in.
+
+---
+
+## About the Author
+
+**Mahesh Pedasingu**
+*Independent Developer | Aspiring Aerospace Engineer*
+
+I am an aspiring engineer driven by curiosity about science, technology, space exploration, and the engineering
+systems that make seemingly impossible things possible.
+
+My interests include rocket propulsion, orbital mechanics, spacecraft, reusable launch vehicles, robotics, artificial
+intelligence, and computational physics.
+
+VTVL is more than a software project to me. It is an opportunity to explore engineering principles, transform
+theoretical knowledge into computational models, investigate technical limitations, and understand the complexity of
+reusable space transportation.
+
+I believe that engineering begins with curiosity, grows through experimentation, and advances through the courage to
+question what already exists.
+
+I am building this project not simply to create something impressive, but to learn, experiment, make mistakes, solve
+problems, and continuously improve.
+
+**My philosophy:**
+
+> *"We are humans. We imagine what does not yet exist, question what we do not understand, and build what once seemed
+> impossible."*
+
+The journey is as important as the destination.
+
+— Mahesh Pedasingu
