@@ -2175,3 +2175,15 @@ throttle 0.25 (Recommended)", "Study a faster capture (Recommended)", "End the b
 
 **Windows full validation recorded (2026-12-06):** Python `--full` 522 passed, 1 skipped (84.1 min), on the owner's
 machine; committed as `3b55528`. The programme is validated on both platforms.
+
+**Open-source readiness (2026-12-06; owner: "make a perfect read me ... where user can easly run this project").**
+- **README rewritten for newcomers:** the live preview, quick start (Windows and Linux), things to run, tests,
+  troubleshooting, the models' sources and licences. The former phase-by-phase status moved to `docs/STATUS.md`.
+- **The preview's DC-3 inputs moved from the ignored `runs/` to the tracked `data/dc3/`** (4 small files), so a fresh
+  clone can build the page. The defaults in `preview_dc7` point there. Verified: the preview test passes with `runs/`
+  hidden.
+- **`tools/make_preview.ps1`:** the 3D models are optional (a missing one is left out with a warning). `-Publish`
+  copies the page to `preview/vtvl_preview.html`, the copy kept in the repository. The owner chose local only: "there
+  is no live link, i think it should run localy". There is no GitHub Pages site.
+- **`.gitignore`:** ignores the root `vtvl_preview.html` (generated) and keeps `data/dc3/*.csv`. The repository's
+  copy, `preview/vtvl_preview.html`, is tracked.

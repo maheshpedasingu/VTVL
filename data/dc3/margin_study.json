@@ -1,0 +1,582 @@
+{
+ "label": "STUDY, HYPOTHETICAL VEHICLE (E3): DC-3's margin plan over the landing window; nothing adopted; every value UNRESOLVED",
+ "window": {
+  "first_t": 479.266706535245,
+  "last_t": 484.76670653524,
+  "highest_m": 2684.552182804984,
+  "lowest_m": 1035.8006350030425
+ },
+ "rows": [
+  {
+   "t": 478.7667065352455,
+   "plan_found": false,
+   "violation": 463.19066013608557
+  },
+  {
+   "t": 479.266706535245,
+   "plan_found": false,
+   "violation": 1173.4702001151863
+  },
+  {
+   "t": 479.76670653524457,
+   "plan_found": false,
+   "violation": 804.5900642358454
+  },
+  {
+   "t": 480.2667065352441,
+   "plan_found": false,
+   "violation": 232.3774802238423
+  },
+  {
+   "t": 480.76670653524366,
+   "plan_found": false,
+   "violation": 24.01274412193033
+  },
+  {
+   "t": 481.2667065352432,
+   "plan_found": true,
+   "violation": 4.0973691106671595e-10,
+   "planned": {
+    "nodes": 40,
+    "burn_time_s": 13.760732859267373,
+    "propellant_left_kg": 5437.255041969183,
+    "binding": [
+     "throttle min",
+     "turn rate",
+     "4 g",
+     "gate horizontal position",
+     "gate vertical position",
+     "gate horizontal speed",
+     "gate vertical speed"
+    ]
+   },
+   "flown": {
+    "outcome": "GATE_REACHED",
+    "reason": "",
+    "feasible": true,
+    "propellant": {
+     "start_kg": 167694.09678400002,
+     "left_kg": 5343.769408578839,
+     "entry_kg": 144727.83597206092
+    },
+    "flown": {
+     "peak_q": 59798.79443219971,
+     "q_limit": 60000,
+     "peak_heat": 13384.650920862985,
+     "heat_limit": 1000000
+    },
+    "gate": [
+     {
+      "name": "horizontal position error [m]",
+      "value": 0.4674694485451035,
+      "limit": 5,
+      "margin": 4.532530551454896,
+      "pass": true
+     },
+     {
+      "name": "vertical position error [m]",
+      "value": 2.5041769160743437,
+      "limit": 5,
+      "margin": 2.4958230839256563,
+      "pass": true
+     },
+     {
+      "name": "horizontal speed [m/s]",
+      "value": 1.669389425390164,
+      "limit": 2,
+      "margin": 0.330610574609836,
+      "pass": true
+     },
+     {
+      "name": "vertical speed [m/s]",
+      "value": -2.3953141124454222,
+      "limit": 5,
+      "margin": 2.6046858875545778,
+      "pass": true
+     }
+    ],
+    "control": {
+     "max_error_deg": 10.644428907085162,
+     "rms_error_deg": 1.1678855053452322,
+     "max_gimbal_deg": 4.793279465497772,
+     "max_fin_deg": 24.999999999999993,
+     "max_fin_hinge_nm": 34822.6228448727,
+     "max_rcs_nm": 6493553.228611781,
+     "gimbal_saturated_s": 0,
+     "fin_saturated_s": 25.19999999999955,
+     "rcs_saturated_s": 0,
+     "control_steps": 18015
+    },
+    "landing_plan": {
+     "file": "/tmp/dc3m/margin_481.267.csv",
+     "wp": 0.5,
+     "zeta": 0.8,
+     "start_position_error_m": 0,
+     "start_velocity_error_mps": 1.4210854715202004e-13,
+     "max_position_error_m": 4.809949436947724,
+     "max_velocity_error_mps": 4.398738632371776,
+     "cone_limited_s": 0,
+     "max_turn_cmd_deg_s": 10.000000000000322
+    }
+   }
+  },
+  {
+   "t": 481.76670653524275,
+   "plan_found": true,
+   "violation": 1.592437293140847e-08,
+   "planned": {
+    "nodes": 40,
+    "burn_time_s": 12.549294260366914,
+    "propellant_left_kg": 5985.68405819661,
+    "binding": [
+     "throttle min",
+     "turn rate",
+     "angle of attack",
+     "4 g",
+     "gate horizontal position",
+     "gate vertical position",
+     "gate horizontal speed",
+     "gate vertical speed"
+    ]
+   },
+   "flown": {
+    "outcome": "GATE_MISSED",
+    "reason": "approach gate missed: horizontal position error [m], horizontal speed [m/s]",
+    "feasible": false,
+    "propellant": {
+     "start_kg": 167694.09678400002,
+     "left_kg": 5853.60473290112,
+     "entry_kg": 144727.83597206092
+    },
+    "flown": {
+     "peak_q": 59798.79443219971,
+     "q_limit": 60000,
+     "peak_heat": 13384.650920862985,
+     "heat_limit": 1000000
+    },
+    "gate": [
+     {
+      "name": "horizontal position error [m]",
+      "value": 13.866000096251824,
+      "limit": 5,
+      "margin": -8.866000096251824,
+      "pass": false
+     },
+     {
+      "name": "vertical position error [m]",
+      "value": 3.752363119295073,
+      "limit": 5,
+      "margin": 1.2476368807049272,
+      "pass": true
+     },
+     {
+      "name": "horizontal speed [m/s]",
+      "value": 8.429129751104682,
+      "limit": 2,
+      "margin": -6.429129751104682,
+      "pass": false
+     },
+     {
+      "name": "vertical speed [m/s]",
+      "value": -2.582871632729689,
+      "limit": 5,
+      "margin": 2.417128367270311,
+      "pass": true
+     }
+    ],
+    "control": {
+     "max_error_deg": 10.717898655821797,
+     "rms_error_deg": 1.8912813202576377,
+     "max_gimbal_deg": 5.953206336174538,
+     "max_fin_deg": 24.999999999999993,
+     "max_fin_hinge_nm": 34822.6228448727,
+     "max_rcs_nm": 6493553.228611781,
+     "gimbal_saturated_s": 0,
+     "fin_saturated_s": 25.19999999999955,
+     "rcs_saturated_s": 0,
+     "control_steps": 17979
+    },
+    "landing_plan": {
+     "file": "/tmp/dc3m/margin_481.767.csv",
+     "wp": 0.5,
+     "zeta": 0.8,
+     "start_position_error_m": 0,
+     "start_velocity_error_mps": 1.797546735911271e-13,
+     "max_position_error_m": 16.329429606845906,
+     "max_velocity_error_mps": 11.377759052001966,
+     "cone_limited_s": 0,
+     "max_turn_cmd_deg_s": 10.00000000000032
+    }
+   }
+  },
+  {
+   "t": 482.2667065352423,
+   "plan_found": true,
+   "violation": 9.155028735108317e-10,
+   "planned": {
+    "nodes": 40,
+    "burn_time_s": 11.611308492062395,
+    "propellant_left_kg": 6343.942919434106,
+    "binding": [
+     "throttle min",
+     "turn rate",
+     "angle of attack",
+     "4 g",
+     "gate horizontal position",
+     "gate vertical position",
+     "gate horizontal speed",
+     "gate vertical speed"
+    ]
+   },
+   "flown": {
+    "outcome": "GATE_MISSED",
+    "reason": "approach gate missed: horizontal position error [m], vertical position error [m], horizontal speed [m/s]",
+    "feasible": false,
+    "propellant": {
+     "start_kg": 167694.09678400002,
+     "left_kg": 6186.5084084056725,
+     "entry_kg": 144727.83597206092
+    },
+    "flown": {
+     "peak_q": 59798.79443219971,
+     "q_limit": 60000,
+     "peak_heat": 13384.650920862985,
+     "heat_limit": 1000000
+    },
+    "gate": [
+     {
+      "name": "horizontal position error [m]",
+      "value": 14.036171600399584,
+      "limit": 5,
+      "margin": -9.036171600399584,
+      "pass": false
+     },
+     {
+      "name": "vertical position error [m]",
+      "value": 5.239671071957902,
+      "limit": 5,
+      "margin": -0.23967107195790227,
+      "pass": false
+     },
+     {
+      "name": "horizontal speed [m/s]",
+      "value": 17.1600667860346,
+      "limit": 2,
+      "margin": -15.160066786034601,
+      "pass": false
+     },
+     {
+      "name": "vertical speed [m/s]",
+      "value": -4.448663336424302,
+      "limit": 5,
+      "margin": 0.5513366635756984,
+      "pass": true
+     }
+    ],
+    "control": {
+     "max_error_deg": 10.757027350556012,
+     "rms_error_deg": 1.819811782531296,
+     "max_gimbal_deg": 5.821866309651235,
+     "max_fin_deg": 24.999999999999993,
+     "max_fin_hinge_nm": 34822.6228448727,
+     "max_rcs_nm": 6493553.228611781,
+     "gimbal_saturated_s": 0,
+     "fin_saturated_s": 25.19999999999955,
+     "rcs_saturated_s": 0,
+     "control_steps": 17957
+    },
+    "landing_plan": {
+     "file": "/tmp/dc3m/margin_482.267.csv",
+     "wp": 0.5,
+     "zeta": 0.8,
+     "start_position_error_m": 1.1641532182693481e-10,
+     "start_velocity_error_mps": 1.9895196601282805e-13,
+     "max_position_error_m": 25.646326186268787,
+     "max_velocity_error_mps": 18.00328056107639,
+     "cone_limited_s": 0,
+     "max_turn_cmd_deg_s": 10.000000000000261
+    }
+   }
+  },
+  {
+   "t": 482.76670653524184,
+   "plan_found": true,
+   "violation": 5.984102102729594e-11,
+   "planned": {
+    "nodes": 40,
+    "burn_time_s": 10.837176822321554,
+    "propellant_left_kg": 6587.046053741156,
+    "binding": [
+     "throttle min",
+     "turn rate",
+     "angle of attack",
+     "4 g",
+     "gate horizontal position",
+     "gate vertical position",
+     "gate horizontal speed",
+     "gate vertical speed"
+    ]
+   },
+   "flown": {
+    "outcome": "GATE_MISSED",
+    "reason": "approach gate missed: horizontal position error [m], vertical position error [m], horizontal speed [m/s], vertical speed [m/s]",
+    "feasible": false,
+    "propellant": {
+     "start_kg": 167694.09678400002,
+     "left_kg": 6377.0559339666215,
+     "entry_kg": 144727.83597206092
+    },
+    "flown": {
+     "peak_q": 59798.79443219971,
+     "q_limit": 60000,
+     "peak_heat": 13384.650920862985,
+     "heat_limit": 1000000
+    },
+    "gate": [
+     {
+      "name": "horizontal position error [m]",
+      "value": 24.966409415888965,
+      "limit": 5,
+      "margin": -19.966409415888965,
+      "pass": false
+     },
+     {
+      "name": "vertical position error [m]",
+      "value": 8.908160492481889,
+      "limit": 5,
+      "margin": -3.9081604924818887,
+      "pass": false
+     },
+     {
+      "name": "horizontal speed [m/s]",
+      "value": 20.926224745938274,
+      "limit": 2,
+      "margin": -18.926224745938274,
+      "pass": false
+     },
+     {
+      "name": "vertical speed [m/s]",
+      "value": -6.3848100506336944,
+      "limit": 5,
+      "margin": -1.3848100506336944,
+      "pass": false
+     }
+    ],
+    "control": {
+     "max_error_deg": 10.978807511366982,
+     "rms_error_deg": 1.7294965762677887,
+     "max_gimbal_deg": 5.558724430056428,
+     "max_fin_deg": 24.999999999999993,
+     "max_fin_hinge_nm": 34822.6228448727,
+     "max_rcs_nm": 6493553.228611781,
+     "gimbal_saturated_s": 0,
+     "fin_saturated_s": 25.19999999999955,
+     "rcs_saturated_s": 0,
+     "control_steps": 17943
+    },
+    "landing_plan": {
+     "file": "/tmp/dc3m/margin_482.767.csv",
+     "wp": 0.5,
+     "zeta": 0.8,
+     "start_position_error_m": 0,
+     "start_velocity_error_mps": 1.4210854715202004e-13,
+     "max_position_error_m": 39.141198074052014,
+     "max_velocity_error_mps": 21.6623509878246,
+     "cone_limited_s": 1.0000000000000004,
+     "max_turn_cmd_deg_s": 10.000000000000295
+    }
+   }
+  },
+  {
+   "t": 483.2667065352414,
+   "plan_found": true,
+   "violation": 9.947598300641403e-11,
+   "planned": {
+    "nodes": 40,
+    "burn_time_s": 10.194069716140895,
+    "propellant_left_kg": 6741.503402111906,
+    "binding": [
+     "throttle min",
+     "turn rate",
+     "4 g",
+     "gate horizontal position",
+     "gate vertical position",
+     "gate horizontal speed",
+     "gate vertical speed"
+    ]
+   },
+   "flown": {
+    "outcome": "GATE_MISSED",
+    "reason": "approach gate missed: horizontal position error [m], horizontal speed [m/s]",
+    "feasible": false,
+    "propellant": {
+     "start_kg": 167694.09678400002,
+     "left_kg": 6439.965373444633,
+     "entry_kg": 144727.83597206092
+    },
+    "flown": {
+     "peak_q": 59798.79443219971,
+     "q_limit": 60000,
+     "peak_heat": 13384.650920862985,
+     "heat_limit": 1000000
+    },
+    "gate": [
+     {
+      "name": "horizontal position error [m]",
+      "value": 5.799499204474467,
+      "limit": 5,
+      "margin": -0.7994992044744667,
+      "pass": false
+     },
+     {
+      "name": "vertical position error [m]",
+      "value": -0.885188081503153,
+      "limit": 5,
+      "margin": 4.114811918496847,
+      "pass": true
+     },
+     {
+      "name": "horizontal speed [m/s]",
+      "value": 18.3732801199407,
+      "limit": 2,
+      "margin": -16.3732801199407,
+      "pass": false
+     },
+     {
+      "name": "vertical speed [m/s]",
+      "value": -1.9153921954443875,
+      "limit": 5,
+      "margin": 3.0846078045556125,
+      "pass": true
+     }
+    ],
+    "control": {
+     "max_error_deg": 11.031576235605602,
+     "rms_error_deg": 1.6529144554789275,
+     "max_gimbal_deg": 5.4126089450614066,
+     "max_fin_deg": 24.999999999999993,
+     "max_fin_hinge_nm": 34822.6228448727,
+     "max_rcs_nm": 6493553.228611781,
+     "gimbal_saturated_s": 0,
+     "fin_saturated_s": 25.19999999999955,
+     "rcs_saturated_s": 0,
+     "control_steps": 17936
+    },
+    "landing_plan": {
+     "file": "/tmp/dc3m/margin_483.267.csv",
+     "wp": 0.5,
+     "zeta": 0.8,
+     "start_position_error_m": 0,
+     "start_velocity_error_mps": 1.2710574864626038e-13,
+     "max_position_error_m": 23.89698146107204,
+     "max_velocity_error_mps": 18.699503676983362,
+     "cone_limited_s": 0,
+     "max_turn_cmd_deg_s": 10.000000000000304
+    }
+   }
+  },
+  {
+   "t": 483.7667065352409,
+   "plan_found": true,
+   "violation": 1.092459456231154e-10,
+   "planned": {
+    "nodes": 40,
+    "burn_time_s": 9.604509609357324,
+    "propellant_left_kg": 6825.443370432738,
+    "binding": [
+     "throttle min",
+     "turn rate",
+     "4 g",
+     "gate horizontal position",
+     "gate vertical position",
+     "gate horizontal speed",
+     "gate vertical speed"
+    ]
+   },
+   "flown": {
+    "outcome": "GATE_MISSED",
+    "reason": "approach gate missed: horizontal speed [m/s]",
+    "feasible": false,
+    "propellant": {
+     "start_kg": 167694.09678400002,
+     "left_kg": 6733.134634632908,
+     "entry_kg": 144727.83597206092
+    },
+    "flown": {
+     "peak_q": 59798.79443219971,
+     "q_limit": 60000,
+     "peak_heat": 13384.650920862985,
+     "heat_limit": 1000000
+    },
+    "gate": [
+     {
+      "name": "horizontal position error [m]",
+      "value": 2.82264911368019,
+      "limit": 5,
+      "margin": 2.17735088631981,
+      "pass": true
+     },
+     {
+      "name": "vertical position error [m]",
+      "value": -2.7106950579765625,
+      "limit": 5,
+      "margin": 2.2893049420234375,
+      "pass": true
+     },
+     {
+      "name": "horizontal speed [m/s]",
+      "value": 2.1136743560788642,
+      "limit": 2,
+      "margin": -0.11367435607886422,
+      "pass": false
+     },
+     {
+      "name": "vertical speed [m/s]",
+      "value": -2.574541205109127,
+      "limit": 5,
+      "margin": 2.425458794890873,
+      "pass": true
+     }
+    ],
+    "control": {
+     "max_error_deg": 10.656166997693028,
+     "rms_error_deg": 1.1751489703049096,
+     "max_gimbal_deg": 7.9970417090268135,
+     "max_fin_deg": 24.999999999999993,
+     "max_fin_hinge_nm": 34822.6228448727,
+     "max_rcs_nm": 6493553.228611781,
+     "gimbal_saturated_s": 0.32,
+     "fin_saturated_s": 25.19999999999955,
+     "rcs_saturated_s": 0,
+     "control_steps": 17932
+    },
+    "landing_plan": {
+     "file": "/tmp/dc3m/margin_483.767.csv",
+     "wp": 0.5,
+     "zeta": 0.8,
+     "start_position_error_m": 0,
+     "start_velocity_error_mps": 1.4210854715202004e-13,
+     "max_position_error_m": 6.647445113536067,
+     "max_velocity_error_mps": 5.836774126893605,
+     "cone_limited_s": 0,
+     "max_turn_cmd_deg_s": 10.000000000000412
+    }
+   }
+  },
+  {
+   "t": 484.2667065352405,
+   "plan_found": false,
+   "violation": 0.791183324355571
+  },
+  {
+   "t": 484.76670653524,
+   "plan_found": false,
+   "violation": 22.65866160035553
+  },
+  {
+   "t": 485.26670653523956,
+   "plan_found": false,
+   "violation": 34.79094643462823
+  }
+ ]
+}

@@ -56,7 +56,7 @@ def test_preview_data_come_from_the_dc7_run(tmp_path):
     exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
     tower = require_exe("vtvl_tower", "VTVL_TOWER_EXE")
     if not pv.DC3_PLAN.is_file() or not (pv.RBC / "R2200_S500_run1").is_dir():
-        pytest.skip("DC-3's margin plan or the RB-c vehicle is not in runs/ (generated, not committed)")
+        pytest.skip("DC-3's margin plan or the RB-c vehicle is missing from data/dc3/")
     d = pv.build(exe, tower, SWEEP)
     x = d["dc7"]
     assert x["joins"]["passed"] == x["joins"]["checked"] and x["outcome"] == "captured"
@@ -66,7 +66,7 @@ def test_preview_data_come_from_the_dc7_run(tmp_path):
     assert d["moonshot"]["facts"]["tli_utc"] == tl["TLI ignition"]["utc"] + "Z"
     assert d["moonshot"]["facts"]["entry_utc"] == tl["Entry interface"]["utc"] + "Z"
     assert d["launch"]["facts"]["recovery_outcome"].startswith("REACHES THE GATE") and "different design" in d["launch"]["booster_events"][0][2]
-    # PV-01: the drawn return is DC-3's margin-plan flight (runs/dc3_glide_study/margin_study.json, recorded on Linux):
+    # PV-01: the drawn return is DC-3's margin-plan flight (data/dc3/margin_study.json, recorded on Linux):
     # bit-identical on the same compiler; across compilers (MSVC) the last digits differ (1.3e-9 m seen), so 1e-6
     rec = next(r for r in json.loads((pv.DC3_PLAN.parent / "margin_study.json").read_text())["rows"]
                if r.get("flown", {}).get("outcome") == "GATE_REACHED")

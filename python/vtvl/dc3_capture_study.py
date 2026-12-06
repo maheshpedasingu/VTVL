@@ -5,7 +5,7 @@
 
 ANALYSIS, HYPOTHETICAL VEHICLE (E3). A STUDY: nothing is adopted; every value is an UNRESOLVED placeholder.
 - The flight: DC-3's margin plan that reaches the S-08 gate (N2_t0.30_cut, ignition 481.3 s), flown by the guided
-  6-DoF to the plan's end (`--plan`, from runs/dc3_glide_study/margin_481.267.csv).
+  6-DoF to the plan's end (`--plan`, from data/dc3/margin_481.267.csv).
 - The hand-over: the centre of mass and its ground-relative velocity at the gate, in DC-1's tower frame (x east, y
   north, z up from the ground at the column; the S-08 tower point on the catch axis x = catch_x, y = 0); the body axis
   as flown (the hardpoints' roll as DC-1's upright vehicle); no rates (as DC-6d; the flown rates are reported); arms

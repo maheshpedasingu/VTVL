@@ -1,165 +1,269 @@
-# VTVL — Vertical Take-Off and Vertical Landing simulation
+# VTVL: a reusable-rocket mission simulator
 
-A scientifically grounded simulation of an autonomous reusable rocket, built progressively,
-with every claim backed by a test. The vehicle is the **hypothetical** VTVL-H1 hop vehicle;
-no parameter is taken from any real vehicle.
+A simulation of a **hypothetical** two-stage reusable rocket, from a small vertical hop up to a full lunar mission:
+launch, refuelling in orbit, a trip around the Moon, re-entry, and **both stages caught by the same tower**.
+- **The core:** a C++ physics and flight-software core (6-DoF dynamics, sensors, navigation, guidance and control).
+- **The analysis:** Python tools, with independent reference models that check the C++.
+- **The tests:** about 880 of them.
 
-## Status (v0.10, Phase 10 complete)
+**No value comes from a real vehicle.** Every vehicle number is a labelled placeholder (UNRESOLVED). The results show
+what this model does, not what any real rocket can do.
 
-| Area | Status |
+## ▶ See it first: the mission preview (runs locally)
+
+After cloning (or downloading the ZIP from GitHub), open **`preview\vtvl_preview.html`**: double-click it, or drag it
+into a browser. It runs on your own computer, offline, with nothing to install or build. The 3D models are inside the
+file.
+
+It replays the whole simulated mission in eight stages:
+
+| Stage | What you see |
 | --- | --- |
-| Core math: vectors, matrices, quaternions, frames, RK4 | Verified (CI: GCC, Clang, sanitizers, MSVC) |
-| 6-DOF rigid body: attitude, variable inertia (M-7), jet damping, gimbal geometry, aero moments | Implemented, unit-tested (V-04, V-09, spin-up, jet damping); validated against an independent Python reference, including a 3-D tumble. NASA check cases (R-01): not yet done |
-| Gravity, variable mass, pad, events | Verified (CI) |
-| Atmosphere (USSA-1976), pressure thrust, throttle lag and ignition delay, drag | Implemented, unit-tested (V-07, V-08, V-10); validated against the Python reference to 5e-6 m. Aerodynamic coefficients (C_A table, C_N_alpha, centre of pressure) are **placeholders** |
-| Integer clock, determinism, scenario files, telemetry, headless runner | Implemented, tested (V-13 byte-identical runs) |
-| Flight-computer boundary (packets only; isolation check V-14) | Implemented, tested |
-| Sensors | Realistic IMU, barometer, altimeter, GNSS-like and propellant gauge (V-15 passed); flight software runs without truth access in `hop_realistic_sensors`. The ideal truth copy remains for verification runs, always flagged |
-| Navigation filter: 19-state error-state EKF (incl. accelerometer axial coupling) with delayed-measurement handling and innovation gating | Implemented, unit-tested; consistency gate (NEES/NIS over 100 runs) passing, also with every IMU error on (ANEES 18.75 for 19 dof) |
-| Gimbal actuator (lag, rate limit) and RCS roll thrusters (minimum impulse bit, gas supply); command validation with rate checks (V-16) | Implemented, unit-tested |
-| Attitude control (quaternion-error PD, gimbal and RCS allocation with direction-preserving saturation) | Implemented, unit-tested; margins >= 21 dB and 43 deg at five flight conditions (CTL-02); closed-loop step matches an independent Python model. No pitch/yaw authority without thrust |
-| Hop guidance: state machine with logged guards (GDN-01), vertical rise and pitch program, cutoff on an onboard apogee prediction | Implemented, unit-tested; GDN-02: true apogee within +0.13 to +0.34 % of target over 30 realistic runs, within 1 % with C_A and Isp errors in the true vehicle |
-| Landing legs and ground contact (spring-damper legs, friction, bottoming, tip-over); touchdown report and verdict in every run; ground at z = 0 | Implemented, unit-tested; drop test matches an independent solution to 5 um |
-| Landing guidance: landing-burn ignition from a predicted required deceleration, profile tracking with integral, return to the pad, slow terminal descent, cutoff on leg touchdown switches | Implemented, unit-tested; 30/30 realistic Monte Carlo landings within the touchdown limits (miss <= 1.2 m), and with +/-30 % drag and +/-10 % Isp errors |
-| Wind: sheared mean wind, turbulence, gusts; cross-flow drag; engine kept lit in flight so the gimbal keeps authority | Implemented, unit-tested (accepted with conditions, P8-01 to P8-04); lands within limits in 6 m/s wind with turbulence and a gust (20/20, also with the cross-flow coefficient 0.5x to 2x), 9 m/s 20/20 at the placeholder coefficient only. **Software-tested, not physically validated:** the cross-flow coefficient is a placeholder; no engine thermal model |
-| Collision geometry: feet, engine/nozzle and body; structure contact is a crash | Implemented, unit-tested (C4.1). Placeholder shapes |
-| Trajectory optimisation and MPC (research, offline Python tools): fuel-optimal landing by convex optimisation, compared with the current guidance in closed loop | Research complete (docs/research); the current guidance is kept (proposed P8-12): the optimum is 39 % below it from apogee, mostly margin; an MPC gave no reliable saving (-2.8 % to +4 % depending on the platform's solver numerics) and was less robust to thrust loss |
-| Fault injection (sensor dropout, bias, NaN; engine underperformance; gimbal stuck/slow; command delay; packet loss; spurious leg switch; corrupted estimate) and a flight-software fault monitor with responses | Implemented, unit-tested; every injected fault detected and classified (26 cases x 10 flights), no false alarm in 110 fault-free flights; the responses save 8 fault cases that are lost without them. Not tolerated: IMU loss, gimbal faults, 200 ms command delay (no redundancy) |
-| Flight-computer messages (Phase 9a): fixed byte format with CRC, numbered packets and commands, link checks (lost, duplicate or out-of-order packets, command latency) | Implemented, unit-tested (FM-07); every exchange goes through the format, and five reference runs are byte-identical to before. |
-| Software in the loop (Phase 9b): the flight software as its own program `vtvl_fsw`, fed through pipes; Hello, Reply and Failure messages; command deadline | Implemented, unit-tested (FM-04, FM-08, FM-12): runs are bit-for-bit identical to in-process. `vtvl_sim <scenario> --fsw-process <path to vtvl_fsw> --out <dir>` |
-| Fault requirements complete (Phase 9c): engine cutoff when the leg switches never close; a landing verdict that requires the engine off; guidance limit reports; fault injection inside the flight software only by test command in test mode (compiled out with `-DVTVL_FLIGHT_BUILD=ON`); monitor checks against the command actually applied | Implemented, unit-tested (FM-01 to FM-12). The 27-case fault campaign gives identical results in-process and in SIL |
-| Replay file for the viewer (Phase 10a): `replay.json` beside every single run's CSV files (schema `vtvl-replay` v1: geometry, events, touchdown, states, navigation estimate); per-leg compression in telemetry.csv | Implemented, unit-tested |
-| Replay viewer (Phase 10b): Three.js page (vendored 0.187.0) served on 127.0.0.1 by `python -m vtvl.viewer <run folder>`: vehicle with gimbal, plume and compressing legs, navigation ghost, trace, HUD, events, playback and cameras | Implemented; calculations and server unit-tested; appearance and frame rate checked by hand (PHASE10B_WALKTHROUGH.md). |
-| Live stream (Phase 10c): `python -m vtvl.live <scenario> [--speed S] [--out DIR]` shows the flight in the viewer while it is simulated (`vtvl_sim --stream`, Server-Sent Events, paced at S x real time) | Implemented, tested: the stream equals the replay file and changes no output file; viewer code run in Node in replay and live mode |
-| CI (GitHub Actions) | Configured (`.github/workflows/ci.yml`: Linux GCC/Clang, sanitizers, Windows MSVC, full validation). Its current result is on the repository's Actions page; local Windows and Linux runs are recorded in `docs/DECISIONS.md` |
+| 1. Launch | liftoff, max-q, stage separation |
+| 2. Booster return | the booster's guided flight back to the tower's approach point |
+| 3. Orbit | the spacecraft's insertion and coast |
+| 4. Refuelling | a tanker's rendezvous, docking, propellant transfer and separation |
+| 5. To the Moon | the trans-lunar burn and the flyby |
+| 6. Return | corrections and the way home |
+| 7. Entry | guided re-entry at 11 km/s |
+| 8. Tower catch | fall, flip, landing burn, and the tower's arms catching the spacecraft |
 
-### Since v0.10 (expansion: a hypothetical two-stage Earth-Moon mission)
+**Controls:** press Play, change the speed, and drag to rotate the view. **Telemetry** shows the numbers, labelled
+**SIM** (computed), **DERIVED** or **N/A**; **About** explains each scene.
 
-Each item has its report in `docs/reports/` (or `docs/MATHEMATICAL_MODEL.md`); every vehicle value is an UNRESOLVED
-placeholder.
+## What the simulation shows
 
-| Area | Status |
+| Question | Result (placeholders) |
 | --- | --- |
-| Orbits, Earth-Moon transfer, free return, entry corridor and entry guidance (Phases 12 to 16) | Implemented and tested (3-DoF analysis) |
-| Two-stage sizing and ascent to orbit (Phases 17, 18; RA re-size and re-stage) | Implemented and tested; the orbit is reached with margin |
-| Booster return to the tower (Phases 19 to 21, 3-DoF; RB-a to RB-c, 6-DoF) | Implemented and tested; **no case reaches the approach gate** (entry dynamic pressure and the landing engines' minimum throttle): `RECOVERY_CLOSURE_P19_P21.md`, `RB_c_GUIDED_PART2.md` |
-| Catch tower with two independent arms (DC-1): capture guidance, CAP-1 to CAP-8 for booster and spacecraft, the reset between the two catches, every failure scenario | Implemented and tested on Linux and Windows, **from prescribed approach states** (no flown return reaches the gate yet): `DC1_INC1_TOWER_MECHANICS.md` to `DC1_INC3_CRITERIA_SEQUENCE.md` |
-| 3D preview (`python -m vtvl.preview_earth_moon`): launch, Moon flyby, tower catch | Positions, attitudes and events computed; shapes, flames, pad and smoke illustrative |
+| Does the spacecraft fly the whole mission and get caught by the tower? | **Yes**, at all three tower locations in one linked run. Also 600 of 600 runs with random errors. |
+| Does the booster get back to the tower? | **It reaches the tower's approach point.** It **cannot be caught**: it arrives with 5.3 to 6.9 t of propellant, and the catch needs 14 to 25 t. |
+| Does the small hop vehicle land? | **Yes**: 30 of 30 runs with realistic sensors, also with wind, drag and engine errors. |
 
-Software tests and physical-model validation are separate: every result here is from the model,
-whose vehicle data are placeholders (`docs/MATHEMATICAL_MODEL.md` section 18). See `docs/DECISIONS.md` for every decision and `docs/MATHEMATICAL_MODEL.md` for
-every equation and result.
+The final report is [docs/reports/DC_FINAL_VALIDATION.md](docs/reports/DC_FINAL_VALIDATION.md).
 
-## Build and test on Windows (PowerShell)
+---
 
-After unpacking updated files from a zip, always **reconfigure, then rebuild clean**:
-`cmake --preset windows-msvc`, then `cmake --build --preset windows-msvc-release --clean-first`.
-`Expand-Archive` keeps the zip's timestamps, which can make new files look older than the
-last build: without the clean rebuild, old compiled code is silently reused, and without
-the reconfigure, new source or test files are silently left out.
+## Quick start (Windows)
 
-Requirements: Visual Studio Build Tools 2026 (C++ workload), CMake ≥ 3.25, Git, Python 3.12.
+### 1. Install the tools (once)
+
+| Tool | Version | Install (PowerShell) |
+| --- | --- | --- |
+| Git | any | `winget install --id Git.Git` |
+| CMake | 3.25 or newer | `winget install --id Kitware.CMake` |
+| Visual Studio Build Tools | 2026 (or 2022), with the "Desktop development with C++" workload | download "Build Tools for Visual Studio" from https://visualstudio.microsoft.com/downloads/ and tick that workload |
+| Python | 3.12 | `winget install --id Python.Python.3.12` |
+
+Close and reopen PowerShell after installing.
+
+### 2. Get the code and build it
 
 ```powershell
+git clone https://github.com/maheshpedasingu/VTVL.git
+cd VTVL
 cmake --preset windows-msvc
 cmake --build --preset windows-msvc-release
-ctest --preset windows-msvc-release
 ```
 
-## Run a simulation
+The programs land in `build\windows-msvc\Release\`:
+- `vtvl_sim`: the hop vehicle;
+- `vtvl_orbit`: orbits, the mission, the booster;
+- `vtvl_tower`: the catch tower;
+- `vtvl_fsw`: the flight software as its own process.
 
-```powershell
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\hop_open_loop.toml --out runs\hop
-python python\scripts\plot_run.py runs\hop          # writes runs\hop\run_overview.png
-.\build\windows-msvc\Release\vtvl_bench.exe config\scenarios\hop_open_loop.toml 5
+> **Visual Studio 2022 instead of 2026?** Configure with
+> `cmake -S . -B build\windows-msvc -G "Visual Studio 17 2022"`, then build with
+> `cmake --build build\windows-msvc --config Release`.
 
-# Realistic sensors (no truth access): also writes measurements.csv
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\hop_realistic_sensors.toml --out runs\sensors
-python python\scripts\plot_measurements.py runs\sensors   # writes measurements_overview.png
-python python\scripts\plot_navigation.py runs\sensors     # estimate error vs filter 3-sigma
-
-# Navigation consistency campaign (100 seeded runs): writes nees.csv and nis.csv
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\nav_consistency.toml --monte-carlo 100 --out runs\mc
-
-# Closed-loop attitude control: a 2 deg pitch step, flown on the navigation estimate
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\attitude_step_realistic.toml --out runs\step
-python python\scripts\plot_run.py runs\step
-python python\scripts\control_margins.py --out runs\margins   # margin table, Bode and step plots
-
-# Guided hop (Phase 6c): transitions and guards are listed in runs\guided\run.json
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_hop.toml --out runs\guided
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_hop.toml --monte-carlo 30 --out runs\guided_mc   # runs.csv: apogee per run
-
-# Landing legs (Phase 7a): drop the vehicle onto its legs; see "touchdown" in run.json
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\drop_test.toml --out runs\drop
-
-# Hop and land back on the pad (Phase 7b); runs.csv in the campaign has every touchdown
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing.toml --out runs\landing
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing.toml --monte-carlo 30 --out runs\landing_mc
-
-# The same in wind (Phase 8a); telemetry has the wind at the vehicle (wind_x_m_s ...)
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing_wind.toml --out runs\wind
-
-# A fault and the flight software's response (Phase 8c); see "fault" in run.json
-.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing_engine_fault.toml --out runs\fault
-# Fuel-optimal landing from each run's apogee, against the current guidance (Phase 8d)
-cd python; python -m vtvl.pdg_evaluation ..\runs\landing; cd ..
-# Every fault case, monitor on and off (prints the results table)
-cd python; python -m vtvl.fault_campaign ..\build\windows-msvc\Release\vtvl_sim.exe 10; cd ..
-```
-
-Each run writes `telemetry.csv` (50 Hz, full precision) and `run.json`. The JSON records the
-commit, file hashes, seed, the truth-access flag and the model fidelity, so every result can
-be traced and reproduced.
-
-## Python analysis, reference models and tests
+### 3. Set up Python
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r python\requirements.txt
-cd python
-python -m pytest                  # FAST (about 2 min): not full validation (finds build\windows-msvc\Release)
-python -m pytest --full           # FULL VALIDATION: everything, as CI runs it (about 12 min on a laptop)
 ```
 
-Fast and full runs, for both C++ and Python, are described in [docs/TESTING.md](docs/TESTING.md).
-A fast run that passes is **not** full validation.
+If PowerShell refuses to run the activation script, run
+`Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned` first. That setting lasts only for this window.
 
-The Python tests call the C++ programs (`vtvl_sim`, `vtvl_fsw`, `vtvl_orbit`,
-`vtvl_core_crosscheck`), so build first. A test that needs a program **fails** if it is missing,
-or if it was not built from the current sources. That is judged by **content**, not by file
-times (decision H-T4): after each link, CMake writes `<program>.sources` next to the program, with
-the SHA-256 of every project source and header the program includes. The tests re-hash those
-files and name any that changed. Unrelated files never count, and unzipped files with old times
-cannot hide a change. Two switches allow it on purpose:
+### 4. Check that everything works
+
+```powershell
+ctest --preset windows-msvc-fast      # C++ tests, a few minutes
+cd python
+python -m pytest                      # Python tests, about 10 to 15 minutes
+cd ..
+```
+
+Both should end with everything passed. That's the fast check; the full validation is under **Tests** below.
+
+## Quick start (Linux)
+
+You need GCC 13+ (or Clang), CMake 3.25+, Ninja and Python 3.12.
+
+```bash
+git clone https://github.com/maheshpedasingu/VTVL.git
+cd VTVL
+cmake --preset linux-gcc
+cmake --build --preset linux-gcc
+ctest --preset linux-gcc-fast
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r python/requirements.txt
+cd python && python -m pytest
+```
+
+The programs are in `build/linux-gcc/`. Where the commands below say `build\windows-msvc\Release\X.exe`, use
+`build/linux-gcc/X` instead.
+
+---
+
+## Things to run
+
+### Watch a hop and landing
+
+A single flight, then the 3D replay viewer in your browser:
+
+```powershell
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing.toml --out runs\landing
+cd python
+python -m vtvl.viewer ..\runs\landing
+```
+
+Other scenarios in `config\scenarios\` work the same way. For example:
+- `guided_landing_wind.toml`: landing in wind;
+- `guided_landing_engine_fault.toml`: an engine fault and the flight software's response;
+- `drop_test.toml`: the landing legs.
+
+Every run writes:
+- `telemetry.csv` (50 Hz);
+- `run.json`: the result, plus the commit, file hashes and seed, so it can be reproduced.
+
+**Many runs with random errors (Monte Carlo):**
+
+```powershell
+.\build\windows-msvc\Release\vtvl_sim.exe config\scenarios\guided_landing.toml --monte-carlo 30 --out runs\landing_mc
+```
+
+### Fly the whole lunar mission (DC-7)
+
+```powershell
+cd python
+python -m vtvl.dc7_mission --exe ..\build\windows-msvc\Release\vtvl_orbit.exe --tower-exe ..\build\windows-msvc\Release\vtvl_tower.exe --out ..\runs\dc7
+```
+
+Launch to tower catch at three tower locations, with every hand-over between the phases checked. It takes about 5 to
+20 minutes (add `--lons 0` for one tower, about a third of that), and the result is written to
+`runs\dc7\dc7_mission.json`.
+
+### Build the preview yourself
+
+```powershell
+powershell -File tools\make_preview.ps1            # writes vtvl_preview.html in the project folder
+powershell -File tools\make_preview.ps1 -Publish   # also replaces preview\vtvl_preview.html (the copy in the repository)
+```
+
+It re-runs the mission first, which takes a few minutes. The 3D models are **optional**:
+- the script looks for them in your Downloads folder (see **3D models** below);
+- any that are missing are left out, and the page draws a simple shape instead.
+
+On Linux, run the same build directly:
+`cd python && python -m vtvl.preview_earth_moon --build-dir ../build/linux-gcc --out ../vtvl_preview.html --dc7`,
+adding `--glb`, `--earth-glb` and `--moon-glb` for the models.
+
+---
+
+## Tests
+
+| Run | Command (from the project folder) | Time (laptop) |
+| --- | --- | --- |
+| C++, fast | `ctest --preset windows-msvc-fast` | minutes |
+| C++, everything | `ctest --preset windows-msvc-release` | about 8 min |
+| Python, fast | `cd python; python -m pytest` | about 13 min |
+| Python, full validation | `cd python; python -m pytest --full` | about 1.5 h |
+
+**A passing fast run is not full validation.** The full run adds every campaign and sweep. The last recorded results
+(2026-12-06):
+- **Windows:** 357 C++ tests; Python full 522 passed, 1 skipped.
+- **Linux:** 356 C++ tests; Python full 521 passed, 2 skipped.
+
+**How the Python tests find the programs.** They call the C++ programs, so build first. A test **fails** if a program
+is missing, or was not built from the current sources. This is checked by file content, not by dates, so rebuild after
+changing code.
 
 | Variable | Effect |
 | --- | --- |
-| `VTVL_ALLOW_MISSING_PROGRAMS=1` | skip, with the reason, instead of failing when a program is missing (Python-only work) |
-| `VTVL_ALLOW_STALE_PROGRAMS=1` | run against a program not built from the current sources |
-| `VTVL_SIM_EXE`, `VTVL_ORBIT_EXE`, `VTVL_CROSSCHECK_EXE` | use a program at this path instead of `build\...` |
+| `VTVL_ALLOW_MISSING_PROGRAMS=1` | skip, instead of fail, when a program is missing (Python-only work) |
+| `VTVL_SIM_EXE`, `VTVL_ORBIT_EXE`, `VTVL_TOWER_EXE` | use a program at this path |
 
-## Layout
+More in [docs/TESTING.md](docs/TESTING.md).
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `Activate.ps1 cannot be loaded` | `Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned`, then activate again |
+| CMake: generator "Visual Studio 18 2026" not found | You have VS 2022: use the commands in the note under step 2 |
+| Tests fail with "not built from the current sources" | Rebuild: `cmake --build --preset windows-msvc-release` |
+| `No module named vtvl...` | Run Python commands from the `python` folder, with the venv active |
+| The viewer says `viewer/vendor/...js is missing` | Download Three.js 0.187.0 into `viewer\vendor` (the viewer checks the files against `viewer\vendor\SHA256SUMS`):<br>`$b = "https://cdn.jsdelivr.net/npm/three@0.187.0"`<br>`foreach ($f in "build/three.module.min.js", "build/three.core.js", "examples/jsm/controls/OrbitControls.js") { Invoke-WebRequest "$b/$f" -OutFile ("viewer\vendor\" + (Split-Path $f -Leaf)) }`<br>`Invoke-WebRequest "$b/LICENSE" -OutFile viewer\vendor\THREE_LICENSE.txt` |
+| After unzipping new files over an old copy, changes don't show | `cmake --preset windows-msvc`, then `cmake --build --preset windows-msvc-release --clean-first` |
+
+## 3D models (optional, for the preview only)
+
+The preview's look uses three free models. The simulation never uses them.
+
+| Model | Source and licence | File name the build script looks for |
+| --- | --- | --- |
+| Starship (ship and booster, a visual stand-in) | "SpaceX Starship Ship 24 & Booster 7 v4" by clarence365, CC BY 4.0, modified | `spacex_starship_ship_24__booster_7_v4.glb` |
+| Earth | NASA 3D model | `Earth_1_12756.glb` |
+| Moon | an open-source model from GitHub | `moon.glb` |
+
+Download them into your Downloads folder, or pass `-Ship`, `-Earth` and `-Moon` with their paths. The built page
+holds simplified copies (no model files are needed to view it) and shows these credits.
+
+## Where to read more
+
+| Document | What's in it |
+| --- | --- |
+| [docs/reports/DC_FINAL_VALIDATION.md](docs/reports/DC_FINAL_VALIDATION.md) | The mission programme's final results, what was tested, what is open |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Every design decision, in order, with its reason |
+| [docs/MATHEMATICAL_MODEL.md](docs/MATHEMATICAL_MODEL.md) | Every equation and model assumption |
+| [docs/STATUS.md](docs/STATUS.md) | The status of each part, phase by phase |
+| `docs/reports/` and `docs/specs/` | One report and one specification per step |
+| `docs/learning/` | Walkthroughs for learning how the pieces work |
+
+## Project layout
 
 ```
-config/vehicles/       vehicle inputs (assumptions only)
-config/scenarios/      runnable scenarios
-docs/                  DECISIONS, MATHEMATICAL_MODEL, learning walkthroughs
-src/core/              math library (header-only, no dependencies)
-src/interfaces/        packets crossing the flight-computer boundary
-src/world/             physics: gravity, engine, point-mass dynamics
-src/sensors/           sensor models (Phase 2: ideal test-mode only)
-src/fsw/               flight software: sees only interfaces/ and core/
-src/sim/               executive, scenario loader, telemetry
-src/apps/              vtvl_sim (runner), vtvl_core_crosscheck
-benchmarks/            vtvl_bench
-tests/                 C++ unit and verification tests, V-14 isolation check
-python/                analysis, independent reference models, pytest suite
-.github/workflows/     CI
+config/          vehicles, scenarios, tower and recovery settings (all placeholders)
+data/            ephemeris (Moon, Sun) and the small inputs the preview needs (data/dc3)
+src/core/        math: vectors, matrices, quaternions, frames, integrators
+src/world/       physics: gravity, atmosphere, engines, dynamics
+src/sensors/     IMU, barometer, altimeter, GNSS-like
+src/interfaces/  the packets that cross the flight-computer boundary
+src/fsw/         flight software (sees only interfaces/ and core/)
+src/sim/         the simulation executive, scenario loader, telemetry
+src/orbit/       orbits, lunar transfer, entry, descent, refuelling, booster 6-DoF
+src/tower/       the catch tower and its arms
+src/apps/        the programs: vtvl_sim, vtvl_orbit, vtvl_tower, vtvl_fsw
+tests/           C++ tests
+python/vtvl/     analysis, independent reference models, mission drivers, preview
+python/tests/    Python tests
+viewer/          the replay viewer for single flights
+tools/           make_preview.ps1
+docs/            reports, specifications, decisions
+preview/         vtvl_preview.html: the ready-made mission preview, opens in a browser
 ```
 
-## License
+## Licence
 
-MIT, see `LICENSE` (decision P1-05, approved 2026-11-22). Dependencies keep their own licences
-(GoogleTest: BSD-3-Clause, fetched at build time; NumPy, SciPy, Matplotlib: BSD-style).
+**Code:** MIT, see [LICENSE](LICENSE).
+
+**Dependencies keep their own licences:**
+- GoogleTest: BSD-3-Clause, fetched at build time;
+- NumPy, SciPy, Matplotlib: BSD-style;
+- Three.js: MIT, vendored for the viewer.
+
+**The 3D models** keep their licences above.
+
+**Not affiliated with any company.** The vehicles are hypothetical. The Starship model is only a visual stand-in.

@@ -312,8 +312,8 @@ def main(argv=None) -> int:
     ap.add_argument("--dc7", action="store_true",
                     help="DC7-05: every scene from DC-7's linked run at the 0 deg tower")
     ap.add_argument("--dc3-plan", type=Path, default=None,
-                    help="with --dc7: DC-3's margin plan that reaches the gate (default runs/dc3_glide_study/margin_481.267.csv)")
-    ap.add_argument("--rbc", type=Path, default=None, help="with --dc7: the RB-c vehicle folders (default runs/rbc)")
+                    help="with --dc7: DC-3's margin plan that reaches the gate (default data/dc3/margin_481.267.csv)")
+    ap.add_argument("--rbc", type=Path, default=None, help="with --dc7: the RB-c vehicle folders (default data/dc3/rbc)")
     a = ap.parse_args(argv)
     exe = a.build_dir / f"vtvl_orbit{EXE}"
     if not exe.is_file():

@@ -38,8 +38,8 @@ def _km(x, d=4):
     return [round(float(v) / 1e3, d) for v in x]
 
 
-DC3_PLAN = Path(__file__).resolve().parents[2] / "runs" / "dc3_glide_study" / "margin_481.267.csv"
-RBC = Path(__file__).resolve().parents[2] / "runs" / "rbc"
+DC3_PLAN = Path(__file__).resolve().parents[2] / "data" / "dc3" / "margin_481.267.csv"   # tracked (data/dc3/README.md)
+RBC = Path(__file__).resolve().parents[2] / "data" / "dc3" / "rbc"
 
 
 def dc3_flight(exe: Path, plan: Path = DC3_PLAN, rbc: Path = RBC, csv_out: Path | None = None) -> tuple[Path, dict]:

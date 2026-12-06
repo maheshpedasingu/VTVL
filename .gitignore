@@ -11,6 +11,10 @@ python/output/
 *.png
 *.csv
 !config/**/*.csv
+!data/dc3/*.csv
+
+# The preview page is generated (tools/make_preview.ps1); the copy kept in the repository is preview/vtvl_preview.html
+/vtvl_preview.html
 
 # Python
 __pycache__/
