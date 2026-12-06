@@ -2172,3 +2172,6 @@ throttle 0.25 (Recommended)", "Study a faster capture (Recommended)", "End the b
   on Windows.
 - **Outcome:** the spacecraft is caught end to end (600 of 600; DC-7 at all three towers). The booster reaches the
   gate, but its catch is infeasible by propellant.
+
+**Windows full validation recorded (2026-12-06):** Python `--full` 522 passed, 1 skipped (84.1 min), on the owner's
+machine; committed as `3b55528`. The programme is validated on both platforms.

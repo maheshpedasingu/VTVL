@@ -34,10 +34,10 @@ the spacecraft and not for the booster.**
 | --- | --- | --- |
 | C++ unit tests | 356 of 356 | ctest 357 of 357 |
 | Python fast | (included below) | 452 passed |
-| Python full (`--full`, every campaign and sweep) | **521 passed, 2 skipped**, 34.6 min | `test_dc7` full 5 of 5; `test_dc2` full and the DC-7 preview test passed. **The whole `--full` suite has not been recorded on Windows.** |
+| Python full (`--full`, every campaign and sweep) | **521 passed, 2 skipped**, 34.6 min | **522 passed, 1 skipped**, 84.1 min (owner's run, 2026-12-06; committed as `3b55528`) |
 
 **The two Linux skips** are the viewer's Three.js tests. Three.js is not vendored in this checkout; the tests run on
-the owner's.
+the owner's. The one Windows skip is a full-validation test whose skip reason was not recorded.
 
 **Cross-platform checks (Python against C++, independent references)** are part of the suites:
 - the descent replayed by `descent_ref`;
@@ -77,8 +77,7 @@ Every decision is recorded in `docs/DECISIONS.md` with the owner's answer.
 3. **DC-7's booster is not DC-3's design.** DC-7's own booster (the no-payload ascent) has no return. What is drawn
    and recorded is DC-3's RB-c design (R2200_S500).
 4. **The aerodynamic feed-forward (G-A2)** assumes the controller knows the vehicle's aerodynamics exactly.
-5. **The Windows `--full` suite** has not been recorded (section 3).
-6. **Every value is a placeholder.** None is sourced from a real vehicle.
+5. **Every value is a placeholder.** None is sourced from a real vehicle.
 
 ## 6. Not claimed
 
