@@ -2165,3 +2165,10 @@ throttle 0.25 (Recommended)", "Study a faster capture (Recommended)", "End the b
 - **PV-04:** mass on the lunar scene.
 - **PV-05:** `preview_mission.py` removed.
 - **Checks:** a headless render check of every scene; `test_dc7` (full) passes with the new assertions.
+
+**Final validation of the dual-catch programme (2026-12-06).** Report `docs/reports/DC_FINAL_VALIDATION.md`.
+- **Linux:** C++ 356 of 356; Python `--full` 521 passed, 2 skipped (Three.js not vendored).
+- **Windows:** ctest 357 of 357; Python fast 452; `test_dc7` full 5 of 5. The whole `--full` suite is not yet recorded
+  on Windows.
+- **Outcome:** the spacecraft is caught end to end (600 of 600; DC-7 at all three towers). The booster reaches the
+  gate, but its catch is infeasible by propellant.
