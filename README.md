@@ -1,7 +1,18 @@
 # VTVL: a reusable-rocket mission simulator
 
+![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![CMake](https://img.shields.io/badge/CMake-3.25%2B-064F8C?logo=cmake&logoColor=white)
+![NumPy · SciPy](https://img.shields.io/badge/NumPy%20%C2%B7%20SciPy-analysis-013243?logo=numpy&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-viewer-000000?logo=threedotjs&logoColor=white)
+![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-555555)
+![Tests](https://img.shields.io/badge/tests-880%20passing-2ea44f)
+![License](https://img.shields.io/badge/license-MIT-97ca00)
+![Status](https://img.shields.io/badge/status-complete-blue)
+
 A simulation of a **hypothetical** two-stage reusable rocket, from a small vertical hop up to a full lunar mission:
-launch, refuelling in orbit, a trip around the Moon, re-entry, and **both stages caught by the same tower**.
+launch, refuelling in orbit, a trip around the Moon, re-entry, and a tower built to catch both stages (the spacecraft
+is caught; the booster reaches the tower but cannot be caught, see **What the simulation shows**).
 - **The core:** a C++ physics and flight-software core (6-DoF dynamics, sensors, navigation, guidance and control).
 - **The analysis:** Python tools, with independent reference models that check the C++.
 - **The tests:** about 880 of them.
