@@ -706,11 +706,18 @@ DIAGNOSTICS = [{"case": "diag_R1800_S750_q100", "design": "R1800_S750", "site": 
                 "landing_fraction": 0.10, "throttle_min": 0.40, "counts": False}]
 STAGE2D = [{"case": "N2_t0.30_cut", "design": "R2200_S500_run1", "site": "downrange", "q_limit": 60e3,
             "landing_fraction": 2 / 9, "throttle_min": 0.30, "counts": True, "guidance_dt_s": 0.02}]
+# DC-3 capture study (owner's "End the burn at the arms (Recommended)", 2026-12-06): the landing burn ends where DC-1's
+# booster capture must be aligned before the body's lower end passes the arms: the hardpoints h_clear (69.5 m) above
+# the seat (100.9 m), i.e. the centre of mass 35.03 m lower (station 62 m, x_cg 26.97 m at this booster's gate mass):
+# 135.37 m above the ground on the catch axis, instead of S-08's 200 m. The S-08 box is unchanged. A STUDY case.
+ARMS_GATE_HEIGHT_M = 100.9 + 69.5 - (62.0 - 26.96598092806803)
+STAGE2D.append({**STAGE2D[0], "case": "N2_t0.30_arms", "gate_height_m": ARMS_GATE_HEIGHT_M})
 CASES = H2_CELLS + DIAGNOSTICS + STAGE2D       # STAGE2D only on request (--cases)
 FOUR_N_CASES = ("N2_t0.40",)  # 4N costs about half an hour per case here: run on one case (see the report)
-# DC-3 glide study (G-A1/G-A2 candidates, off by default): options appended to every guided 6-DoF flight of this module
-# (the glide track and the stage-2 flights), set by --glide-fix.
-GLIDE_FIX = ("--glide6-body-force", "--control6-aero-ff")
+# Options appended to every guided 6-DoF flight of this module (the glide track and the stage-2 flights). G-A1/G-A2
+# are the C++ defaults since 2026-12-06 (docs/reports/DC3_GLIDE_PREDICTOR_STUDY.md); --glide-original appends
+# GLIDE_ORIGINAL to fly RB-c's glide, as DC-3a stages 1 to 2d did.
+GLIDE_ORIGINAL = ("--glide6-original",)
 EXTRA_GUIDED: tuple = ()
 MAX_HEIGHT_M = 8000.0           # glide samples above this are not tried (far above any stopping height here)
 SCREEN_STRIDE = 4               # every 4th glide sample (2 s apart) is screened; the window's edges at 0.5 s
@@ -733,14 +740,20 @@ def case_overrides(c: dict) -> dict:
     return ov
 
 
+def base_site(c: dict) -> rc.Site:
+    """The site file's values, with the case's gate height if it has one (N2_t0.30_arms)."""
+    from vtvl import rb_guided_study as G
+    s = rc.site_from_file(G.SITES[c["site"]])
+    return replace(s, gate_height=c["gate_height_m"]) if "gate_height_m" in c else s
+
+
 def case_site(exe: Path, vehicle: tuple, c: dict, b: rc.Booster | None = None):
-    """The case's site as the C++ computes it, with the case's overrides."""
+    """The case's site as the C++ computes it, with the case's overrides and gate height."""
     from vtvl import rb_guided_study as G
     cfg = G.SITES[c["site"]]
     tol = rc.tolerance_from_file(cfg)
     b = b if b is not None else case_booster(vehicle, c)
-    site, _ = rc.cpp_site(exe, b, rc.site_from_file(cfg), tol, vehicle[0], vehicle[1], config=cfg,
-                          overrides=case_overrides(c))
+    site, _ = rc.cpp_site(exe, b, base_site(c), tol, vehicle[0], vehicle[1], config=cfg, overrides=case_overrides(c))
     return site
 
 
@@ -752,7 +765,7 @@ def fly_track(exe: Path, vehicle: tuple, c: dict, csv_path: Path, extra: tuple =
     t0, y0, _ = vehicle
     cfg = G.SITES[c["site"]]
     b = case_booster(vehicle, c)
-    args = rc.cpp_args(b, rc.site_from_file(cfg), rc.tolerance_from_file(cfg), t0, y0, config=cfg,
+    args = rc.cpp_args(b, base_site(c), rc.tolerance_from_file(cfg), t0, y0, config=cfg,
                        overrides=case_overrides(c))
     args += G.body_act_args(b6.body_from_file(), b6.actuation_from_file()) + ["--guided6", "--guided6-csv",
                                                                               str(csv_path)] + list(EXTRA_GUIDED) + list(extra)
@@ -1006,7 +1019,7 @@ def stage2_args(exe: Path, vehicle: tuple, c: dict, plan_csv: Path, gains=GAINS,
     t0, y0, _ = vehicle
     cfg = G.SITES[c["site"]]
     b = case_booster(vehicle, c)
-    args = rc.cpp_args(b, rc.site_from_file(cfg), rc.tolerance_from_file(cfg), t0, y0, config=cfg,
+    args = rc.cpp_args(b, base_site(c), rc.tolerance_from_file(cfg), t0, y0, config=cfg,
                        overrides=case_overrides(c))
     args += G.body_act_args(b6.body_from_file(), b6.actuation_from_file())
     args += ["--guided6", "--landing-plan", str(plan_csv), "--landing-plan-gains", repr(gains[0]), repr(gains[1])]
@@ -1101,13 +1114,12 @@ def main(argv=None) -> int:
     ap.add_argument("--stage2", type=Path, default=None, help="DC-3a stage 2: fly the plans; --out is stage 1's folder")
     ap.add_argument("--aero", action="store_true", help="DC-3a stage 2b: plan with the 6-DoF aerodynamics (S2b-01/02)")
     ap.add_argument("--stage2-case", default=STAGE2_CASE, help="the case flown by --stage2")
-    ap.add_argument("--glide-fix", action="store_true",
-                    help="DC-3 glide study: fly the guided 6-DoF with the corrected glide predictor and the aero-moment "
-                         "feed-forward (G-A1, G-A2 candidates)")
+    ap.add_argument("--glide-original", action="store_true",
+                    help="fly RB-c's glide (before G-A1/G-A2), as DC-3a stages 1 to 2d did")
     a = ap.parse_args(argv)
-    if a.glide_fix:
+    if a.glide_original:
         global EXTRA_GUIDED
-        EXTRA_GUIDED = GLIDE_FIX
+        EXTRA_GUIDED = GLIDE_ORIGINAL
     if a.stage2 is not None:
         c = next(x for x in CASES if x["case"] == a.stage2_case)
         vs = G.vehicles(a.exe, [a.rbc / c["design"]])

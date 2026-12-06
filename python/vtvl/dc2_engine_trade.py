@@ -117,8 +117,10 @@ def metrics(o: dict, b: rc.Booster, site: str = "downrange") -> dict:
     return out
 
 
-def run_one(exe: Path, vehicle: tuple, site: str, c: dict) -> dict:
-    o = G.run_case(exe, vehicle, site, landing_fraction=c["landing_fraction"], throttle_min=c["throttle_min"])
+def run_one(exe: Path, vehicle: tuple, site: str, c: dict, extra: tuple = ()) -> dict:
+    """extra: as rb_guided_study.run_case (("--glide6-original",) flies RB-c's glide, as DC-2 did)."""
+    o = G.run_case(exe, vehicle, site, landing_fraction=c["landing_fraction"], throttle_min=c["throttle_min"],
+                   extra=extra)
     return o
 
 

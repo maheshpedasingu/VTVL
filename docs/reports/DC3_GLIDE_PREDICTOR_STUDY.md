@@ -1,8 +1,11 @@
-# DC-3 reopened: the glide predictor, and a landing burn that nearly reaches the gate (study report)
+# DC-3 reopened: the glide predictor, and the first return to reach the approach gate (report)
 
-**ANALYSIS, HYPOTHETICAL VEHICLES (E3). A STUDY: nothing here is adopted.**
-- Owner's decisions of 2026-12-05: "Booster return: reopen DC-3", "More glide authority (Recommended)", then "Find and
-  fix the predictor error (Recommended)".
+**ANALYSIS, HYPOTHETICAL VEHICLES (E3).**
+- Owner's decisions:
+  - 2026-12-05: "Booster return: reopen DC-3", "More glide authority (Recommended)", then "Find and fix the predictor
+    error (Recommended)";
+  - 2026-12-06: "Make them defaults (Recommended)" (G-A1 and G-A2, spec amendment RB-06-A1), then "Find the margin
+    plan (Recommended)".
 - The case is DC-3's closest: N2_t0.30_cut (R2200_S500 run 1, the downrange site, H2 60 kPa, two of nine engines at
   minimum throttle 0.30, the entry's stop test every 0.02 s).
 - Every value is an UNRESOLVED placeholder.
@@ -12,15 +15,22 @@
 The glide missed by 152 m because of three modelling errors in how it was guided. A separate bug in the landing-burn
 planner made it aim 160 m from the site the flight was going to.
 
-With all four corrected (all off by default, none adopted):
-- the glide's ground impact is **0.13 m** from the site (it was 152 m);
-- the landing burn is found over a window of 2.68 to 1.04 km above the gate (DC-3 found none before);
-- the best burn, flown in full 6-DoF with tracking, ends **1.1 m** from the gate horizontally, 0.1 m/s sideways and
-  3.1 m/s down: all inside the box. It is **5.3 m low against a 5 m limit**, so **the gate is still missed, by
-  0.3 m**. 7.26 t of propellant is left.
+**With all four corrected:**
+- **The glide** lands **0.13 m** from the site (it was 152 m).
+- **The landing burn** is found over a window of 2.68 to 1.04 km above the gate. DC-3 found none before.
+- **The margin plan** (S2-03 b: limits held back for the feedback) was searched over that window (section 5b). The
+  plan igniting at 481.3 s, flown in full 6-DoF with tracking, **reaches the S-08 approach gate**:
+  - 0.47 m off horizontally and 2.5 m high;
+  - 1.67 m/s sideways and 2.4 m/s down;
+  - peak q 59.8 kPa (H2: 60 kPa), with 5.34 t left;
+  - the flight's own feasibility verdict is true.
 
-This is the first DC-3 return to come near the gate. It is not a pass. DC-3 stays infeasible until a flight meets
-every gate criterion.
+**This is the first DC-3 return to reach the gate. It is not robust:** the five neighbouring margin plans miss.
+Reaching the gate is not a catch: the tower's capture of a booster that cannot hover (DC1-D1) is still to be
+reconciled.
+
+**What is adopted:** G-A1 and G-A2 are the guided 6-DoF defaults (RB-06-A1), and the site bug is fixed.
+`--glide6-original` reproduces RB-c exactly.
 
 ## 2. What was wrong
 
@@ -134,17 +144,51 @@ S-08 box): 2.5 m low and 2.5 m/s down. The 6-DoF tracking adds another 2.8 m low
   command. Applied to the tracked burn, it was worse: 171 m off, with the gimbal, fins and RCS saturated. It is
   removed from the code.
 
-## 6. Code (all off by default; the approved behaviour is unchanged)
+## 5b. The margin plan over the window (2026-12-06)
+
+**The search.** Stage 2 had tried the margin plan at only three ignitions, from three first guesses, and found none.
+`dc3_margin_study.py` tries every 0.5 s glide sample of the window, plus one either side, from seven first guesses at
+20 nodes, refined to 40. Each plan found is flown in 6-DoF.
+
+**The margin plan's limits** (MARGIN_LIMITS, UNRESOLVED): 3.6 g, throttle 0.35 to 0.95, 6°/s, a 25° cone.
+
+| Ignition | Planned left | Horizontal / vertical position | Horizontal / vertical speed | Result |
+| --- | --- | --- | --- | --- |
+| 478.8 to 480.8 s | no plan | | | |
+| **481.3 s** | **5.44 t** | **0.47 m / +2.5 m** | **1.67 / −2.4 m/s** | **GATE REACHED** (5.34 t left) |
+| 481.8 s | 5.99 t | 13.9 m / +3.8 m | 8.4 / −2.6 m/s | missed |
+| 482.3 s | 6.34 t | 14.0 m / +5.2 m | 17.2 / −4.5 m/s | missed |
+| 482.8 s | 6.59 t | 25.0 m / +8.9 m | 20.9 / −6.4 m/s | missed |
+| 483.3 s | 6.74 t | 5.8 m / −0.9 m | 18.4 / −1.9 m/s | missed |
+| 483.8 s | 6.83 t | 2.8 m / −2.7 m | 2.1 / −2.6 m/s | missed (2.1 m/s against 2) |
+| 484.3 to 485.3 s | no plan | | | |
+
+Limits: 5 m, 5 m, 2 m/s, 5 m/s. The flights' peak q is 59.8 kPa.
+
+**Checks of the result.**
+- The default build (G-A1 and G-A2 on) flies the 481.3 s plan bit-identically to the study run (flown with the flags).
+- The tightest margin of the passing flight is the horizontal speed: 0.33 m/s.
+- The fins saturate for 25 s over the whole flight (RB-c's glide: 21 s).
+- Peak attitude error: 10.6°.
+
+## 6. Code (G-A1 and G-A2 are the guided defaults since 2026-12-06)
 
 **C++**
-- `--glide6-body-force`: `Glide::body_force_predictor` (G-A1).
-- `--control6-aero-ff`: `Actuation::aero_feedforward` (G-A2).
+- `Glide::body_force_predictor` (G-A1) and `Glide::aero_feedforward` (G-A2): both default true.
+  - `Glide::aero_feedforward` switches on `Actuation::aero_feedforward` for the guided flight.
+  - `Actuation`'s own default stays off, so the RB-b replays are unchanged.
+- `--glide6-original` turns both off. After it, `--glide6-body-force` or `--control6-aero-ff` turns one back on (the
+  one-at-a-time rows of section 3).
 - `--glide6-log FILE`: diagnostic.
-- The JSON glide block reports `body_force_predictor`.
+- The JSON glide block reports `body_force_predictor` and `aero_feedforward`.
 
 **Python**
-- `landing_opt --glide-fix` passes both flags to every guided flight. The work item carries it, because a spawned
-  worker (Windows) does not inherit the setting.
+- `landing_opt --glide-original` flies RB-c's glide. The work item carries the setting, because a spawned worker
+  (Windows) does not inherit it.
+- `dc3_glide_study --fix-compare`: the four variants of section 3.
+- `dc3_margin_study`: section 5b.
+- `rb_guided_study.run_case(extra=)` and `dc2_engine_trade.run_one(extra=)`. DC-2's record check of RB-c part 2 flies
+  `--glide6-original`.
 
 **The site fix (this one changes behaviour)**
 - `landing_opt.case_overrides` and `case_site`: the site gets the case's overrides.
@@ -155,22 +199,30 @@ S-08 box): 2.5 m low and 2.5 m/s down. The 6-DoF tracking adds another 2.8 m low
   and its propellant (22966.26118485289 kg).
 
 **Tests**
-- C++ (355 pass): `AeroFeedForwardCancelsTheModelledMomentAndIsOffByDefault` (the moment is cancelled to 1e-6, and the
-  option is off by default).
-- Python fast (448 passed, 2 skipped): `--glide-fix` is off by default and reaches every flight; the site and the
-  flights share the case's overrides.
+- **C++ (356 pass):**
+  - `AeroFeedForwardCancelsTheModelledMomentAndIsOffByDefault`: the moment is cancelled to 1e-6, and `Actuation`'s
+    own default is off;
+  - `GlideCorrectionsAreTheGuidedDefaultsAndTheControllerDefaultIsUnchanged`.
+- **Python fast (449 passed, 2 skipped):**
+  - `--glide-original` is off by default and reaches every flight;
+  - the site and the flights share the case's overrides.
+- **Python full, every test that flies the guided 6-DoF (booster6dof, DC-2, DC-3a stage 2, landing_opt, RB-c study,
+  DC-7):** all pass.
 - The predictor itself is private to the C++. Its check is the closed loop: the predicted miss is held at zero and the
   flight lands 0.13 m from the site.
 
 ## 7. Open
 
-- **The 0.3 m.** Options: a margin plan that the solver can find, a tighter vertical planning box, or tracking gains.
-  Each is a separate decision.
-- **The tower's capture of a booster that cannot hover (DC1-D1).** Needed only once a return reaches the gate.
-- **The day-1 closure report's numbers for this case** were computed against the wrong site. They are superseded by
-  this report if the site fix is approved.
+- **Robustness.** One ignition of the window reaches the gate. Any dispersion study of the booster return would start
+  here.
+- **The tower's capture of a booster that cannot hover (DC1-D1).** It is now needed, since a return reaches the gate.
+- **DC-7 and the preview** still draw DC-3's earlier attempt (BLOCKED, ground impact 152 m). They are to be rebuilt
+  with this return.
+- **Reports written before 2026-12-06** (RB-c, DC-2, DC-3a, DC-3 closure) were flown with RB-c's glide. Their
+  numbers are records of that model; `--glide6-original` reproduces them. The DC-3 closure report's numbers for
+  N2_t0.30_cut were also computed against the wrong site.
 
 ## 8. Not claimed
 
-No real booster is shown to land, to be caught, or to be unable to. The aerodynamic feed-forward assumes the
-controller knows the vehicle's aerodynamics exactly.
+No real booster is shown to land, to be caught, or to be unable to. Reaching the approach gate is not tower capture.
+The aerodynamic feed-forward assumes the controller knows the vehicle's aerodynamics exactly.

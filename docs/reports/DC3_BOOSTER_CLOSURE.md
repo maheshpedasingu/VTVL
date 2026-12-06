@@ -1,6 +1,11 @@
 # DC-3: the booster catch, closed without a feasible return (report)
 
 **ANALYSIS, HYPOTHETICAL VEHICLES (E3).**
+
+> **Superseded in part (2026-12-06).** DC-3 was reopened. `docs/reports/DC3_GLIDE_PREDICTOR_STUDY.md` found three
+> modelling errors in the glide and a bug that put the planner's site 160 m from the flown one for N2_t0.30_cut. With
+> those fixed, a return reaches the approach gate. This report is kept as the record of the model as it was
+> (`--glide6-original`).
 - Owner's decisions of 2026-12-04/05:
   - "Verified close-out (Recommended)" for the 4-day plan;
   - "Exact entry cutoff + sideways aim (Recommended)" as the last booster attempt;

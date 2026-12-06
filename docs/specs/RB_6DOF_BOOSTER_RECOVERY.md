@@ -51,3 +51,20 @@ Phase A near misses, or neither?
 
 A feasible RB result shows the approach gate is reachable in a 6-DoF simulation with placeholder
 aerodynamics. It is not a capture, not a validated vehicle, and says nothing about any real booster.
+
+## 6. Amendment RB-06-A1 (2026-12-06; owner's "Make them defaults (Recommended)")
+
+From `docs/reports/DC3_GLIDE_PREDICTOR_STUDY.md`. The guided 6-DoF flight (RB-c) changes in two ways.
+
+- **G-A1, the glide predictor.** It applies the 6-DoF body force law on the commanded glide axis: the axial force
+  along the tilted axis plus the normal force, so the side force is about (CNa − CA)·α, not CNa·α. It also applies
+  the grid-fin force that trims the normal force's moment, −N·(x_cp − x_cg)/(x_fin − x_cg).
+  (`Glide::body_force_predictor`, default true.)
+- **G-A2, the attitude controller.** Throughout the guided flight it cancels the modelled aerodynamic moment, so the
+  vehicle holds the commanded angle of attack.
+  - Without it, the PD loop leaves a steady error of M_aero/(I·ωn²).
+  - The controller knows the aerodynamics exactly (a placeholder).
+  - `Glide::aero_feedforward` (default true) switches on `Actuation::aero_feedforward`.
+  - The RB-b controlled replays keep `Actuation`'s own default, which is off.
+- **Reproducing RB-c.** `--glide6-original` turns both off and reproduces RB-c exactly. The reports written before
+  this date were flown that way.

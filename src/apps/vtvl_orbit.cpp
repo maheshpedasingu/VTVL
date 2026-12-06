@@ -678,9 +678,12 @@ int run_recover(const std::vector<std::string>& a) {
                                                                   : throw std::invalid_argument("--replay6-mode: ideal|free|controlled");
             } else if (x == "--guided6") {   // Phase RB-c: the guided 6-DoF return (closed loop, glide)
                 guided6 = true;
-            } else if (x == "--control6-aero-ff") {   // DC-3 glide study (G-A2 candidate): cancel the modelled aero moment
+            } else if (x == "--glide6-original") {   // RB-c's glide as approved before G-A1/G-A2 (2026-12-06): both off;
+                glide6.body_force_predictor = false;   //   a later --glide6-body-force or --control6-aero-ff turns one on
+                glide6.aero_feedforward = false;
+            } else if (x == "--control6-aero-ff") {   // G-A2 (the default of the guided flight): cancel the modelled aero moment
                 act6.aero_feedforward = true;
-            } else if (x == "--glide6-body-force") {   // DC-3 glide study (G-A1 candidate): the predictor uses the 6-DoF force law
+            } else if (x == "--glide6-body-force") {   // G-A1 (the default): the predictor uses the 6-DoF force law
                 glide6.body_force_predictor = true;
             } else if (x == "--glide6-log") {   // DC-3 glide study (diagnostic): one CSV row per glide update
                 if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --glide6-log");
@@ -877,9 +880,10 @@ int run_recover(const std::vector<std::string>& a) {
             std::printf(" \"flown\": {\"peak_q\": %.17g, \"q_limit\": %.17g, \"peak_heat\": %.17g, \"heat_limit\": %.17g},\n",
                         gr.peak_q, lim.q_limit, gr.peak_heat, lim.heat_limit);
             std::printf(" \"glide\": {\"enabled\": %s, \"start\": %.17g, \"landing_ignition\": %.17g, \"max_alpha_cmd_deg\": %.17g, "
-                        "\"alpha_cap_min_deg\": %.17g, \"miss_at_ignition_m\": %.17g, \"impact_distance_m\": %.17g, \"planner_calls\": %ld, \"body_force_predictor\": %s},\n",
+                        "\"alpha_cap_min_deg\": %.17g, \"miss_at_ignition_m\": %.17g, \"impact_distance_m\": %.17g, \"planner_calls\": %ld, \"body_force_predictor\": %s, \"aero_feedforward\": %s},\n",
                         glide6.enabled ? "true" : "false", gr.glide_start, gr.landing_ignition, gr.max_alpha_cmd_deg, gr.alpha_cap_min_deg,
-                        gr.miss_at_ignition_m, gr.impact_distance_m, gr.planner_calls, glide6.body_force_predictor ? "true" : "false");
+                        gr.miss_at_ignition_m, gr.impact_distance_m, gr.planner_calls, glide6.body_force_predictor ? "true" : "false",
+                        (glide6.aero_feedforward || act6.aero_feedforward) ? "true" : "false");
             std::printf(" \"gate\": [");
             for (std::size_t i = 0; i < gr.gate.size(); ++i) {
                 const auto& gc = gr.gate[i];

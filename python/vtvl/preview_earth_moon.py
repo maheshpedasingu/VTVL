@@ -311,19 +311,18 @@ def main(argv=None) -> int:
     ap.add_argument("--moon-glb", type=Path, default=None, help="optional Moon surface picture from a textured-sphere .glb (owner-stated: GitHub)")
     ap.add_argument("--dc7", action="store_true",
                     help="DC7-05: every scene from DC-7's linked run at the 0 deg tower")
-    ap.add_argument("--dc3-track", type=Path, default=None,
-                    help="with --dc7: DC-3's closest booster attempt (landing_opt's N2_t0.30_cut.csv; its .json beside it)")
+    ap.add_argument("--dc3-plan", type=Path, default=None,
+                    help="with --dc7: DC-3's margin plan that reaches the gate (default runs/dc3_glide_study/margin_481.267.csv)")
+    ap.add_argument("--rbc", type=Path, default=None, help="with --dc7: the RB-c vehicle folders (default runs/rbc)")
     a = ap.parse_args(argv)
     exe = a.build_dir / f"vtvl_orbit{EXE}"
     if not exe.is_file():
         print(f"missing program: {exe}")
         return 2
     if a.dc7:
-        if a.dc3_track is None:
-            print("--dc7 needs --dc3-track")
-            return 2
         from vtvl import dc7_mission, preview_dc7
-        data = preview_dc7.build(exe, a.build_dir / f"vtvl_tower{EXE}", dc7_mission.DC6A_SWEEP, a.dc3_track)
+        data = preview_dc7.build(exe, a.build_dir / f"vtvl_tower{EXE}", dc7_mission.DC6A_SWEEP,
+                                 a.dc3_plan or preview_dc7.DC3_PLAN, a.rbc or preview_dc7.RBC)
     else:
         data = build(exe)
         data["catch"] = catch_tracks(a.build_dir / f"vtvl_tower{EXE}")   # None: no capture scene (vtvl_tower not built)

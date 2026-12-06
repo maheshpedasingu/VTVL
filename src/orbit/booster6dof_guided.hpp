@@ -43,11 +43,15 @@ struct Glide {                   // RB-c-1 (UNRESOLVED placeholders)
     double probe_deg{1.0};       // finite-difference step of the Newton correction
     bool enabled{true};          // false: no glide (zero angle of attack), for comparison
     bool log{false};             // DC-3 glide study: record every update in GuidedResult::glide_log (diagnostic)
-    // DC-3 glide study (G-A1 candidate, off by default): the predictor applies the 6-DoF body force law itself (axial
-    // force along the tilted body axis plus the normal force), so its side force is qS (CNa a cos a - CA sin a), not
-    // qS CNa a, and its drag qS (CA cos a + CNa a sin a), not qS CA; and the grid-fin force that trims the normal
-    // force's moment, -N (x_cp - x_cg) / (x_fin - x_cg).
-    bool body_force_predictor{false};
+    // G-A1 (adopted 2026-12-06, docs/reports/DC3_GLIDE_PREDICTOR_STUDY.md): the predictor applies the 6-DoF body force
+    // law itself (axial force along the tilted body axis plus the normal force), so its side force is
+    // qS (CNa a cos a - CA sin a), not qS CNa a, and its drag qS (CA cos a + CNa a sin a), not qS CA; and the grid-fin
+    // force that trims the normal force's moment, -N (x_cp - x_cg) / (x_fin - x_cg). false: RB-c's predictor.
+    bool body_force_predictor{true};
+    // G-A2 (adopted 2026-12-06): throughout the guided flight the attitude controller cancels the modelled aerodynamic
+    // moment (Actuation::aero_feedforward), so the vehicle flies the commanded angle. false: RB-c's controller (the
+    // Actuation's own setting).
+    bool aero_feedforward{true};
     void validate() const;
 };
 

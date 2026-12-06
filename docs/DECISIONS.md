@@ -2090,3 +2090,78 @@ as drafted (Recommended)", "Keep the drawn tower", then "Push forward + fix the 
   - Python: the per-craft SciPy replay, `propagate --drag` against SciPy, the burn trace, the solver's retry on the
     225° case, and the momentum and separation test updated for the forward push.
 - The tower model stays the drawn one.
+
+**DC-3: the glide predictor (G-A1, G-A2) adopted, the site bug fixed, and the margin plan reaches the gate
+(2026-12-05/06; answers "Find and fix the predictor error (Recommended)", then "Make them defaults (Recommended)" and
+"Find the margin plan (Recommended)").**
+- **The glide missed by 152 m because of three modelling errors:**
+  - the predictor counted twice the lift (the axial force along the tilted axis opposes it);
+  - it ignored the grid-fin trim force (about a third of the normal force);
+  - the PD controller flew about 70% of the commanded angle (no aerodynamic-moment term).
+- **G-A1 and G-A2 are the guided 6-DoF defaults** (spec amendment RB-06-A1). The glide's miss goes from 152 m to
+  0.13 m. `--glide6-original` reproduces RB-c exactly (151.97889071439502 m).
+- **Bug fixed: `landing_opt` computed the site without the case's overrides.** For N2_t0.30_cut (entry stop test
+  0.02 s), its site lay 160 m from the flown one. DC-3's day-1 screening of that case planned to that point.
+- **The margin plan (S2-03 b), searched over the landing window.**
+  - Seven first guesses at 20 nodes, refined to 40: `dc3_margin_study.py`.
+  - Plans were found at 481.3 to 483.8 s. Flown in 6-DoF, **the one at 481.3 s reaches the gate**:
+    - 0.47 m off and 2.5 m high;
+    - 1.67 m/s sideways and 2.4 m/s down;
+    - peak q 59.8 kPa, with 5.34 t left.
+  - The flight's feasibility verdict is true. This is **the first DC-3 return to reach the S-08 approach gate**.
+  - **It is not robust:** the five neighbouring margin plans miss (2.8 to 25 m off, 2.1 to 21 m/s sideways).
+- **Not adopted:** `--fd-steps` is a test hook only. Damping relative to the command's turn rate (G-A3) was tried and
+  was worse, so it is removed.
+- **Still open:**
+  - reaching the gate is not a catch, so the tower's capture of a booster that cannot hover (DC1-D1) is needed;
+  - DC-7 and the preview still show DC-3's earlier attempt.
+- **Tests:**
+  - C++ `GlideCorrectionsAreTheGuidedDefaultsAndTheControllerDefaultIsUnchanged` and
+    `AeroFeedForwardCancelsTheModelledMomentAndIsOffByDefault`;
+  - Python: the site and the flights share the overrides, and `--glide-original` reaches every flight;
+  - DC-2's record check flies `--glide6-original`.
+- **Windows fixes:**
+  - `propagate --times-file` (WinError 206 in SEP-05's 7,000-time check; the samples are bit-identical);
+  - the TLI retry test forces a failing first step, so it does not depend on the compiler.
+- Report `docs/reports/DC3_GLIDE_PREDICTOR_STUDY.md`.
+
+**DC-3: the booster's tower capture, studied; the catch is infeasible by propellant (2026-12-06; answers "1 engine, min
+throttle 0.25 (Recommended)", "Study a faster capture (Recommended)", "End the burn at the arms (Recommended)").**
+- **Nothing adopted.** DC1-D1 is not reconciled. Report `docs/reports/DC3_CAPTURE_STUDY.md`.
+- **The 0.25 minimum (my recommendation) fails DC-1's cut-off.** The engine waits for the arms to carry their share,
+  and at 0.25 they never do. The study uses 0.22 (minimum thrust 0.79 of the weight).
+- **DC-1 never counted the booster's propellant.** Counted (Isp 311 s), its own nominal capture uses 13.4 t.
+- **From S-08's gate:** 5.34 t on arrival. The capture needs 18.7 t (DC-1's settings), or 14.1 t at best over 54
+  approach variants.
+- **Ending the burn at DC-1's alignment height** (case N2_t0.30_arms, 135.37 m): the margin plan at 484.3 s gets there
+  in 6-DoF with 6.88 t. The capture needs 24.5 t, or 21.4 t at best: DC-1 holds the booster, 3.1 m off the axis,
+  above the arms until it is aligned.
+- **Every capture on the real propellant flames out before contact.**
+- **Code:** `dc3_capture_study.py`, `dc3_margin_study --case`, the landing_opt case N2_t0.30_arms, `base_site`.
+
+**DC-3 closed (2026-12-06; answer "Record it, go to the preview (Recommended)").** Under the current placeholders:
+- **The booster return reaches the S-08 approach gate:** the margin plan at 481.3 s, with G-A1/G-A2.
+- **The booster catch is infeasible by propellant:** 5.3 to 6.9 t on arrival, against 14 to 25 t for DC-1's capture.
+- **Not pursued, recorded in the capture report:** a minimum-time booster capture (a DC-1 redesign, marginal) and a
+  landing burn that ends aligned.
+- **DC-7 and the preview** are to show the return reaching the gate, with the catch infeasible.
+
+**DC-7 preview completed: spec approved (2026-12-06; answer "Approve as drafted (Recommended)").**
+- Spec `docs/specs/DC7_PREVIEW_COMPLETE.md`, PV-01 to PV-07:
+  - the booster's return that reaches the gate;
+  - a refuelling scene;
+  - the spacecraft's descent before the catch;
+  - mass on the lunar scene;
+  - `preview_mission.py` removed;
+  - the joins R1, R2 and D1.
+
+**DC-7 preview completed, built (2026-12-06).** Report `docs/reports/DC7_PREVIEW_COMPLETE.md`.
+- **PV-01:** DC-3's return that reaches the gate. DC-7's booster record now reads "REACHES THE GATE (DC-3, a different
+  design)", with its catch "INFEASIBLE (propellant)".
+- **PV-02:** the refuelling scene.
+  - R1: the tanker at contact 2.4 mm from DC-4c's state.
+  - R2: the distance at the TLI equal to SEP-05's record to 0.04 mm.
+- **PV-03:** the descent in the catch scene. D1: 0.87 mm from DC-7's gate state.
+- **PV-04:** mass on the lunar scene.
+- **PV-05:** `preview_mission.py` removed.
+- **Checks:** a headless render check of every scene; `test_dc7` (full) passes with the new assertions.

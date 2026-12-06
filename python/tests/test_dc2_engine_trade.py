@@ -81,13 +81,14 @@ def test_derived_thrust_to_weight_and_propellant_after_entry():
 
 @pytest.mark.full
 def test_reference_reproduces_rb_c_part2_and_is_deterministic():
-    """The current values (fraction 0.10, minimum 0.40) reproduce RB-c part 2 (baseline downrange, H2, entry
-    fraction 0.30: ground impact, entry infeasible, peak q 125,354.08 Pa), and two runs agree exactly."""
+    """The current values (fraction 0.10, minimum 0.40), flown with RB-c's glide (--glide6-original: RB-c part 2 was
+    flown before G-A1/G-A2, adopted 2026-12-06), reproduce RB-c part 2 (baseline downrange, H2, entry fraction 0.30:
+    ground impact, entry infeasible, peak q 125,354.08 Pa), and two runs agree exactly."""
     exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
     v = G.vehicles(exe, [])["baseline"]
     ref = d.cases()[0]
     with ThreadPoolExecutor(2) as pool:
-        a, b = pool.map(lambda _: d.run_one(exe, v, "downrange", ref), range(2))
+        a, b = pool.map(lambda _: d.run_one(exe, v, "downrange", ref, ("--glide6-original",)), range(2))
     assert a == b
     assert a["outcome"] == "GROUND_IMPACT" and a["entry_status"] == "INFEASIBLE" and not a["feasible"]
     assert a["flown"]["peak_q"] == pytest.approx(125354.08119691943, rel=1e-6)

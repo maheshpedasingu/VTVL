@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 #include "orbit/booster6dof.hpp"
+#include "orbit/booster6dof_guided.hpp"
 
 namespace {
 
@@ -156,6 +157,15 @@ TEST(PhaseRB_Booster6dof, AeroFeedForwardCancelsTheModelledMomentAndIsOffByDefau
     EXPECT_LT(std::abs(d_on[11]), 1e-6 * std::abs(d_off[11]));
     EXPECT_LT(std::abs(d_on[12]), 1e-12 + 1e-6 * std::abs(d_off[11]));
     EXPECT_GT(std::abs(on.fin_z), 0.0);
+}
+
+TEST(PhaseRB_Booster6dof, GlideCorrectionsAreTheGuidedDefaultsAndTheControllerDefaultIsUnchanged) {
+    // G-A1 and G-A2 adopted 2026-12-06 for the guided flight; the RB-b controller (replays) keeps its own default.
+    const recovery6::Glide glide;
+    EXPECT_TRUE(glide.body_force_predictor);
+    EXPECT_TRUE(glide.aero_feedforward);
+    const recovery6::Actuation act;
+    EXPECT_FALSE(act.aero_feedforward);
 }
 
 }  // namespace

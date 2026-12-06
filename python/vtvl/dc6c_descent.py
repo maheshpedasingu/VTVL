@@ -113,7 +113,8 @@ def guided(exe: Path, tdb: float, state: dict, lat: float, lon: float, mass: flo
     return o
 
 
-def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_only: bool) -> dict:
+def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_only: bool, segments: Path | None = None) -> dict:
+    """segments: also write the flown segments there (`descent --segments`, for descent_ref's replay; PV-03)."""
     args = ["descent", repr(float(tdb)), "--state", *(repr(float(x)) for x in final["r"] + final["v"]), "--mass", repr(float(mass)),
             "--site", repr(TOWER_LAT), repr(float(lon))]
     if GATE is not None:
@@ -136,7 +137,7 @@ def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_on
             args += ["--settle-terminal-vertical"]
         if SETTLE_TGO_FLOOR_S > 0.0:
             args += ["--settle-tgo-floor", repr(float(SETTLE_TGO_FLOOR_S))]
-    return _run(exe, *args, *(["--fall-only"] if fall_only else []))
+    return _run(exe, *args, *(["--fall-only"] if fall_only else []), *(["--segments", str(segments)] if segments else []))
 
 
 def solve_aim(exe: Path, tdb: float, state: dict, mass: float, lon: float, bias_en=(0.0, 0.0)) -> dict:

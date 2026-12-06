@@ -4,8 +4,9 @@
         [--lons 0 330 225] [--dc6e DIR]       (--sweep: optional; DC6A_SWEEP's epochs otherwise)
 
 ANALYSIS, HYPOTHETICAL VEHICLES (E3). Not one simulation: each step is the driver that made its report, and every join
-between them is checked (DC7-02). The booster flies to separation; its return is BLOCKED (DC-3 closed as infeasible)
-and the tower's booster catch is NOT ATTEMPTED (DC7-03). Every value is an UNRESOLVED placeholder.
+between them is checked (DC7-02). The booster flies to separation. Its return is DC-3's (a different design): it
+reaches the approach gate, but its tower catch is INFEASIBLE by propellant (DC-3 closed 2026-12-06, DC7-03 as
+updated by the preview spec PV-01). Every value is an UNRESOLVED placeholder.
 """
 from __future__ import annotations
 
@@ -46,7 +47,14 @@ FRAME_M, FRAME_MPS = 0.1, 1e-3     # J6: the guided entry's end in the tower fra
                                    # descent's start (the C++'s)
 CAPTURE_M = 1e-4               # J7: the capture trace's first row against the hand-over (the trace's printed digits)
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLES (E3): DC-7 whole mission, error-free, linked from the reports' drivers with every "
-         "join checked; the booster's return BLOCKED (DC-3), its tower catch NOT ATTEMPTED; every value UNRESOLVED")
+         "join checked; the booster's return (DC-3, a different design) reaches the gate, its tower catch INFEASIBLE (propellant); "
+         "every value UNRESOLVED")
+# DC-3 closed 2026-12-06 (docs/reports/DC3_GLIDE_PREDICTOR_STUDY.md, DC3_CAPTURE_STUDY.md): the booster's return, as
+# DC-3's design (RB-c R2200_S500 run 1, not DC-7's booster), reaches the S-08 gate; its catch is infeasible by propellant.
+BOOSTER_RETURN = "REACHES THE GATE (DC-3, a different design)"
+BOOSTER_WHY = ("DC-3: the margin plan at 481.3 s reaches the S-08 approach gate in 6-DoF with 5.34 t; DC-1's capture "
+               "needs at least 14 t (docs/reports/DC3_CAPTURE_STUDY.md)")
+BOOSTER_CATCH = "INFEASIBLE (propellant)"
 
 
 class JoinError(RuntimeError):
@@ -235,7 +243,7 @@ def fly(exe: Path, tower_exe: Path, sweep: dict, lon: float, keep: bool = False)
         timeline.append({"utc": _iso(when), "met_s": (when - launch).total_seconds(), "event": name, "mass_kg": mass, "note": note})
     ev(launch, "Liftoff", asc["liftoff_mass_kg"], "both stages")
     ev(launch + dt.timedelta(seconds=asc["t_separation"]), "Stage separation", asc["y_separation"][6],
-       f"booster {asc['y_booster_separation'][6]:.0f} kg: return BLOCKED (DC-3)")
+       f"booster {asc['y_booster_separation'][6]:.0f} kg: its return as DC-3's (reaches the gate; catch infeasible)")
     ev(sc_epoch, "Orbit insertion", ins["mass_kg"], "200 km parking orbit")
     tk_ins_utc = sc_epoch + dt.timedelta(seconds=tk["t_insert"])
     ev(tk_ins_utc, "Tanker insertion", None, f"tanker launched {ch['rendezvous']['launch_utc']}")
@@ -263,10 +271,9 @@ def fly(exe: Path, tower_exe: Path, sweep: dict, lon: float, keep: bool = False)
            "outcome": "captured" if (cap["outcome"] == "captured" and not dsc["catch_failed"]) else cap["outcome"],
            "catch_failed": dsc["catch_failed"],
            "booster": {"separation_met_s": asc["t_separation"], "state": asc["y_booster_separation"][:6],
-                       "mass_kg": asc["y_booster_separation"][6], "return": "BLOCKED",
-                       "why": "DC-3 closed as infeasible under the current placeholders (docs/reports/DC3_BOOSTER_CLOSURE.md)",
-                       "tower_catch": "NOT ATTEMPTED"},
-           "tower": {"configuration": "spacecraft from the start", "booster_catch": "NOT ATTEMPTED",
+                       "mass_kg": asc["y_booster_separation"][6], "return": BOOSTER_RETURN,
+                       "why": BOOSTER_WHY, "tower_catch": BOOSTER_CATCH},
+           "tower": {"configuration": "spacecraft from the start", "booster_catch": BOOSTER_CATCH,
                      "reset_after_booster": "not exercised", "spacecraft_catch": cap["outcome"]},
            "joins": joins, "ledger": [{"step": s, "kg": k} for s, k in ledger], "timeline": timeline,
            "facts": {"tli_dv": run["tli_dv_executed"], "mcc_total": run["mcc_total"], "perilune_altitude_m": run["perilune_altitude_m"],
@@ -278,7 +285,8 @@ def fly(exe: Path, tower_exe: Path, sweep: dict, lon: float, keep: bool = False)
     if keep:
         out["_keep"] = {"craft": craft, "tli": tli, "tdb_cut": tdb_cut, "entry": {"tdb": tdb, "state": st, "mass": me,
                         "aim_latlon": aim["aim_latlon"], "guided": aim["g"]}, "descent_row": dsc, "trace": trace,
-                        "ascent": asc, "launch": launch, "c4": ch}
+                        "ascent": asc, "launch": launch, "c4": ch, "sc_ins": ins, "tk_ins": c4out["tanker_insertion"],
+                        "sc_epoch": sc_epoch}
     return out
 
 

@@ -66,7 +66,8 @@ def vehicles(exe: Path, candidates: list[Path]) -> dict:
 
 def run_case(exe: Path, vehicle: tuple, site: str, q_limit: float = H2_Q_LIMIT, entry_fraction: float | None = None,
              fin_area: float | None = None, x_cp: float | None = None, landing_fraction: float | None = None,
-             no_glide: bool = False, throttle_min: float | None = None) -> dict:
+             no_glide: bool = False, throttle_min: float | None = None, extra: tuple = ()) -> dict:
+    """extra: options appended to the flight (("--glide6-original",) for RB-c's glide, before G-A1/G-A2)."""
     t0, y0, veh = vehicle
     cfg = SITES[site]
     b = booster_for(veh, cfg)
@@ -85,6 +86,7 @@ def run_case(exe: Path, vehicle: tuple, site: str, q_limit: float = H2_Q_LIMIT, 
                        overrides={("limits", "q_limit_pa"): q_limit}) + body_act_args(body, act) + ["--guided6"]
     if no_glide:
         args.append("--no-glide6")
+    args += list(extra)
     r = subprocess.run([str(exe), *args], capture_output=True, text=True)
     try:
         o = json.loads(r.stdout)["recovery"]

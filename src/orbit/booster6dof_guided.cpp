@@ -346,13 +346,15 @@ bool GuidedResult::feasible() const {
     return outcome == recovery::Outcome::GateReached && (entry_status == "COMPLETE" || entry_status == "NOT_NEEDED");
 }
 
-GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actuation& act, const Glide& glide,
+GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actuation& act_in, const Glide& glide,
                         const recovery::Site& site, const recovery::GateTolerance& tol, const recovery::Limits& lim,
                         const recovery::Guidance& g, const recovery::Options& o, double t0, const recovery::Y& y0, bool launch_site,
                         const LandingPlan* plan, const EntryAim* aim) {
     b.validate();
     body.validate(0.5 * b.diameter);
-    act.validate();
+    act_in.validate();
+    Actuation act = act_in;   // G-A2: the guided flight's controller cancels the modelled aerodynamic moment
+    if (glide.aero_feedforward) act.aero_feedforward = true;
     glide.validate();
     if (plan) plan->validate();
     if (aim) aim->validate();

@@ -38,8 +38,9 @@ LABEL = ("SENSITIVITY, HYPOTHETICAL VEHICLE (E3): DC-3's closest booster case wi
 
 # The predictor study (owner's "Find and fix the predictor error", 2026-12-05; docs/reports/DC3_GLIDE_PREDICTOR_STUDY.md):
 # the approved glide and the G-A1/G-A2 candidates, at the baseline fins, each with its glide log.
-FIX_VARIANTS = {"approved": (), "G-A1": ("--glide6-body-force",), "G-A2": ("--control6-aero-ff",),
-                "G-A1+G-A2": ("--glide6-body-force", "--control6-aero-ff")}
+# G-A1 and G-A2 are the defaults since 2026-12-06; "--glide6-original" restores RB-c, then a flag turns one back on.
+FIX_VARIANTS = {"RB-c": ("--glide6-original",), "G-A1": ("--glide6-original", "--glide6-body-force"),
+                "G-A2": ("--glide6-original", "--control6-aero-ff"), "G-A1+G-A2": ()}
 
 
 def fly_fix(exe: Path, vehicle: tuple, name: str, out: Path) -> dict:

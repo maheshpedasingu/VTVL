@@ -124,23 +124,24 @@ def test_planner_aerodynamics_match_the_6dof_reference():
         assert abs(alpha - al) < 1e-12
 
 
-def test_glide_fix_is_off_by_default_and_reaches_every_guided_flight(monkeypatch):
-    """DC-3 glide study: --glide-fix (G-A1, G-A2 candidates) appends its options to the stage-2 flights and is off by
-    default; the process-pool work item carries it (a spawned worker does not inherit main's global)."""
+def test_glide_original_is_off_by_default_and_reaches_every_guided_flight(monkeypatch):
+    """G-A1/G-A2 are the C++ defaults (2026-12-06); --glide-original appends GLIDE_ORIGINAL to the stage-2 flights (and
+    the track) and is off by default; the process-pool work item carries it (a spawned worker does not inherit main's
+    global)."""
     from pathlib import Path
+    from vtvl import rb_guided_study as G
     assert L.EXTRA_GUIDED == ()
-    assert L.GLIDE_FIX == ("--glide6-body-force", "--control6-aero-ff")
+    assert L.GLIDE_ORIGINAL == ("--glide6-original",)
     vehicle = (0.0, [6.4e6, 0.0, 0.0, 0.0, 7.5e3, 0.0, 200e3], None)
     c = next(x for x in L.CASES if x["case"] == "N2_t0.30_cut")
-    from vtvl import rb_guided_study as G
     monkeypatch.setattr(L, "case_booster", lambda v, cc: None)        # the vehicle's own arguments are not under test
     monkeypatch.setattr(L.rc, "cpp_args", lambda *a, **k: [])
     monkeypatch.setattr(G, "body_act_args", lambda *a, **k: [])
     args = L.stage2_args(Path("exe"), vehicle, c, Path("plan.csv"))
-    assert not any(a in args for a in L.GLIDE_FIX)
-    monkeypatch.setattr(L, "EXTRA_GUIDED", L.GLIDE_FIX)
+    assert "--glide6-original" not in args
+    monkeypatch.setattr(L, "EXTRA_GUIDED", L.GLIDE_ORIGINAL)
     args = L.stage2_args(Path("exe"), vehicle, c, Path("plan.csv"))
-    assert all(a in args for a in L.GLIDE_FIX)
+    assert "--glide6-original" in args
 
 
 def test_the_site_and_the_flights_share_the_case_overrides(monkeypatch):
@@ -159,3 +160,24 @@ def test_the_site_and_the_flights_share_the_case_overrides(monkeypatch):
     monkeypatch.setattr(L.rc, "cpp_site", fake_site)
     L.case_site(None, (0.0, None, None), cut, b=object())
     assert seen["overrides"] == L.case_overrides(cut)
+
+
+def test_arms_case_ends_the_burn_where_dc1_needs_alignment():
+    """DC-3 capture study: N2_t0.30_arms is N2_t0.30_cut with the gate lowered to where DC-1's booster capture must be
+    aligned (the hardpoints h_clear above the seat); everything else, the overrides included, is the same."""
+    from vtvl import booster6dof as b6
+    from vtvl import tower as T
+    cut = next(x for x in L.CASES if x["case"] == "N2_t0.30_cut")
+    arms = next(x for x in L.CASES if x["case"] == "N2_t0.30_arms")
+    assert {k: v for k, v in arms.items() if k not in ("case", "gate_height_m")} == \
+        {k: v for k, v in cut.items() if k != "case"}
+    assert L.case_overrides(arms) == L.case_overrides(cut)
+    tw, v, cs = T.tower_from_file(), T.interface_from_file(T.BOOSTER_FILE), T.capture_from_file(T.BOOSTER_FILE)
+    b = L.rc.Booster(dry=139103.599799, isp_sl=311.0, isp_vac=340.0, liftoff_rated_thrust=45530622.6826,
+                     boostback_fraction=0.3, landing_fraction=2 / 9, entry_fraction=0.3, throttle_min=0.3,
+                     throttle_max=1.0, max_accel_g=4.0, turn_rate_deg=10.0, cd=1.0, diameter=9.0, nose_radius=4.5)
+    x_cg = b6.mass_properties(b, b6.body_from_file(), b.dry + 5344.0).x_cg
+    expect = T.seat_height(tw, v) + cs.approach["h_clear"] - (v.hardpoints[0].station - x_cg)
+    assert L.ARMS_GATE_HEIGHT_M == pytest.approx(expect, abs=0.01)
+    assert L.base_site(arms).gate_height == L.ARMS_GATE_HEIGHT_M
+    assert L.base_site(cut).gate_height == 200.0

@@ -315,11 +315,14 @@ if (C) {
     [t0 + v.events.cutoff, who + ": engine cut-off", "Both arms carry the vehicle; thrusters damp the swing"],
     [t0 + v.track[v.track.length - 1][0] - 0.5, who + ": " + v.outcome.toUpperCase(), v.cap.map((x, i) => "CAP-" + (i + 1) + (x ? " ✓" : " ✗")).join("  ")]];
   const shipEnd = C.vehicles.ship.track[C.vehicles.ship.track.length - 1][0];
-  scenes.catch = { t0: 0, t1: CB ? 2 * CT : shipEnd, speeds: [0.1, 0.25, 0.5, 1, 2, 5, 10], speed: 2,
+  const DS = !CB && C.vehicles.ship.descent ? C.vehicles.ship.descent : null;   // PV-03: the descent before the gate (t < 0)
+  scenes.catch = { t0: DS ? DS.t0 : 0, t1: CB ? 2 * CT : shipEnd, speeds: [0.1, 0.25, 0.5, 1, 2, 5, 10, 30], speed: DS ? 5 : 2,
     events: CB ? [...ev(CB, 0, "Booster"), [CT, "Tower reset", "Booster lowered and released, arms opened: ready at +" + num(C.sequence.ready_again_s) + " s (skipped here)"],
              ...ev(C.vehicles.ship, CT, "Spacecraft")]
-             : [[0, "Booster catch: NOT ATTEMPTED", C.booster_catch + "; the tower is set for the spacecraft"], ...ev(C.vehicles.ship, 0, "Spacecraft")],
-    cams: [["side", "Tower catch view"], ["arms", "Arms close-up"], ["top", "From above"]], cam: "side", who: [], follow: "" };
+             : [...(DS ? DS.events.map(e => [e[0], "Spacecraft: " + e[1].toLowerCase(), e[2]]) : []),
+                [0, X ? "Booster catch: INFEASIBLE" : "Booster catch: NOT ATTEMPTED", C.booster_catch + "; the tower is set for the spacecraft"], ...ev(C.vehicles.ship, 0, "Spacecraft")],
+    cams: [...(DS ? [["follow", "Follow the spacecraft"]] : []), ["side", "Tower catch view"], ["arms", "Arms close-up"], ["top", "From above"]],
+    cam: DS ? "follow" : "side", who: [], follow: "" };
 }
 const EN = DATA.entry || null;                // the spacecraft's guided entry (Phase 16), or null
 if (EN) {
@@ -330,10 +333,13 @@ if (EN) {
              [pq[0], "Peak heating", num(pq[11] / 1e6, 2) + " MW/m² at the nose (Sutton–Graves), " + num(pq[9], 1) + " km"],
              [pg[0], "Peak deceleration", num(pg[8], 1) + " g at " + num(pg[9], 1) + " km"],
              [T[T.length - 1][0] - 1, "End of entry guidance", num(T[T.length - 1][9], 1) + " km, " + num(EN.miss_m / 1000, 2) + " km from the aim point. " + (EN.descent ?
-               "Then (computed, not drawn): fall " + num(EN.descent.fall_s) + " s, flip " + num(EN.descent.flip_s, 1) + " s, landing burn " + num(EN.descent.burn_s) + " s, settle " + num(EN.descent.settle_s) + " s to DC-1's gate with " + num(EN.descent.gate_mass_kg / 1000, 1) + " t: see the Tower catch" :
+               "Then: fall " + num(EN.descent.fall_s) + " s, flip " + num(EN.descent.flip_s, 1) + " s, landing burn " + num(EN.descent.burn_s) + " s, settle " + num(EN.descent.settle_s) + " s to DC-1's gate with " + num(EN.descent.gate_mass_kg / 1000, 1) + " t: drawn in the Tower catch" :
                "Flip, landing burn and catch: DC-6, not modelled yet")]],
     cams: [["chase", "Chase"], ["plasma", "Plasma close-up"], ["wide", "Wide"]], cam: "chase", who: [], follow: "" };
 }
+const RF = DATA.refuel || null;                // PV-02: the refuelling (DC-4c in DC-7's run), or null
+if (RF) scenes.refuel = { t0: 0, t1: RF.t_end, speeds: [10, 60, 600, 3600, 21600], speed: 3600, events: RF.events,
+  cams: [["rel", "Relative (LVLH)"], ["orbit", "Orbits"]], cam: "rel", who: [], follow: "" };
 let key = "launch", S = scenes.launch, t = -8, playing = false, lastNow = 0, shownEvent = -1;
 const cam = { yaw: 0, pitch: 0.2, dist: 0.35, target: [0, 0, 0] };
 
@@ -947,6 +953,11 @@ function drawLaunch() {
     if (S.cam !== "earth" && !(f2.kind === "booster" && t > tBEnd)) brackets(cpos, Lh, "#4c8dff"); }
   drawVehicles();
 }
+function moonMass(tc) {                        // PV-04: DC-7's recorded masses (before each burn); null without them
+  const P = M.mass; if (!P || !P.length) return null; if (tc <= P[0][0]) return P[0][1];
+  for (let i = 1; i < P.length; i++) if (tc < P[i][0]) { const a = P[i - 1], b = P[i];
+    return a[2] === "TLI ignition" ? a[1] + (b[1] - a[1]) * (tc - a[0]) / (b[0] - a[0]) : a[2].startsWith("MCC-") ? b[1] : a[1]; }
+  return P[P.length - 1][1]; }
 function drawMoon() {
   smokeQ = null; plasmaQ = null;
   const c = sample(M.craft, t), mo = sample(M.moon, t).p;
@@ -959,6 +970,55 @@ function drawMoon() {
   const eq = proj([0, 0, 0]); if (eq && F * RE / eq[2] < 30) { ctx.font = "600 12px system-ui"; ctx.fillStyle = "#9cc6ff"; ctx.fillText("Earth", eq[0] + 10, eq[1] + 18); }
   const mq = proj(mo); if (mq && F * RM / mq[2] < 30) { ctx.font = "600 12px system-ui"; ctx.fillStyle = "#e8e3d6"; ctx.fillText("Moon", mq[0] + 10, mq[1] + 18); }
   if (bigEnough(c.p, LS)) queue(meshS, sub(c.p, mul(unit(c.v), LS / 2000)), unit(c.v), 0, []); else marker(c.p, "#c7a6ff", "Spacecraft");
+  drawVehicles();
+}
+
+// ================= the refuelling (PV-02: DC-4c in DC-7's run) =================
+// Page time: seconds from the tanker's insertion. "Relative": the tanker in the spacecraft's LVLH frame (R-bar up,
+// V-bar ahead), its distance drawn on a log scale (RF_LOG_KM of drawing per decade of metres; the label gives the true
+// distance). "Orbits": both craft around the Earth, to scale.
+const RF_LOG_KM = 1.2;
+function rfAxes(s) { const up = unit(s.p), h = unit(cross(s.p, s.v)); return { up, al: cross(h, up), h }; }
+function rfMap(s, ax, rel) { const d = Math.hypot(rel[0], rel[1], rel[2]); if (d < 1e-12) return s.p;
+  const k = RF_LOG_KM * Math.log10(1 + d * 1000) / d; return add(s.p, add(add(mul(ax.up, rel[0] * k), mul(ax.al, rel[1] * k)), mul(ax.h, rel[2] * k))); }
+function rfRel(tc) { const R = RF.rel; if (tc <= R[0][0]) return R[0].slice(1); if (tc >= R[R.length - 1][0]) return R[R.length - 1].slice(1);
+  const [i, j] = find(R, tc), a = R[i], b = R[j], f = (tc - a[0]) / (b[0] - a[0]); return [1, 2, 3].map(k => a[k] + f * (b[k] - a[k])); }
+function rfDist(rel) { const d = Math.hypot(rel[0], rel[1], rel[2]) * 1000;
+  return d >= 1000 ? num(d / 1000, d >= 1e5 ? 0 : 1) + " km" : num(d, d >= 10 ? 0 : 2) + " m"; }
+function rfMass(who, tc) {                      // DERIVED between the recorded masses: the tanker's burns are steps,
+  const P = RF.mass[who];                        // boil-off and the transfer linear
+  if (tc <= P[0][0]) return P[0][1]; if (tc >= P[P.length - 1][0]) return P[P.length - 1][1];
+  let i = 0; while (tc >= P[i + 1][0]) i++; const a = P[i], b = P[i + 1];
+  const linear = who === "spacecraft" || a[0] >= RF.t_contact - 1e-6;
+  return linear ? a[1] + (b[1] - a[1]) * (tc - a[0]) / (b[0] - a[0]) : a[1]; }
+function drawRefuel() {
+  smokeQ = null; plasmaQ = null;
+  const s = sample(RF.ship, t), k = sample(RF.tanker, t), ax = rfAxes(s), rel = rfRel(t), docked = t >= RF.t_contact && t < RF.t_separation;
+  if (S.cam === "orbit") { cam.U = [0, 0, 1]; cam.target = [0, 0, 0]; cam.rfYaw0 = undefined; }
+  else { cam.U = ax.up; cam.target = s.p; const A = camAxes(), y0 = Math.atan2(dot3(ax.al, A.E2), dot3(ax.al, A.E1));
+    if (cam.rfYaw0 !== undefined) cam.yaw += y0 - cam.rfYaw0; cam.rfYaw0 = y0; }   // the view turns with the LVLH frame
+  B = basis(); drawList = [];
+  drawBackground((RF.era0 || 0) + DATA.omega_earth * t, null); ctx.clearRect(0, 0, W, H);
+  if (S.cam === "orbit") {
+    trail(RF.ship, t, "#5fd4ff"); trail(RF.tanker, t, "#ffcf70");
+    marker(s.p, "#5fd4ff", docked ? "Spacecraft + tanker, docked" : "Spacecraft");
+    if (!docked) marker(k.p, "#ffcf70", "Tanker", rfDist(rel) + " away");
+  } else {
+    const L7 = RF_LOG_KM * 7.2;
+    ctx.save(); ctx.lineWidth = 1; ctx.strokeStyle = "rgba(160,180,210,.35)"; ctx.font = "11px system-ui,sans-serif"; ctx.fillStyle = "#8f9bb2";
+    for (const v of [ax.al, ax.up]) { const a = proj(add(s.p, mul(v, -L7))), b = proj(add(s.p, mul(v, L7)));
+      if (a && b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); } }
+    for (const [m, txt] of [[10, "10 m"], [1000, "1 km"], [1e5, "100 km"], [1e6, "1000 km"]]) for (const sg of [1, -1]) {
+      const q = proj(add(s.p, mul(ax.al, sg * RF_LOG_KM * Math.log10(1 + m)))); if (q) { ctx.fillRect(q[0] - 1, q[1] - 4, 2, 8); ctx.fillText(txt, q[0] + 4, q[1] + 15); } }
+    ctx.restore();
+    label(add(s.p, mul(ax.al, L7)), "V-bar · ahead", "#a7b3c8"); label(add(s.p, mul(ax.up, L7)), "R-bar · up", "#a7b3c8");
+    ctx.save(); ctx.lineWidth = 2; ctx.strokeStyle = "#ffcf70"; ctx.globalAlpha = 0.85; ctx.beginPath(); let on = false;
+    for (const r of RF.rel) { if (r[0] > t) break; const q = proj(rfMap(s, ax, r.slice(1)));
+      if (!q) { on = false; continue; } on ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); on = true; }
+    ctx.stroke(); ctx.restore();
+    marker(s.p, "#5fd4ff", docked ? "Spacecraft + tanker, docked" : "Spacecraft");
+    if (!docked) marker(rfMap(s, ax, rel), "#ffcf70", "Tanker", rfDist(rel) + " away (log scale)");
+  }
   drawVehicles();
 }
 
@@ -1023,7 +1083,7 @@ function drawCatch() {
   const Tw = p => add(tw.p, mul(add(add(mul(tw.x, cx - p[0]), mul(tw.up, p[2])), mul(tw.z, p[1])), 1 / 1000));   // a T point (m) -> km
   const c = catchAt(t), v = c.v, r = c.r, q = r.slice(4, 8), Hc = C.tower.carriage_height_m;
   cam.U = tw.up;
-  cam.target = S.cam === "arms" ? Tw([cx, 0, Hc + 1]) : S.cam === "top" ? Tw([cx, 0, Hc]) : Tw([cx * 0.6, 0, Hc - 15]);
+  cam.target = S.cam === "follow" ? Tw([r[1], r[2], r[3]]) : S.cam === "arms" ? Tw([cx, 0, Hc + 1]) : S.cam === "top" ? Tw([cx, 0, Hc]) : Tw([cx * 0.6, 0, Hc - 15]);
   B = basis(); drawList = [];
   drawBackground(0, null); ctx.clearRect(0, 0, W, H);
   queueBasis(meshCT, tw.p, tw.x, tw.up, tw.z);
@@ -1058,7 +1118,7 @@ function drawCatch() {
 }
 
 // ================= mission phases (navigation) =================
-// Seven stages over the four computed scenes. The status dot says what the data is, never more:
+// Eight stages over the computed scenes (the refuelling only with DC-7's data). The status dot says what the data is, never more:
 //   sim  = simulated in this mission's run;  fail = simulated, and the mission fails here;
 //   sep  = simulated, but from its own separate or prescribed start (not a continuation of the run before it).
 const PHASES = [
@@ -1068,24 +1128,26 @@ const PHASES = [
     tip: () => "Simulated, and the return fails: " + L.facts.recovery_outcome + " (the booster does not reach the tower's approach gate)." },
   { id: "orbit", n: 3, name: "Earth orbit", short: "Orbit", scene: "launch", t: () => tSeco, follow: "ship", st: "sim",
     tip: () => "Simulated: orbit insertion and the J2 coast (" + L.facts.insertion + ")." },
-  { id: "moon", n: 4, name: "To the Moon", short: "To the Moon", scene: "moon", t: () => 0, st: "sep",
+  { id: "refuel", n: 4, name: "Refuelling", short: "Refuelling", scene: "refuel", t: () => 0, st: "sim", need: () => !!RF,
+    tip: "Simulated in DC-7's linked run: the tanker's rendezvous, docking, transfer and separation (DC-4c), to the TLI." },
+  { id: "moon", n: 5, name: "To the Moon", short: "To the Moon", scene: "moon", t: () => 0, st: "sep",
     tip: "Simulated from its own 200 km parking orbit and date (the free-return design), not continued from the launch." },
-  { id: "return", n: 5, name: "Return journey", short: "Return", scene: "moon", t: () => M.facts.perilune_t_s, st: "sep",
+  { id: "return", n: 6, name: "Return journey", short: "Return", scene: "moon", t: () => M.facts.perilune_t_s, st: "sep",
     tip: "The same free-return run after the lunar flyby, back to the entry interface." },
-  { id: "entry", n: 6, name: "Atmospheric entry", short: "Entry", scene: "entry", t: () => 0, st: "sep", need: () => !!EN,
+  { id: "entry", n: 7, name: "Atmospheric entry", short: "Entry", scene: "entry", t: () => 0, st: "sep", need: () => !!EN,
     tip: "Simulated guided entry at the free return's entry speed and angle, from its own entry point." },
-  { id: "catch", n: 7, name: "Tower catch", short: "Tower catch", scene: "catch", t: () => 0, st: "sep", need: () => !!C,
+  { id: "catch", n: 8, name: "Tower catch", short: "Tower catch", scene: "catch", t: () => 0, st: "sep", need: () => !!C,
     tip: "Simulated catches of both vehicles from prescribed approach states (DC-1); no flown return reaches the gate yet." },
 ];
-if (X) {   // DC7-05: the scenes are DC-7's one linked run; the booster's return is a separate start and is BLOCKED
+if (X) {   // DC7-05: the scenes are DC-7's one linked run; the booster's return is a separate start (PV-01: DC-3's, at the gate)
   const P = id => PHASES.find(p => p.id === id), fx = X.facts, rf = X.refuel_events;
-  P("recovery").tip = () => "BLOCKED (DC-3 closed as infeasible). Drawn: DC-3's closest attempt, a different booster design from its own separation (" + L.facts.booster_attempt + "), " + num(L.facts.booster_miss_m) + " m from its landing site, no landing burn. The tower's booster catch: NOT ATTEMPTED.";
-  P("orbit").tip = () => "Simulated: insertion and the J2 coast (" + L.facts.insertion + "). Then (DC-4c, not drawn): " + rf.map(e => e[1] + " at T+" + num(e[0] / 3600, 1) + " h").join("; ") + "; " + num(fx.delivered_kg / 1000, 1) + " t delivered.";
+  P("recovery").tip = () => "Reaches the approach gate; the catch is INFEASIBLE (propellant). Drawn: DC-3's return, a different booster design from its own separation (" + L.facts.booster_attempt + "), to the S-08 gate with " + num(L.facts.booster_propellant_left_kg / 1000, 2) + " t left; DC-1's capture needs at least 14 t.";
+  P("orbit").tip = () => "Simulated: insertion and the J2 coast (" + L.facts.insertion + "). Then the refuelling: " + rf.map(e => e[1] + " at T+" + num(e[0] / 3600, 1) + " h").join("; ") + "; " + num(fx.delivered_kg / 1000, 1) + " t delivered.";
   for (const id of ["moon", "return", "entry", "catch"]) P(id).st = "sim";
   P("moon").tip = "Simulated in DC-7's linked run: the refuelled spacecraft's TLI from its own orbit (state and mass carried over, every join checked).";
   P("return").tip = "The same run after the lunar flyby, with its mid-course corrections, to the entry interface.";
   P("entry").tip = "Simulated in DC-7's linked run: the guided entry from the return's entry state, aimed uprange of the tower.";
-  P("catch").tip = () => "Simulated in DC-7's linked run: the spacecraft from DC-1's gate after the fall, flip, landing burn and settle: " + C.vehicles.ship.outcome.toUpperCase() + ". The booster catch was not attempted (BLOCKED).";
+  P("catch").tip = () => "Simulated in DC-7's linked run: the spacecraft from DC-1's gate after the fall, flip, landing burn and settle: " + C.vehicles.ship.outcome.toUpperCase() + ". The booster catch: infeasible (DC-3's return reaches the gate without the propellant to be caught).";
 }
 function currentPhase() {
   if (key === "launch") return S.follow === "booster" && t >= tSep ? "recovery" : t >= tSeco ? "orbit" : "launch";
@@ -1139,8 +1201,15 @@ function stripValues() {
   }
   if (key === "moon") {
     const c = sample(M.craft, t), mo = sample(M.moon, t), de = geoAlt(c.p), dm = len(sub(c.p, mo.p)) - RM;
-    return { title: X ? "TLI TO ENTRY · EARTH–MOON" : "FREE RETURN · EARTH–MOON", left: [["FROM EARTH", num(de / 1000, 1), "×1000 KM", de / 400000, "SPACECRAFT"]],
+    const mm = moonMass(t);
+    return { title: X ? "TLI TO ENTRY · EARTH–MOON" : "FREE RETURN · EARTH–MOON", left: [["FROM EARTH", num(de / 1000, 1), "×1000 KM", de / 400000, "SPACECRAFT"],
+        ...(mm === null ? [] : [["MASS", num(mm / 1000, 1), "T", mm / 210000]])],
       right: [["SPEED", kmh(c.v), "KM/H · EARTH", len(c.v) * 3600 / 40000, ""], ["FROM MOON", num(dm / 1000, 1), "×1000 KM", 1 - dm / 400000]] };
+  }
+  if (key === "refuel") {
+    const rel = rfRel(t), d = Math.hypot(rel[0], rel[1], rel[2]) * 1000, msc = rfMass("spacecraft", t), mtk = rfMass("tanker", t);
+    return { title: "REFUELLING · DC-4c", left: [["DISTANCE", d >= 1000 ? num(d / 1000, 1) : num(d, 1), d >= 1000 ? "KM" : "M", Math.log10(1 + d) / 7, "TANKER"]],
+      right: [["SPACECRAFT", num(msc / 1000, 1), "T", msc / 210000, ""], ["TANKER", num(mtk / 1000, 1), "T", mtk / 170000]] };
   }
   if (key === "entry") {
     const r = entryAt(t);
@@ -1218,7 +1287,7 @@ function hud() {
     const fol = followed(tc), s = fol.s, held = t < 0, T = !held && fol.kind !== "booster" && tc <= tSeco ? tel(tc) : null, g = groundRel(s.p, s.v);
     const boosterLost = fol.kind === "booster" && tc >= tBEnd, pre = t < tSep;
     const thr = t < 0 ? 0 : fol.kind === "booster" ? (boosterLost ? 0 : s.thr) : (T ? T[6] * (fol.kind === "ship" && tc < tIgn ? 0 : 1) : 0);
-    const phase = fol.kind === "booster" ? (X ? (tc < tBEnd ? bPhase(tc) : "ground impact: return BLOCKED") : tc < burnStart ? "flip" : tc < coastStart ? "boostback burn" : tc < tBEnd ? "falling, no propellant" : "impact") :
+    const phase = fol.kind === "booster" ? (X ? (tc < tBEnd ? bPhase(tc) : "at the approach gate (catch infeasible)") : tc < burnStart ? "flip" : tc < coastStart ? "boostback burn" : tc < tBEnd ? "falling, no propellant" : "impact") :
       t < 0 ? "on the pad" : T ? T[1] : "orbit coast";
     head = `${fol.name}<small>${pre ? "Booster + spacecraft, attached" : fol.kind === "booster" ? "Stage 1, separated" : "Stage 2, separated"}</small>`;
     groups.push(tgroup("Flight", [
@@ -1238,7 +1307,8 @@ function hud() {
       trow("Thrust", "", "N/A"), trow("Propellant left", "", "N/A"), trow("Specific impulse", "", "N/A")]));
     groups.push(tgroup("Status", [
       trow("Phase", phase, held ? "N/A" : "SIM"), trow("Stages", pre ? "attached" : "separated at T+" + num(tSep, 1) + " s", "SIM"),
-      trow("Booster return", fol.kind === "booster" || !pre ? L.facts.recovery_outcome : "—", fol.kind === "booster" || !pre ? "SIM" : "N/A")]));
+      trow("Booster return", fol.kind === "booster" || !pre ? (L.facts.recovery_short || L.facts.recovery_outcome) : "—", fol.kind === "booster" || !pre ? "SIM" : "N/A",
+        L.facts.recovery_outcome)]));
     if (held) note = "Before T+0 the stack is only shown waiting on the pad: the simulation starts at T+0 with the engines lit, so nothing before it is computed. ";
     if (t < tSep && g.speed < 5) note += `Inertial ${num(len(s.v) * 1000)} m/s on the pad is the Earth's rotation: ωR cos φ = ${num(DATA.omega_earth * EA * 1000 * Math.cos(Math.asin(DATA.pad0_km[2] / len(DATA.pad0_km))))} m/s at this latitude. Relative to the ground it is at rest.`;
     const st = k => { if (k === "stack") return t < tSep ? (t >= 0 ? "burn" : "on") : "";
@@ -1265,18 +1335,33 @@ function hud() {
     const ax = qrot(q, [1, 0, 0]), tilt = Math.acos(clamp(ax[2], -1, 1)) * 180 / Math.PI;
     const k = Math.max(0, find(v.track, c.ts)[0]), r0 = v.track[Math.max(0, k - 1)], r1 = v.track[Math.min(v.track.length - 1, k + 1)];
     const vz = r1[0] > r0[0] ? (r1[3] - r0[3]) / (r1[0] - r0[0]) : 0;
-    head = `${v.name}<small>${X ? "Tower catch from the gate state DC-7's descent reached" : "Tower catch from a prescribed gate state"}</small>`;
+    const dPh = v.descent && c.ts < 0 ? v.descent.events.reduce((n, e2) => c.ts >= e2[0] ? e2[1] : n, "") : "";
+    head = `${v.name}<small>${dPh ? "Descent (DC-7): " + dPh.toLowerCase() + ", " + num(r[3] / 1000, 2) + " km up" : X ? "Tower catch from the gate state DC-7's descent reached" : "Tower catch from a prescribed gate state"}</small>`;
     groups.push(tgroup("Approach", [
       trow("Pins above the seat", num(pin[2] - seat, 2) + " m", "DERIVED", "From the simulated position and attitude and the hardpoint geometry"),
       trow("Off the catch axis", num(Math.hypot(pin[0] - C.tower.catch_x_m, pin[1]), 2) + " m", "DERIVED"),
       trow("Vertical speed", ms(vz), "DERIVED", "Centre of mass, differenced over 0.1 s trace rows"),
       trow("Tilt", num(tilt, 2) + "°", "DERIVED", "From the simulated attitude")]));
-    groups.push(tgroup("Propulsion", [trow("Thrust", num(r[12] / 1000) + " kN", "SIM"), trow("Throttle", num(r[12] / v.max_thrust_n * 100) + " %", "SIM"),
+    groups.push(tgroup("Propulsion", [trow("Thrust", c.ts < 0 ? "see throttle" : num(r[12] / 1000) + " kN", c.ts < 0 ? "DERIVED" : "SIM",
+        c.ts < 0 ? "The descent engines' thrust is not drawn to the catch engines' scale" : undefined),
+      trow("Throttle", num(r[12] / v.max_thrust_n * 100) + " %", "SIM"),
       trow("Propellant left", "", "N/A")]));
     groups.push(tgroup("Tower", [trow("Arm angles", num(r[8] * 180 / Math.PI, 1) + "° / " + num(r[10] * 180 / Math.PI, 1) + "°", "SIM"),
       trow("Shock absorbers", [r[9], r[11]].map(z => num(Math.abs(z) < 0.005 ? 0 : -z, 2)).join(" / ") + " m", "SIM", "Compression of each arm's shock absorber"),
       trow("Result", v.outcome + " · CAP " + v.cap.filter(Boolean).length + "/8", "SIM")]));
     lights = `<em class="${c.ts < e.arms ? "" : c.ts < e.closed ? "burn" : "on"}">ARMS</em><em class="${c.ts >= e.contact ? "on" : ""}">CONTACT</em><em class="${c.ts >= e.cutoff ? "on" : ""}">ENGINE CUT</em>`;
+  } else if (key === "refuel") {
+    const s = sample(RF.ship, t), rel = rfRel(t), d = Math.hypot(rel[0], rel[1], rel[2]) * 1000, docked = t >= RF.t_contact && t < RF.t_separation;
+    head = `Spacecraft and tanker<small>DC-4c's chosen day in DC-7's run · ${RF.facts.gravity}</small>`;
+    groups.push(tgroup("Relative (spacecraft's LVLH)", [
+      trow("Distance", docked ? "docked" : rfDist(rel), "SIM"),
+      trow("Along track (V-bar)", num(rel[1] * 1000, d >= 1000 ? 0 : 2) + " m", "SIM", "+ ahead of the spacecraft"),
+      trow("Radial (R-bar)", num(rel[0] * 1000, d >= 1000 ? 0 : 2) + " m", "SIM", "+ above the spacecraft"),
+      trow("Spacecraft altitude", num(geoAlt(s.p), 1) + " km", "DERIVED")]));
+    groups.push(tgroup("Mass", [trow("Spacecraft", num(rfMass("spacecraft", t)) + " kg", "DERIVED", "The ledger's masses; boil-off and the transfer drawn linear between them"),
+      trow("Tanker", num(rfMass("tanker", t)) + " kg", "DERIVED", "Each burn's recorded mass; boil-off and the transfer linear"),
+      trow("Delivered", num(RF.facts.delivered_kg) + " kg", "SIM", "In " + num(RF.facts.transfer_s / 60) + " min")]));
+    lights = `<em class="${t < RF.t_contact ? "on" : ""}">RENDEZVOUS</em><em class="${docked ? "burn" : ""}">DOCKED · TRANSFER</em><em class="${t >= RF.t_separation ? "on" : ""}">SEPARATED</em>`;
   } else {
     const c = sample(M.craft, t), mo = sample(M.moon, t), alt = geoAlt(c.p), dm = len(sub(c.p, mo.p)) - RM;
     const rr = dot3(c.v, unit(c.p)) * 1000, out = t < M.facts.perilune_t_s;
@@ -1287,7 +1372,8 @@ function hud() {
       trow("Speed · Earth inertial", ms(len(c.v) * 1000), "SIM"), trow("Speed · Moon-relative", ms(len(sub(c.v, mo.v)) * 1000), "DERIVED"),
       trow("Radial speed", ms(rr), "DERIVED", "Away from the Earth (+) or toward it (−)")]));
     groups.push(tgroup("Status", [trow("Leg", out ? "outbound" : "inbound", "DERIVED", "Before or after the lunar flyby time"),
-      trow("Engine", "off · coast", "SIM", X ? "A coast after the finite TLI burn; the corrections are impulses" : "The free return is a coast after an impulsive TLI"), trow("Mass", "", "N/A"), trow("Propellant left", "", "N/A")]));
+      trow("Engine", "off · coast", "SIM", X ? "A coast after the finite TLI burn; the corrections are impulses" : "The free return is a coast after an impulsive TLI"), moonMass(t) === null ? trow("Mass", "", "N/A") : trow("Mass", num(moonMass(t)) + " kg", "SIM", "DC-7's ledger: constant between the burns (each correction an impulse), linear during the TLI burn"),
+      trow("Propellant left", "", "N/A")]));
     lights = `<em class="on">COAST</em><em class="${dm < 20000 ? "burn" : ""}">LUNAR FLYBY</em>`;
   }
   $("hud").innerHTML = `<div class="who">${head}</div>${groups.join("")}${note ? `<div class="note">${note}</div>` : ""}` +
@@ -1301,7 +1387,7 @@ function hud() {
 }
 let toastTimer;
 function toast(a, b) { const el = $("toast"); el.innerHTML = a + `<small>${b}</small>`; el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 3200); }
-function frame() { markPhase(); if (key === "launch") drawLaunch(); else if (key === "catch") drawCatch(); else if (key === "entry") drawEntry(); else drawMoon(); hud(); strip(); }
+function frame() { markPhase(); if (key === "launch") drawLaunch(); else if (key === "catch") drawCatch(); else if (key === "entry") drawEntry(); else if (key === "refuel") drawRefuel(); else drawMoon(); hud(); strip(); }
 function cameraEase() {
   const fol = followed(Math.max(t, 0)), alt = geoAlt(fol.s.p);
   const want = S.cam === "wide" ? clamp(8 + alt * 6, 8, 3500) : S.cam === "side" ? 0.42 : (t > tSep + 6 && t < tSep + 60 ? 0.45 : 0.24);
@@ -1317,6 +1403,10 @@ function loop(now) {
 function setPlay(v) { playing = v; if (!v) document.body.classList.remove("idle"); else if (typeof wake === "function") wake(); $("play").textContent = v ? "❚❚" : "▶"; $("play").setAttribute("aria-label", v ? "Pause" : "Play");
   if (v) { if (t >= S.t1) t = S.t0; lastNow = performance.now(); requestAnimationFrame(loop); } }
 function initialCamera() {
+  if (key === "refuel") { const s = sample(RF.ship, t), ax = rfAxes(s); cam.rfYaw0 = undefined;
+    if (S.cam === "orbit") { cam.U = [0, 0, 1]; setCamDirection(add(unit(cross(RF.ship[0].slice(1, 4), RF.ship[0].slice(4, 7))), [0.3, 0.2, 0.4])); cam.dist = 3.0e4; }
+    else { cam.U = ax.up; setCamDirection(add(add(mul(ax.h, 1), mul(ax.up, 0.55)), mul(ax.al, -0.25))); cam.dist = 24; }
+    return; }
   if (key === "entry") { const e = entryPose(entryAt(t)); cam.U = unit(e.p);
     if (S.cam === "wide") { setCamDirection(add(unit(e.p), mul(e.side, 0.6))); cam.dist = 900; }
     else if (S.cam === "plasma") { setCamDirection(add(add(mul(e.side, 1), mul(e.vh, 0.35)), mul(e.wind, -0.2))); cam.dist = 0.075; }
@@ -1324,7 +1414,8 @@ function initialCamera() {
     return; }
   cam.U = key === "catch" ? towerAt(0).up : key === "launch" && S.cam !== "earth" ? unit(S.cam === "pad" ? padAt(Math.max(t, 0)) : stackAt(Math.max(t, 0)).p) : [0, 0, 1];
   if (key === "catch") { const tw = towerAt(0);
-    if (S.cam === "top") { setCamDirection(add(tw.up, mul(tw.z, -0.15))); cam.dist = 0.16; }
+    if (S.cam === "follow") { setCamDirection(add(add(mul(tw.z, -1), mul(tw.x, -0.35)), mul(tw.up, 0.18))); cam.dist = 0.22; }
+    else if (S.cam === "top") { setCamDirection(add(tw.up, mul(tw.z, -0.15))); cam.dist = 0.16; }
     else if (S.cam === "arms") { setCamDirection(add(add(mul(tw.z, -1), mul(tw.x, -0.6)), mul(tw.up, 0.25))); cam.dist = 0.06; }
     else { setCamDirection(add(add(mul(tw.z, -1), mul(tw.x, -0.25)), mul(tw.up, 0.12))); cam.dist = 0.24; } }
   else if (key === "launch" && S.cam === "pad") { const tw = towerAt(Math.max(t, 0)); setCamDirection(add(mul(tw.z, -1), mul(tw.up, 0.22))); cam.dist = 1.25; }
@@ -1362,19 +1453,26 @@ function aboutDc7() {   // DC7-05: what each scene is, for DC-7's linked run
     <dl><dt>Launch</dt><dd>${f.launch_utc.replace("T", " ").slice(0, 19)} UTC, no payload (the spacecraft is refuelled in orbit)</dd>
     <dt>Orbit</dt><dd>${f.insertion}, ${f.period_min} min; propellant margin ${num(f.margin_kg)} kg</dd>
     <dt>Separation</dt><dd>T+${num(tSep, 2)} s; spacecraft ignition T+${num(tIgn, 2)} s at ${num(E.clearance_m, 2)} m clearance</dd>
-    <dt>Booster</dt><dd><b>Return BLOCKED</b> (DC-3 closed as infeasible); the tower's booster catch NOT ATTEMPTED</dd>
-    <dt>Refuelling</dt><dd>${X.refuel_events.map(e => e[1] + " T+" + num(e[0] / 3600, 1) + " h").join("; ")}; ${num(fx.delivered_kg / 1000, 1)} t delivered; the tanker's rendezvous ${num(fx.rendezvous_dv, 1)} m/s (DC-4c; not drawn)</dd></dl>
-    <p><b>The booster drawn after separation is not this booster.</b> No return exists for this booster (DC-2, DC-3). What is drawn is DC-3's closest attempt: ${f.booster_attempt}, a different design flown from its own separation, its clock shifted by ${num(f.booster_clock_shift_s, 1)} s so that it starts at this separation; its positions are its own. It glides to ${num(f.booster_miss_m)} m from its landing site without lighting its landing burn (peak q ${num(f.booster_flown_peak_q_kpa, 2)} kPa).</p>
+    <dt>Booster</dt><dd><b>Reaches the approach gate</b> (DC-3's design); the tower's booster catch INFEASIBLE (propellant)</dd>
+    <dt>Refuelling</dt><dd>${X.refuel_events.map(e => e[1] + " T+" + num(e[0] / 3600, 1) + " h").join("; ")}; ${num(fx.delivered_kg / 1000, 1)} t delivered; the tanker's rendezvous ${num(fx.rendezvous_dv, 1)} m/s (DC-4c; drawn in the Refuelling scene)</dd></dl>
+    <p><b>The booster drawn after separation is not this booster.</b> No return exists for this booster (DC-2). What is drawn is DC-3's return: ${f.booster_attempt}, a different design flown from its own separation, its clock shifted by ${num(f.booster_clock_shift_s, 1)} s so that it starts at this separation; its positions are its own. It reaches the S-08 approach gate ${num(f.booster_gate["horizontal position error"], 2)} m off, ${num(f.booster_gate["horizontal speed"], 2)} m/s sideways, ${num(f.booster_gate["vertical speed"], 1)} m/s vertically, with ${num(f.booster_propellant_left_kg / 1000, 2)} t left (peak q ${num(f.booster_flown_peak_q_kpa, 2)} kPa). <b>It cannot be caught:</b> DC-1's capture needs at least 14 t (DC-3's capture study).</p>
     ${common}`
+  : key === "refuel" ? `<h2>What you are watching</h2>
+    <dl><dt>Tanker</dt><dd>inserted ${RF.facts.tanker_insertion_utc.replace("T", " ").slice(0, 19)} UTC; its rendezvous ${num(RF.facts.rendezvous_dv, 1)} m/s; held ${num(RF.facts.hold_m)} m behind, then the final approach from ${num(RF.facts.standoff_m)} m</dd>
+    <dt>Transfer</dt><dd>${num(RF.facts.delivered_kg / 1000, 1)} t delivered in ${num(RF.facts.transfer_s / 60)} min; then the tanker is pushed ${num(RF.facts.push_mps, 2)} m/s forward (SEP-01-A2)</dd>
+    <dt>At the TLI</dt><dd>the craft ${num(RF.facts.at_tli_km, 1)} km apart (SEP-05)</dd>
+    <dt>Checks</dt><dd>${RF.joins.map(j => j.join + ": " + j.what + " " + (j.value < 0.01 ? j.value.toExponential(1) : num(j.value, 3))).join("; ")}</dd></dl>
+    <p><b>Computed:</b> both craft coasted in ${RF.facts.gravity} with every recorded burn of the tanker; the replay ends at DC-4c's own contact and separation states. <b>Relative view:</b> the distance is drawn on a log scale (the labels give the true distance), in the spacecraft's local frame (V-bar ahead, R-bar up). <b>Derived:</b> the masses between the recorded points.</p>${common}`
   : key === "entry" ? `<h2>What you are watching</h2>
     <dl><dt>Entry</dt><dd>${num(EN.speed_mps)} m/s at ${num(EN.fpa_deg, 2)}°, 120 km up: the return's entry state; ballistic coefficient ${num(EN.ballistic_coefficient)} kg/m² (scaled with the mass)</dd>
     <dt>Result</dt><dd>25 km reached ${num(EN.miss_m / 1000, 2)} km from the aim point (uprange of the tower by the fall's drift); ${EN.reversals} bank reversals</dd>
     <dt>Peaks</dt><dd>${num(EN.peak_g, 1)} g; ${num(EN.peak_heat_flux / 1e6, 2)} MW/m²; heat load ${num(EN.heat_load / 1e6)} MJ/m²</dd>
-    <dt>Then</dt><dd>fall ${num(d.fall_s)} s, flip ${num(d.flip_s, 1)} s (${num(d.flip_kg)} kg), landing burn ${num(d.burn_s)} s (${num(d.burn_kg)} kg), settle ${num(d.settle_s)} s (${num(d.settle_kg)} kg) to DC-1's gate: computed, not drawn</dd></dl>
+    <dt>Then</dt><dd>fall ${num(d.fall_s)} s, flip ${num(d.flip_s, 1)} s (${num(d.flip_kg)} kg), landing burn ${num(d.burn_s)} s (${num(d.burn_kg)} kg), settle ${num(d.settle_s)} s (${num(d.settle_kg)} kg) to DC-1's gate: drawn in the Tower catch</dd></dl>
     <p><b>Illustrative:</b> the plasma and the belly-first attitude (${num(ENTRY_AOA * 180 / Math.PI)}° to the flow, rolled by the computed bank angle); the model is a 3-DoF point mass.</p>${common}`
   : key === "catch" ? `<h2>What you are watching</h2>
-    <dl><dt>Booster</dt><dd>NOT ATTEMPTED: ${C.booster_catch}</dd>
+    <dl><dt>Booster</dt><dd>${C.booster_catch}</dd>
     <dt>Spacecraft</dt><dd>${sh.outcome}: contact at ${num(-sh.contact.vz, 2)} m/s, ${num(sh.contact.lateral, 2)} m off the axis, ${num(sh.contact.tilt, 2)}°; peak arm load ${num(sh.contact.load_mn, 2)} MN; ${num(sh.propellant_used_kg)} kg used; ${num(fx.propellant_left_kg / 1000, 1)} t left</dd></dl>
+    ${sh.descent ? `<p><b>The descent (before the gate):</b> DC-7's fall, flip, landing burn and settle, replayed by the independent reference (${sh.descent.join.what}: ${num(sh.descent.join.value * 1000, 2)} mm). The flame shows the descent engines' throttle (their thrust is not to the catch engines' scale).</p>` : ""}
     <p><b>Computed:</b> the capture (<code>vtvl_tower</code>, DC-1) from the state the descent reached at DC-1's gate in this run, with the mass it arrived with. The tower starts in the spacecraft's configuration (no booster was caught; its reset is not exercised).</p>
     <p><b>Illustrative:</b> the vehicle shapes${MODEL ? " (the credited stand-in, E3-A1)" : ""}, flames and lighting; the tower's look.</p>${common}`
   : `<h2>What you are watching</h2><dl><dt>TLI</dt><dd>${m.tli_utc.replace("T", " ").slice(0, 19)} UTC, ${num(m.tli_dv_mps)} m/s, from the refuelled spacecraft</dd>
@@ -1428,7 +1526,7 @@ document.body.classList.add("has-strip");
 let idleTimer; function wake() { document.body.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (playing) document.body.classList.add("idle"); }, 3000); }
 for (const ev of ["pointermove", "pointerdown", "keydown", "touchstart"]) addEventListener(ev, wake, { passive: true });
 $("play").onclick = () => setPlay(!playing);
-const stepSize = () => key === "moon" ? 600 : 1;
+const stepSize = () => key === "moon" || key === "refuel" ? 600 : 1;
 function seek(x) { t = clamp(x, S.t0, S.t1); shownEvent = 99; frame(); }
 $("restart").onclick = () => { setPlay(false); seek(S.t0); };
 $("back").onclick = () => seek(t - stepSize());
@@ -1455,8 +1553,8 @@ addEventListener("keydown", e => { if (e.target.tagName === "INPUT" && e.target.
   if (e.code === "Escape") { setHelp(false); setClean(false); }
   if (/^Digit[1-7]$/.test(e.code)) goPhase(PHASES[+e.code.slice(5) - 1].id);
   if (e.code === "KeyI") $("info").onclick();
-  if (e.code === "ArrowRight") { t = Math.min(S.t1, t + (key === "moon" ? 3600 : 5)); frame(); }
-  if (e.code === "ArrowLeft") { t = Math.max(S.t0, t - (key === "moon" ? 3600 : 5)); frame(); } });
+  if (e.code === "ArrowRight") { t = Math.min(S.t1, t + (key === "moon" || key === "refuel" ? 3600 : 5)); frame(); }
+  if (e.code === "ArrowLeft") { t = Math.max(S.t0, t - (key === "moon" || key === "refuel" ? 3600 : 5)); frame(); } });
 addEventListener("resize", () => { resize(); frame(); });
 resize(); setScene("launch");
 requestAnimationFrame(() => { $("loading").classList.add("done"); setTimeout(() => $("loading").remove(), 700); });

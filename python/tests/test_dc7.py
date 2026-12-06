@@ -28,14 +28,15 @@ def test_a_broken_join_stops_the_run_with_its_name(what, got, want, tol, kind):
 
 @pytest.mark.full
 def test_whole_mission_at_0_deg_is_linked_and_caught():
-    """DC7-01 to 04 at 0 deg: every join within its tolerance, the mass ledger closes, the booster is BLOCKED and its
-    catch NOT ATTEMPTED, the timeline runs forward, and the run is DC-6e's error-free row (entry and gate masses)."""
+    """DC7-01 to 04 at 0 deg: every join within its tolerance, the mass ledger closes, the booster's return is DC-3's
+    (reaches the gate) and its catch INFEASIBLE (PV-01), the timeline runs forward, and the run is DC-6e's error-free row
+    (entry and gate masses)."""
     exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
     tower = require_exe("vtvl_tower", "VTVL_TOWER_EXE")
     o = d7.fly(exe, tower, SWEEP, 0.0)
     assert all(j["ok"] for j in o["joins"]) and {j["join"] for j in o["joins"]} == {f"J{k}" for k in range(1, 9)}
     assert o["outcome"] == "captured" and o["tower"]["spacecraft_catch"] == "captured"
-    assert o["booster"]["return"] == "BLOCKED" and o["tower"]["booster_catch"] == "NOT ATTEMPTED"
+    assert o["booster"]["return"] == d7.BOOSTER_RETURN and o["tower"]["booster_catch"] == d7.BOOSTER_CATCH == "INFEASIBLE (propellant)"
     assert sum(x["kg"] for x in o["ledger"]) == pytest.approx(o["facts"]["capture"]["mass_end_kg"], rel=1e-12)
     met = [e["met_s"] for e in o["timeline"]]
     assert met == sorted(met) and met[0] == 0.0
@@ -54,10 +55,9 @@ def test_preview_data_come_from_the_dc7_run(tmp_path):
     from vtvl import preview_earth_moon as pe
     exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
     tower = require_exe("vtvl_tower", "VTVL_TOWER_EXE")
-    track = Path(__file__).resolve().parents[2] / "runs" / "dc3_closest" / "N2_t0.30_cut.csv"   # generated, not committed
-    if not track.is_file():
-        pytest.skip("DC-3's closest attempt (landing_opt --stage2 --stage2-case N2_t0.30_cut) is not in runs/dc3_closest")
-    d = pv.build(exe, tower, SWEEP, track)
+    if not pv.DC3_PLAN.is_file() or not (pv.RBC / "R2200_S500_run1").is_dir():
+        pytest.skip("DC-3's margin plan or the RB-c vehicle is not in runs/ (generated, not committed)")
+    d = pv.build(exe, tower, SWEEP)
     x = d["dc7"]
     assert x["joins"]["passed"] == x["joins"]["checked"] and x["outcome"] == "captured"
     assert d["catch"]["vehicles"]["ship"]["outcome"] == x["tower"]["spacecraft_catch"] and "booster" not in d["catch"]["vehicles"]
@@ -65,7 +65,33 @@ def test_preview_data_come_from_the_dc7_run(tmp_path):
     tl = {e["event"]: e for e in x["timeline"]}
     assert d["moonshot"]["facts"]["tli_utc"] == tl["TLI ignition"]["utc"] + "Z"
     assert d["moonshot"]["facts"]["entry_utc"] == tl["Entry interface"]["utc"] + "Z"
-    assert d["launch"]["facts"]["recovery_outcome"].startswith("BLOCKED") and "different design" in d["launch"]["booster_events"][0][2]
+    assert d["launch"]["facts"]["recovery_outcome"].startswith("REACHES THE GATE") and "different design" in d["launch"]["booster_events"][0][2]
+    # PV-01: the drawn return is DC-3's margin-plan flight (runs/dc3_glide_study/margin_study.json, recorded on Linux):
+    # bit-identical on the same compiler; across compilers (MSVC) the last digits differ (1.3e-9 m seen), so 1e-6
+    rec = next(r for r in json.loads((pv.DC3_PLAN.parent / "margin_study.json").read_text())["rows"]
+               if r.get("flown", {}).get("outcome") == "GATE_REACHED")
+    gate = d["launch"]["facts"]["booster_gate"]
+    assert [gate[q["name"].split(" [")[0]] for q in rec["flown"]["gate"]] == \
+        pytest.approx([q["value"] for q in rec["flown"]["gate"]], rel=1e-6, abs=1e-6)
+    assert d["launch"]["facts"]["booster_propellant_left_kg"] == pytest.approx(rec["flown"]["propellant"]["left_kg"], abs=1e-3)
+    assert d["launch"]["booster_events"][-1][1] == "Booster: at the approach gate"
+    assert d["catch"]["booster_catch"].startswith("INFEASIBLE")
+    # PV-02: the refuelling scene's joins, its end at the TLI ignition and its delivered mass (DC-7's own fields)
+    rf = d["refuel"]
+    assert {j["join"] for j in rf["joins"]} == {"R1", "R2"} and all(j["ok"] for j in rf["joins"])
+    assert rf["t_end"] == pytest.approx(tl["TLI ignition"]["met_s"] - tl["Tanker insertion"]["met_s"], abs=1e-6)
+    assert rf["facts"]["delivered_kg"] == x["facts"]["delivered_kg"]
+    assert rf["mass"]["spacecraft"][-1][1] == tl["TLI ignition"]["mass_kg"]
+    assert [e[1] for e in rf["events"]][-3:] == ["Docking", "Transfer complete, separation", "TLI ignition"]
+    # PV-03: the descent before the gate, replayed by the independent reference, ends at DC-7's gate state
+    ds = d["catch"]["vehicles"]["ship"]["descent"]
+    assert ds["join"]["ok"] and ds["join"]["value"] <= 0.1
+    tr = d["catch"]["vehicles"]["ship"]["track"]
+    assert tr[0][0] == pytest.approx(ds["t0"]) and ds["t0"] < -200.0 and [r[0] for r in tr] == sorted(r[0] for r in tr)
+    assert [e[1] for e in ds["events"]] == ["Fall (belly first)", "Flip", "Landing burn", "Settle to the gate"]
+    # PV-04: the masses on the lunar scene are DC-7's timeline values
+    ms = {m[2]: m[1] for m in d["moonshot"]["mass"]}
+    assert ms["TLI ignition"] == tl["TLI ignition"]["mass_kg"] and ms["Entry interface"] == tl["Entry interface"]["mass_kg"]
     assert d["launch"]["booster"][0][0] == pytest.approx(d["launch"]["events"]["separation"], abs=1e-3)
     html = pe.PAGE.read_text(encoding="utf-8").replace("/*__DATA__*/null", json.dumps(d))
     (tmp_path / "p.html").write_text(html, encoding="utf-8")
