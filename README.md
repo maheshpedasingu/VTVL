@@ -1,4 +1,27 @@
+<p align="center">
+  <img src="docs/images/vtvl_banner.jpg" alt="VTVL: vertical takeoff, vertical landing. From Earth to the Moon and back, again." width="100%">
+</p>
+
 # VTVL: a reusable-rocket mission simulator
+
+> [!CAUTION]
+> **A Note on Curiosity and Imagination**
+>
+> You won't find preview images or screenshots of this project here. That is intentional.
+>
+> I believe the real beauty of engineering is not just in what we see, but in what we imagine, question, explore, and
+> eventually create.
+>
+> I want you to open this project with curiosity. Imagine what it could become. Explore its architecture, understand
+> its systems, challenge its limitations, and discover what happens beneath the surface.
+>
+> Because we are human. Our curiosity drives us to ask questions, our imagination allows us to envision possibilities,
+> and our determination turns those possibilities into reality.
+>
+> Don't just look at what has been built. Discover why it was built, understand how it works, and imagine what could
+> come next.
+>
+> *The greatest innovations begin not with a picture, but with a question.*
 
 ![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
