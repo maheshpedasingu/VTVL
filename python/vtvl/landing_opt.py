@@ -704,8 +704,14 @@ DIAGNOSTICS = [{"case": "diag_R1800_S750_q100", "design": "R1800_S750", "site": 
                 "landing_fraction": 0.10, "throttle_min": 0.40, "counts": False},
                {"case": "diag_R2200_S500_q80", "design": "R2200_S500_run1", "site": "downrange", "q_limit": 80e3,
                 "landing_fraction": 0.10, "throttle_min": 0.40, "counts": False}]
-CASES = H2_CELLS + DIAGNOSTICS
+STAGE2D = [{"case": "N2_t0.30_cut", "design": "R2200_S500_run1", "site": "downrange", "q_limit": 60e3,
+            "landing_fraction": 2 / 9, "throttle_min": 0.30, "counts": True, "guidance_dt_s": 0.02}]
+CASES = H2_CELLS + DIAGNOSTICS + STAGE2D       # STAGE2D only on request (--cases)
 FOUR_N_CASES = ("N2_t0.40",)  # 4N costs about half an hour per case here: run on one case (see the report)
+# DC-3 glide study (G-A1/G-A2 candidates, off by default): options appended to every guided 6-DoF flight of this module
+# (the glide track and the stage-2 flights), set by --glide-fix.
+GLIDE_FIX = ("--glide6-body-force", "--control6-aero-ff")
+EXTRA_GUIDED: tuple = ()
 MAX_HEIGHT_M = 8000.0           # glide samples above this are not tried (far above any stopping height here)
 SCREEN_STRIDE = 4               # every 4th glide sample (2 s apart) is screened; the window's edges at 0.5 s
 
@@ -717,6 +723,27 @@ def case_booster(vehicle: tuple, c: dict) -> rc.Booster:
                    throttle_min=c["throttle_min"])
 
 
+def case_overrides(c: dict) -> dict:
+    """The config overrides of a case, the same for its flights and for its site: the downrange site is where the
+    3-DoF burned return lands, which depends on the entry's stop test (DC-3 glide study: the planner's site was
+    computed without them, 160 m from the flown site for N2_t0.30_cut)."""
+    ov = {("limits", "q_limit_pa"): c["q_limit"]}
+    if "guidance_dt_s" in c:                   # DC-3a stage 2d: the entry's stop test every guidance_dt_s
+        ov[("guidance", "dt_s")] = c["guidance_dt_s"]
+    return ov
+
+
+def case_site(exe: Path, vehicle: tuple, c: dict, b: rc.Booster | None = None):
+    """The case's site as the C++ computes it, with the case's overrides."""
+    from vtvl import rb_guided_study as G
+    cfg = G.SITES[c["site"]]
+    tol = rc.tolerance_from_file(cfg)
+    b = b if b is not None else case_booster(vehicle, c)
+    site, _ = rc.cpp_site(exe, b, rc.site_from_file(cfg), tol, vehicle[0], vehicle[1], config=cfg,
+                          overrides=case_overrides(c))
+    return site
+
+
 def fly_track(exe: Path, vehicle: tuple, c: dict, csv_path: Path, extra: tuple = ()) -> dict:
     """The RB-c guided 6-DoF return (unchanged), with its samples written to `csv_path`; `extra` options appended
     (DC-3a stage 2c: ("--entry-aim",))."""
@@ -726,9 +753,9 @@ def fly_track(exe: Path, vehicle: tuple, c: dict, csv_path: Path, extra: tuple =
     cfg = G.SITES[c["site"]]
     b = case_booster(vehicle, c)
     args = rc.cpp_args(b, rc.site_from_file(cfg), rc.tolerance_from_file(cfg), t0, y0, config=cfg,
-                       overrides={("limits", "q_limit_pa"): c["q_limit"]})
+                       overrides=case_overrides(c))
     args += G.body_act_args(b6.body_from_file(), b6.actuation_from_file()) + ["--guided6", "--guided6-csv",
-                                                                              str(csv_path)] + list(extra)
+                                                                              str(csv_path)] + list(EXTRA_GUIDED) + list(extra)
     r = subprocess.run([str(exe), *args], capture_output=True, text=True)
     return json.loads(r.stdout)["recovery"]
 
@@ -803,7 +830,7 @@ def run_case(exe: Path, vehicle: tuple, c: dict, out: Path, nodes: int = NODES, 
     b = case_booster(vehicle, c)
     cfg = G.SITES[c["site"]]
     tol = rc.tolerance_from_file(cfg)
-    site, _ = rc.cpp_site(exe, b, rc.site_from_file(cfg), tol, vehicle[0], vehicle[1], config=cfg)
+    site = case_site(exe, vehicle, c, b)
     glide = flown.get("glide") or {}
     t_lo = glide.get("start", 0.0)
     t_hi = glide.get("landing_ignition") or math.inf       # a diagnostic's own ignition: no glide flown after it
@@ -887,7 +914,7 @@ def edges(exe: Path, vehicle: tuple, c: dict, out: Path, nodes: int = NODES, scr
     b = case_booster(vehicle, c)
     cfg = G.SITES[c["site"]]
     tol = rc.tolerance_from_file(cfg)
-    site, _ = rc.cpp_site(exe, b, rc.site_from_file(cfg), tol, vehicle[0], vehicle[1], config=cfg)
+    site = case_site(exe, vehicle, c, b)
     glide = flown.get("glide") or {}
     every = [s for s in read_track(out / "tracks" / f"{c['case']}.csv")
              if glide.get("start", 0.0) <= s["t"] <= (glide.get("landing_ignition") or math.inf)]
@@ -925,7 +952,7 @@ def cone_sensitivity(exe: Path, vehicle: tuple, c: dict, out: Path, cones=CONE_S
     b = case_booster(vehicle, c)
     cfg = G.SITES[c["site"]]
     tol = rc.tolerance_from_file(cfg)
-    site, _ = rc.cpp_site(exe, b, rc.site_from_file(cfg), tol, vehicle[0], vehicle[1], config=cfg)
+    site = case_site(exe, vehicle, c, b)
     track = read_track(out / "tracks" / f"{c['case']}.csv")
     w = row.get("window")
     if not w:
@@ -953,7 +980,7 @@ def cone_sensitivity(exe: Path, vehicle: tuple, c: dict, out: Path, cones=CONE_S
 
 MARGIN_LIMITS = {"cone_deg": 25.0, "turn_rate_deg": 6.0, "max_accel_g": 3.6, "throttle_min": 0.35,
                  "throttle_max": 0.95}                          # S2-03 planning limits (UNRESOLVED)
-STAGE2_CASE = "N2_t0.30"                                        # DC3a-A2
+STAGE2_CASE = "N2_t0.30"                                        # DC3a-A2 (stage 2d: "N2_t0.30_cut")
 GAINS = (0.5, 0.8)                                              # S2-02 wp [rad/s], zeta (UNRESOLVED)
 
 
@@ -980,13 +1007,13 @@ def stage2_args(exe: Path, vehicle: tuple, c: dict, plan_csv: Path, gains=GAINS,
     cfg = G.SITES[c["site"]]
     b = case_booster(vehicle, c)
     args = rc.cpp_args(b, rc.site_from_file(cfg), rc.tolerance_from_file(cfg), t0, y0, config=cfg,
-                       overrides={("limits", "q_limit_pa"): c["q_limit"]})
+                       overrides=case_overrides(c))
     args += G.body_act_args(b6.body_from_file(), b6.actuation_from_file())
     args += ["--guided6", "--landing-plan", str(plan_csv), "--landing-plan-gains", repr(gains[0]), repr(gains[1])]
-    return [str(exe), *args] + (["--landing-plan-ideal"] if ideal else [])
+    return [str(exe), *args] + list(EXTRA_GUIDED) + (["--landing-plan-ideal"] if ideal else [])
 
 
-def stage2(exe: Path, vehicle: tuple, stage1: Path, out: Path, case: str = STAGE2_CASE, body=None) -> dict:
+def stage2(exe: Path, vehicle: tuple, stage1: Path, out: Path, case: str = STAGE2_CASE, body=None) -> dict:  # noqa: C901
     """S2-04: the best ignition of the case's window and its two ends, each with the stage-1 plan (a) and the margin
     plan (b), flown by the guided 6-DoF return with --landing-plan."""
     from vtvl import rb_guided_study as G
@@ -996,7 +1023,7 @@ def stage2(exe: Path, vehicle: tuple, stage1: Path, out: Path, case: str = STAGE
     b = case_booster(vehicle, c)
     cfg = G.SITES[c["site"]]
     tol = rc.tolerance_from_file(cfg)
-    site, _ = rc.cpp_site(exe, b, rc.site_from_file(cfg), tol, vehicle[0], vehicle[1], config=cfg)
+    site = case_site(exe, vehicle, c, b)
     w = row1["window"]
     picks = {"best": row1["best"]["ignition_t"], "highest": w["first_t"], "lowest": w["last_t"]}
     out.mkdir(parents=True, exist_ok=True)
@@ -1038,7 +1065,9 @@ def _sens(item):
 
 
 def _work(item):
-    exe, vehicle, c, out, nodes, do_edges, aero = item
+    exe, vehicle, c, out, nodes, do_edges, aero, extra = item
+    global EXTRA_GUIDED
+    EXTRA_GUIDED = tuple(extra)          # passed explicitly: a spawned worker (Windows) does not inherit main's setting
     body = None
     if aero:
         from vtvl import booster6dof as b6
@@ -1071,20 +1100,28 @@ def main(argv=None) -> int:
     ap.add_argument("--cone-sensitivity", nargs="*", default=None, help="cases to re-screen with narrower cones")
     ap.add_argument("--stage2", type=Path, default=None, help="DC-3a stage 2: fly the plans; --out is stage 1's folder")
     ap.add_argument("--aero", action="store_true", help="DC-3a stage 2b: plan with the 6-DoF aerodynamics (S2b-01/02)")
+    ap.add_argument("--stage2-case", default=STAGE2_CASE, help="the case flown by --stage2")
+    ap.add_argument("--glide-fix", action="store_true",
+                    help="DC-3 glide study: fly the guided 6-DoF with the corrected glide predictor and the aero-moment "
+                         "feed-forward (G-A1, G-A2 candidates)")
     a = ap.parse_args(argv)
+    if a.glide_fix:
+        global EXTRA_GUIDED
+        EXTRA_GUIDED = GLIDE_FIX
     if a.stage2 is not None:
-        c = next(x for x in CASES if x["case"] == STAGE2_CASE)
+        c = next(x for x in CASES if x["case"] == a.stage2_case)
         vs = G.vehicles(a.exe, [a.rbc / c["design"]])
         from vtvl import booster6dof as b6
-        stage2(a.exe, vs[c["design"]], a.out, a.stage2, body=b6.body_from_file() if a.aero else None)
+        stage2(a.exe, vs[c["design"]], a.out, a.stage2, a.stage2_case, body=b6.body_from_file() if a.aero else None)
         return 0
     (a.out / "cases").mkdir(parents=True, exist_ok=True)
     designs = sorted({c["design"] for c in CASES})
     vs = G.vehicles(a.exe, [a.rbc / d for d in designs])
-    todo = [c for c in CASES if a.cases is None or c["case"] in a.cases]
+    todo = [c for c in CASES if (a.cases is None and c not in STAGE2D) or (a.cases is not None and c["case"] in a.cases)]
 
     with ProcessPoolExecutor(a.jobs) as pool:
-        rows = list(pool.map(_work, [(a.exe, vs[c["design"]], c, a.out, a.nodes, True, a.aero) for c in todo]))
+        rows = list(pool.map(_work, [(a.exe, vs[c["design"]], c, a.out, a.nodes, True, a.aero, EXTRA_GUIDED)
+                                     for c in todo]))
     sens = []
     if a.cone_sensitivity:
         sc = [c for c in CASES if c["case"] in a.cone_sensitivity]

@@ -98,3 +98,20 @@ def test_a_dispersed_run_is_corrected_and_deterministic(chain):
     assert a["mccs"][0]["executed"] > c.MCC_SKIP      # the TLI errors need a first correction
     assert a["entry_reached"] and a["failed"] == []
     assert a["mccs"][0]["t_s"] == 6 * 3600.0          # DC5-04 as amended: MCC-1 at cutoff + 6 h
+
+
+def test_burn_trace_is_the_flown_burn(chain, tmp_path):
+    """SEP-05 (docs/specs/DC4_DRAG_AND_TLI_SEPARATION.md): `tliburn --fly ... --fly-trace` writes the flown burn every
+    1 s from the ignition. The traced flight ends where the untraced one does (1 mm, 1 mm/s; it is integrated in pieces),
+    the rows start at 0 and end at the burn's length, and the last row's mass is the burn's end mass."""
+    import csv
+    exe, d5b = chain
+    nom = c.nominal(d5b, exe)
+    a = c.fly_tli(exe, nom["epoch"], d5b["tli_state"]["r"], d5b["tli_state"]["v"], nom["m0"], nom["w"])
+    b = c.fly_tli(exe, nom["epoch"], d5b["tli_state"]["r"], d5b["tli_state"]["v"], nom["m0"], nom["w"], tmp_path / "t.csv")
+    rows = [{k: float(x) for k, x in r.items()} for r in csv.DictReader(open(tmp_path / "t.csv", newline=""))]
+    assert math.dist(a["end"]["r"], b["end"]["r"]) < 1e-3 and math.dist(a["end"]["v"], b["end"]["v"]) < 1e-3
+    assert rows[0]["t_s"] == 0.0 and rows[-1]["t_s"] == pytest.approx(b["t_cutoff"] - b["t_ignition"], abs=1e-6)
+    assert all(y["t_s"] > x["t_s"] for x, y in zip(rows, rows[1:])) and max(y["t_s"] - x["t_s"] for x, y in zip(rows, rows[1:])) <= 1.0 + 1e-9
+    assert math.dist([rows[-1]["x_m"], rows[-1]["y_m"], rows[-1]["z_m"]], b["end"]["r"]) < 1e-6
+    assert rows[-1]["mass_kg"] == pytest.approx(b["m_end"], rel=1e-12)

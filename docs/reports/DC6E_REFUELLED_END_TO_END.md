@@ -6,7 +6,37 @@ owner's answers of 2026-12-02: "65,702 kg, guidance knows (Recommended)" and "Al
 (Recommended)". True states, 3-DoF, G3 to the entry interface; the Phase 16 entry model and guidance; DC-6c's descent;
 DC-1's capture. Every value is an UNRESOLVED placeholder. Linux GCC 13, 2026-12-02; the Windows run is not yet recorded.
 
-## 0c. Update 2026-12-04 (latest): CAP-8, the hang damper's rate filtered (DC1-D3-A2), official
+## 0f. Update 2026-12-05 (latest): the separation push forward (SEP-01-A2), official
+
+**Captured end to end: 200, 200 and 200 of 200 (600 of 600), and the no-error run at each.** DC-4c's separation now
+pushes the tanker forward, out of the TLI burn's path (`docs/reports/DC4_DRAG_AND_TLI_SEPARATION.md`). The TLI states
+moved by 9.6, 10.4 and 2.2 km, so every return was flown again.
+- All 600 returns pass; the 99th-percentile corrections total is 75.2, 57.5 and 49.7 m/s.
+- The least propellant left after a catch is 10.6 t; the median is 15.1 to 15.8 t.
+
+## 0e. Update 2026-12-05: the landing laws end upright (DC6-06-A4) and CAP-8-A1 (superseded by 0f)
+
+**Captured end to end: 200, 200 and 200 of 200 at 0°, 330° and 225° (600 of 600), and the no-error run at each.**
+Every run reaches DC-1's gate. The least propellant left after a catch is 10.7 t; the median is 15.8 to 16.0 t.
+- **Not a calibration effect any more.** The control campaign, without the separation and with the other
+  calibration, also catches 600 of 600. Section 0d's 539-against-581 swing is explained and removed.
+- **The cause and the fix:** see `docs/reports/DC6_CATCH_RATE_STUDY.md`. The burn and the settle now end with the
+  thrust vertical. CAP-8 passes a late swing at most 0.02 °/s; that accounts for 17 catches.
+- **The settle:** median 2.7 to 3.3 t, at most 5.7 t (was up to 10.2 t).
+
+## 0d. Update 2026-12-05: rerun with docking momentum and separation (SEP-04) (superseded by 0e)
+
+**Captured end to end: 195, 197 and 189 of 200 at 0°, 330° and 225° (581 of 600; was 539), and the error-free run
+at each.** All 600 returns pass. DC-4c now includes the docking's and the separation's impulses (MOM-01, SEP-01-A1;
+`docs/reports/DC4_REFUELLING_LEFTOVERS.md`), which move the TLI state 4.8 to 22 km.
+
+- **Not a margin.** A control run with today's code and no separation gives 539 exactly. The 42 extra captures are
+  runs that now reach DC-1's gate: the settle's failures (tilt 1.95 to 2.16° against 2°) fell from 59 to 18, only 2 in
+  common. They follow the descent's aim calibration (from each tower's error-free run), which moved 180 to 400 m.
+  So the catch rate is sensitive to that calibration by about 7 %; this is open (DC-4 leftovers report, section 6).
+- One capture failure: 0° run 187, CAP-8 only. Least propellant after a catch: 804 kg.
+
+## 0c. Update 2026-12-04: CAP-8, the hang damper's rate filtered (DC1-D3-A2), official
 
 **Captured end to end: 185, 176 and 178 of 200 at 0°, 330° and 225° (539 of 600; was 533), and the error-free run
 at each.** Only the capture changed. The 544 gate states of section 0b were captured again with DC1-D3-A2; 542 are

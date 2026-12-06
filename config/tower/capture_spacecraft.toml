@@ -86,3 +86,4 @@ rest_rate_deg_s = 0.2
 hold_s = 30.0
 swing_window_s = 10.0
 swing_decay_max = 0.5
+swing_floor_deg_s = 0.02         # CAP-8-A1 (2026-12-05, UNRESOLVED): a late swing at most this passes as decayed

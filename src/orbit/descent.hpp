@@ -91,6 +91,9 @@ struct Settle {
     double tgo_step{0.5};
     double tgo_floor_s{0.0};           // the settle law's least time to go (0: off; the settle-miss study of 2026-12-03)
     bool upright_first{false};         // turn upright at minimum throttle before the settle law (the settle study, 2026-12-03)
+    // the settle law also ends with the thrust vertical (its total acceleration zero at the gate): the terminal-
+    // acceleration form of the law, a = 12 ZEM/tgo^2 - 6 ZEV/tgo - g (the catch-rate study of 2026-12-05; off: ZEM/ZEV)
+    bool terminal_vertical{false};
     [[nodiscard]] bool on() const { return height > 0.0; }
 };
 
@@ -103,6 +106,8 @@ struct Plan {
     double tgo_max{120.0};
     double tgo_step{0.5};
     double burn_tgo_floor_s{0.0};      // the burn law's least time to go (0: off, as DC-6c; the settle-miss study, 2026-12-03)
+    bool burn_terminal_vertical{false};   // the burn law's terminal-acceleration form (Settle::terminal_vertical; the
+                                          // catch-rate study of 2026-12-05): it ends with the thrust vertical
     Settle settle;                     // off by default
     void validate() const;
 };

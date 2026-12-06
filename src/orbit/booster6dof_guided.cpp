@@ -98,8 +98,10 @@ struct Prediction {
 
 // Point-mass prediction to the ground with drag (CA) and lift (CN_alpha alpha along ad d + ac c).
 Prediction predict(const recovery::Booster& b, const Body& body, const recovery::Environment& env, const recovery::Frames& fr,
-                   double t, const X& x, double ad, double ac, double step) {
+                   double t, const X& x, double ad, double ac, double step, const Actuation* body_force = nullptr) {
     const double m = x[13];
+    const Actuation act = body_force ? *body_force : Actuation{};
+    const MassProperties mp = mass_properties(b, body, m);
     const double S = b.area();
     const double al = std::hypot(ad, ac);
     auto acc = [&](const Vec3& r, const Vec3& v) {
@@ -107,7 +109,23 @@ Prediction predict(const recovery::Booster& b, const Body& body, const recovery:
         Vec3 a = detail::gravity_j2(r);
         const Vec3 va = detail::air_velocity(env, r, v, A.g);
         const double V = norm(va);
-        if (A.rho > 0.0 && V > 0.0) {
+        if (A.rho > 0.0 && V > 0.0 && body_force != nullptr) {   // the 6-DoF force law (booster6dof.hpp) on the glide axis
+            const double M = V / A.a;
+            const double q = 0.5 * A.rho * V * V;
+            const Vec3 xb = glide_axis(va, r, ad, ac);
+            const double wx = dot(va, xb);
+            const Vec3 wp = va - wx * xb;
+            const double wpn = norm(wp);
+            const double cross_angle = std::atan2(wpn, std::abs(wx));
+            a = a + (-q * S * body.ca.at(M) * (wx > 0.0 ? 1.0 : wx < 0.0 ? -1.0 : 0.0) / m) * xb;
+            if (wpn > 0.0) {
+                // the normal force, plus the grid-fin force that trims its moment (fins at fin_x, the moment arm of the
+                // normal force x_cp - x_cg): F_fin = -N (x_cp - x_cg) / (x_fin - x_cg)
+                const double arm = act.fin_x - mp.x_cg;
+                const double trim = std::abs(arm) > 1e-9 ? (body.x_cp.at(M) - mp.x_cg) / arm : 0.0;
+                a = a + ((1.0 - trim) * -q * S * body.cn_alpha.at(M) * cross_angle / (m * wpn)) * wp;
+            }
+        } else if (A.rho > 0.0 && V > 0.0) {
             const double M = V / A.a;
             const double q = 0.5 * A.rho * V * V;
             a = a - (q * S * body.ca.at(M) / m) * normalized(va);
@@ -563,9 +581,9 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
                 const double cap = std::min(glide.alpha_max_deg * kDeg, glide.trim_fraction * trim);
                 R.alpha_cap_min_deg = std::min(R.alpha_cap_min_deg, cap / kDeg);
                 const double dp = glide.probe_deg * kDeg;
-                const Prediction p0 = predict(b, body, env, fr, t, x, ad, ac, glide.predictor_step_s);
-                const Prediction p1 = predict(b, body, env, fr, t, x, ad + dp, ac, glide.predictor_step_s);
-                const Prediction p2 = predict(b, body, env, fr, t, x, ad, ac + dp, glide.predictor_step_s);
+                const Prediction p0 = predict(b, body, env, fr, t, x, ad, ac, glide.predictor_step_s, glide.body_force_predictor ? &act : nullptr);
+                const Prediction p1 = predict(b, body, env, fr, t, x, ad + dp, ac, glide.predictor_step_s, glide.body_force_predictor ? &act : nullptr);
+                const Prediction p2 = predict(b, body, env, fr, t, x, ad, ac + dp, glide.predictor_step_s, glide.body_force_predictor ? &act : nullptr);
                 if (p0.found && p1.found && p2.found) {
                     const double j11 = (p1.miss_e - p0.miss_e) / dp, j21 = (p1.miss_n - p0.miss_n) / dp;
                     const double j12 = (p2.miss_e - p0.miss_e) / dp, j22 = (p2.miss_n - p0.miss_n) / dp;
@@ -583,6 +601,24 @@ GuidedResult fly_guided(const recovery::Booster& b, const Body& body, const Actu
                     }
                 }
                 R.max_alpha_cmd_deg = std::max(R.max_alpha_cmd_deg, std::hypot(ad, ac) / kDeg);
+                if (glide.log) {
+                    const Vec3 va_u = detail::air_velocity(env, pos(x), vel(x), A.g);
+                    GuidedResult::GlideUpdate u;
+                    u.t = t;
+                    u.h = A.g.h;
+                    u.v_air = V;
+                    u.qbar = 0.5 * A.rho * V * V;
+                    u.cap_deg = cap / kDeg;
+                    u.alpha_flown_deg = angle(body_x(x), -1.0 * va_u) / kDeg;
+                    u.ad_deg = ad / kDeg;
+                    u.ac_deg = ac / kDeg;
+                    u.miss_e = p0.miss_e;
+                    u.miss_n = p0.miss_n;
+                    const Prediction pn = predict(b, body, env, fr, t, x, ad, ac, glide.predictor_step_s, glide.body_force_predictor ? &act : nullptr);
+                    u.miss_e_new = pn.miss_e;
+                    u.miss_n_new = pn.miss_n;
+                    R.glide_log.push_back(u);
+                }
             }
         }
         const Air A = air(env, pos(x));

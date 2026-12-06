@@ -48,12 +48,19 @@ SETTLE_TGO_FLOOR_S = 1.0
 # aimed at from the first correction, a band of TLI over-burns (+0.06 to +0.10 %) made the solver converge on an
 # expensive solution (150 to 158 m/s) arriving 2 to 4 hours late, beyond the entry guidance's reach.
 SITE_FROM = 1
+# DC6-06-A4 (2026-12-05; answer "Adopt and rerun (Recommended)"): the landing burn and the settle laws in their
+# terminal-acceleration form: each ends with the thrust vertical (a = 12 ZEM/tgo^2 - 6 ZEV/tgo - g). With the ZEM/ZEV
+# laws, burns that ended near hover left the settle unable to finish within 1 deg of upright, and how many did so
+# followed the aim's calibration (DC-6e 539 or 581 of 600).
+SETTLE_TERMINAL_VERTICAL = True
+BURN_TERMINAL_VERTICAL = True
 BETA_REF_KG = 65_701.98261997015   # DC-6's error-free 0 deg entry mass (dc6a_campaign, lon 0, run 0)
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLE (E3): DC-6e end to end at the refuelled mass (DC-4c per longitude, filled to "
          "DC-6's arrival + 20 t at entry); DC-6a's dispersed return, DC-6c/6d's entry, descent and capture unchanged except "
          "the entry's ballistic coefficient = 300 kg/m^2 x entry mass / 65,702 kg (vehicle and guidance), and the final "
          "upright settle to rest at DC-1's gate (DC6-06-A2: 30 m, thrust within 2 deg, end box 0.5 m, 0.2/0.3 m/s, 1 deg; "
-         "DC6-06-A3: its law's time to go at least 1 s); the first mid-course correction on DC-5c's target (DC6-03-A2); "
+         "DC6-06-A3: its law's time to go at least 1 s; DC6-06-A4: the burn and settle laws end with the thrust vertical); "
+         "the first mid-course correction on DC-5c's target (DC6-03-A2); CAP-8-A1 (a late swing <= 0.02 deg/s passes); "
          "every value UNRESOLVED")
 
 
@@ -115,6 +122,7 @@ def main(argv=None) -> int:
     ret = json.loads(rf.read_text())
     d6.BETA_REF_KG = BETA_REF_KG
     d6.SETTLE, d6.SETTLE_TOL, d6.SETTLE_TGO_FLOOR_S = SETTLE, SETTLE_TOL, SETTLE_TGO_FLOOR_S
+    d6.SETTLE_TERMINAL_VERTICAL, d6.BURN_TERMINAL_VERTICAL = SETTLE_TERMINAL_VERTICAL, BURN_TERMINAL_VERTICAL
     k6.main(["--tower-exe", str(a.tower_exe), "--exe", str(a.exe), "--sweep", str(a.sweep), "--campaign", str(rf),
              "--out", str(a.out), "--jobs", str(a.jobs), "--skip-sweep"])
     caught = json.loads((a.out / "dc6d_catch.json").read_text())
@@ -134,6 +142,8 @@ def main(argv=None) -> int:
                      "ballistic_coefficient": {"min": float(np.min(betas)), "max": float(np.max(betas))} if betas else None,
                      "settle": settle[lon]}
     (a.out / "dc6e_campaign.json").write_text(json.dumps({"label": LABEL, "beta_ref_kg": BETA_REF_KG, "settle": SETTLE, "settle_tol": SETTLE_TOL,
+                                                          "settle_terminal_vertical": SETTLE_TERMINAL_VERTICAL,
+                                                          "burn_terminal_vertical": BURN_TERMINAL_VERTICAL,
                                                           "settle_tgo_floor_s": SETTLE_TGO_FLOOR_S,
                                                           "summary": summ},
                                                          indent=1))

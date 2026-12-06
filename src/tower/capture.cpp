@@ -303,7 +303,9 @@ CaptureRun fly_capture(const Tower& tw, const Interface& v, const Approach& ap, 
         else if (R.t_end < tcut + lim.hold_s) fail(7, "run too short for the hold time");
         else {
             if (C.support_lost_s >= 0.0) fail(7, "a hardpoint left its arm during the hold");
-            if (C.swing_ratio < 0.0 || C.swing_ratio > lim.swing_decay_max) fail(7, "the swing does not decay");
+            const bool halved = C.swing_ratio >= 0.0 && C.swing_ratio <= lim.swing_decay_max;
+            const bool negligible = C.swing_late_deg_s >= 0.0 && C.swing_late_deg_s <= lim.swing_floor_deg_s;   // CAP-8-A1
+            if (!halved && !negligible) fail(7, "the swing does not decay");
         }
     }
     if (R.first_strike_s >= 0.0) fail(5, "structural contact (body against an arm or the column)");

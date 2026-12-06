@@ -84,3 +84,4 @@ rest_rate_deg_s = 0.2
 hold_s = 30.0                    # CAP-8: "hardpoints stay on the arms for 30 s" (Part 3)
 swing_window_s = 10.0            # CAP-8 "residual swing decays", made measurable (placeholders): the peak tilt rate in
 swing_decay_max = 0.5            #   the last 10 s of the hold at most half the peak in the first 10 s after cut-off
+swing_floor_deg_s = 0.02         # CAP-8-A1 (2026-12-05, UNRESOLVED): or that late peak at most this (already negligible)

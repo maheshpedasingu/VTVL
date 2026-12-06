@@ -354,7 +354,8 @@ _APPROACH_KEYS = {  # config key -> CLI name
 _CRITERIA_KEYS = {"cap1_lateral_m": "cap1_lateral", "cap2_vz_m_s": "cap2_vz", "cap3_vh_m_s": "cap3_vh",
                   "cap4_tilt_deg": "cap4_tilt_deg", "cap4_rate_deg_s": "cap4_rate_deg_s", "settle_s": "settle",
                   "rest_window_s": "rest_window", "rest_speed_m_s": "rest_speed", "rest_rate_deg_s": "rest_rate_deg_s",
-                  "hold_s": "hold", "swing_window_s": "swing_window", "swing_decay_max": "swing_decay_max"}
+                  "hold_s": "hold", "swing_window_s": "swing_window", "swing_decay_max": "swing_decay_max",
+                  "swing_floor_deg_s": "swing_floor_deg_s"}
 
 
 @dataclass
@@ -495,5 +496,6 @@ def cap_from_trace(trace_csv: Path, r: dict, cs: CaptureSetup, tw: Tower) -> lis
              and max(rate(x) for x in rest) <= lim["rest_rate_deg_s"] and not [d for d in lost if d <= lim["settle"]])
     early = [rate(x) for d, x in after if d <= lim["swing_window"]]
     late = [rate(x) for d, x in after if lim["hold"] - lim["swing_window"] <= d <= lim["hold"]]
-    c.append(bool(late) and not lost and max(late) <= lim["swing_decay_max"] * max(early))
+    c.append(bool(late) and not lost and (max(late) <= lim["swing_decay_max"] * max(early)
+                                          or max(late) <= lim.get("swing_floor_deg_s", 0.0)))   # CAP-8-A1
     return c

@@ -42,6 +42,12 @@ struct Glide {                   // RB-c-1 (UNRESOLVED placeholders)
     double predictor_step_s{0.25};
     double probe_deg{1.0};       // finite-difference step of the Newton correction
     bool enabled{true};          // false: no glide (zero angle of attack), for comparison
+    bool log{false};             // DC-3 glide study: record every update in GuidedResult::glide_log (diagnostic)
+    // DC-3 glide study (G-A1 candidate, off by default): the predictor applies the 6-DoF body force law itself (axial
+    // force along the tilted body axis plus the normal force), so its side force is qS (CNa a cos a - CA sin a), not
+    // qS CNa a, and its drag qS (CA cos a + CNa a sin a), not qS CA; and the grid-fin force that trims the normal
+    // force's moment, -N (x_cp - x_cg) / (x_fin - x_cg).
+    bool body_force_predictor{false};
     void validate() const;
 };
 
@@ -140,6 +146,14 @@ struct GuidedResult {
     double entry_miss_end_m{0.0};
     ControlStats control;
     std::vector<Sample> samples;             // every guidance period
+    struct GlideUpdate {                     // DC-3 glide study (diagnostic): one row per glide update
+        double t{0.0}, h{0.0}, v_air{0.0}, qbar{0.0}, cap_deg{0.0};
+        double alpha_flown_deg{0.0};         // crossflow angle of the 6-DoF body at the update
+        double ad_deg{0.0}, ac_deg{0.0};     // the command after the update
+        double miss_e{0.0}, miss_n{0.0};     // predicted miss with the command before the update
+        double miss_e_new{0.0}, miss_n_new{0.0};   // predicted miss with the new command
+    };
+    std::vector<GlideUpdate> glide_log;
     [[nodiscard]] bool feasible() const;
 };
 

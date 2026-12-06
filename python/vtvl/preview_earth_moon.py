@@ -63,12 +63,13 @@ def _times(t0, t1, fine, coarse, dense_until):
     return sorted(set(round(float(t), 6) for t in ts if t0 <= t <= t1))
 
 
-def ascent_tracks(exe: Path):
+def ascent_tracks(exe: Path, veh=None):
     """The stack and the spacecraft, with the attitude axis each one's steering law commands:
     vertical rise, kick, gravity turn (thrust along the air-relative velocity), then the
     spacecraft's linear-tangent law; between separation and ignition the spacecraft coasts and
-    its axis is held at the separation direction (no attitude is modelled there)."""
-    veh, m = A.vehicle_from_file(), A.mission_from_file()
+    its axis is held at the separation direction (no attitude is modelled there).
+    veh: the vehicle (default: the scenario file's; DC-7 passes the no-payload one)."""
+    veh, m = veh or A.vehicle_from_file(), A.mission_from_file()
     with tempfile.TemporaryDirectory() as d:
         log = Path(d) / "log.csv"
         res = A.run_cpp(exe, veh, m, log=log, losses_assumed=A.sizing_losses())
@@ -308,15 +309,26 @@ def main(argv=None) -> int:
                          "credited on the page; nothing computed depends on it")
     ap.add_argument("--earth-glb", type=Path, default=None, help="optional Earth surface picture from a textured-sphere .glb (owner-stated: NASA)")
     ap.add_argument("--moon-glb", type=Path, default=None, help="optional Moon surface picture from a textured-sphere .glb (owner-stated: GitHub)")
+    ap.add_argument("--dc7", action="store_true",
+                    help="DC7-05: every scene from DC-7's linked run at the 0 deg tower")
+    ap.add_argument("--dc3-track", type=Path, default=None,
+                    help="with --dc7: DC-3's closest booster attempt (landing_opt's N2_t0.30_cut.csv; its .json beside it)")
     a = ap.parse_args(argv)
     exe = a.build_dir / f"vtvl_orbit{EXE}"
     if not exe.is_file():
         print(f"missing program: {exe}")
         return 2
-    data = build(exe)
-    data["catch"] = catch_tracks(a.build_dir / f"vtvl_tower{EXE}")   # None: no capture scene (vtvl_tower not built)
-    data["entry"] = entry_track(exe, data["_fr"])
-    del data["_fr"]
+    if a.dc7:
+        if a.dc3_track is None:
+            print("--dc7 needs --dc3-track")
+            return 2
+        from vtvl import dc7_mission, preview_dc7
+        data = preview_dc7.build(exe, a.build_dir / f"vtvl_tower{EXE}", dc7_mission.DC6A_SWEEP, a.dc3_track)
+    else:
+        data = build(exe)
+        data["catch"] = catch_tracks(a.build_dir / f"vtvl_tower{EXE}")   # None: no capture scene (vtvl_tower not built)
+        data["entry"] = entry_track(exe, data["_fr"])
+        del data["_fr"]
     if a.glb:
         from vtvl.preview_model import convert
         data["model"] = convert(a.glb)

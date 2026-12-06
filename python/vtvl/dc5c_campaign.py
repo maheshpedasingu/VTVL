@@ -102,11 +102,12 @@ def _run(exe: Path, *args) -> dict:
         raise RuntimeError(f"{args[0]}: {(p.stdout + p.stderr)[:300]}")
 
 
-def fly_tli(exe: Path, epoch: dt.datetime, r, v, m0: float, w) -> dict:
+def fly_tli(exe: Path, epoch: dt.datetime, r, v, m0: float, w, trace: Path | None = None) -> dict:
+    """trace: also write the flown burn's states (every 1 s, `--fly-trace`, SEP-05) to this CSV."""
     sec = epoch.second + epoch.microsecond / 1e6
     o = _run(exe, "tliburn", epoch.year, epoch.month, epoch.day, epoch.hour, epoch.minute, repr(sec), "--tli-state",
              *_f(r), *_f(v), "--mass", repr(float(m0)), "--g3", t5.MOON_FILE, t5.SUN_FILE,
-             "--fly", *_f(w))["fly"]
+             "--fly", *_f(w), *(["--fly-trace", str(trace)] if trace else []))["fly"]
     if not o["ok"]:
         raise RuntimeError("TLI burn: " + o["error"])
     return o
@@ -180,20 +181,24 @@ def one_run(exe: Path, run: int, nom: dict, tli_state: dict, seed: int = SEED, s
         cmd = np.asarray(c["dv"], float)
         rec = {"mcc": k + 1, "t_s": t_k, "solver_converged": c["converged"], "solver_message": c["message"],
                "used_aim": c.get("used_aim", False),
-               "commanded": float(np.linalg.norm(cmd)), "skipped": bool(np.linalg.norm(cmd) < MCC_SKIP)}
+               "commanded": float(np.linalg.norm(cmd)), "skipped": bool(np.linalg.norm(cmd) < MCC_SKIP),
+               "state_before": {"r": [float(x) for x in r], "v": [float(x) for x in v]}, "mass_before_kg": m}
         if not rec["skipped"]:
             act = executed(cmd, e["exec_mag"][k], e["exec_point"][k])
             v = [float(x) for x in np.asarray(v) + act]
             m *= math.exp(-float(np.linalg.norm(act)) / (MCC_ISP * G0))
             rec["executed"] = float(np.linalg.norm(act))
+            rec["dv_executed"] = [float(x) for x in act]
         else:
             rec["executed"] = 0.0
+            rec["dv_executed"] = [0.0, 0.0, 0.0]
         mccs.append(rec)
         if before:   # the true perilune after MCC-1 (no burn between MCC-1 and the perilune)
             peri = evaluate(exe, tdb_cut + t_k, r, v, True)
     fin = evaluate(exe, tdb_cut + t_prev, r, v, False, site)
     total = sum(x["executed"] for x in mccs)
     out = {"run": run, "tli_dv_executed": float(np.linalg.norm(w)), "tli_mag_err": float(e["tli_mag"]),
+           "tli": {"tdb_s": f["tli_tdb_s"], "t_cutoff": f["t_cutoff"], "m_end": f["m_end"], "end": f["end"]},
            "tli_point_err_deg": [math.degrees(a) for a in e["tli_point"]], "mccs": mccs, "mcc_total": total,
            "mass_at_entry_kg": m, "propellant_at_entry_kg": m - b5.DRY_KG,
            "perilune_altitude_m": peri["perilune"]["altitude_m"] if peri and peri["perilune"]["found"] else None,

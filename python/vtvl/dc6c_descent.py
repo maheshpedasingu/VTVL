@@ -57,6 +57,8 @@ SETTLE_TOL: tuple | None = None
 SETTLE_TGO_FLOOR_S: float = 0.0   # the settle law's least time to go (`--settle-tgo-floor`; 0 = off)
 BURN_TGO_FLOOR_S: float = 0.0     # the burn law's least time to go (`--burn-tgo-floor`; 0 = off, as DC-6c)
 SETTLE_UPRIGHT_FIRST: bool = False   # the settle first turns upright at minimum throttle (`--settle-upright-first`)
+SETTLE_TERMINAL_VERTICAL: bool = False   # the settle law ends with the thrust vertical (`--settle-terminal-vertical`)
+BURN_TERMINAL_VERTICAL: bool = False     # the burn law ends with the thrust vertical (`--burn-terminal-vertical`)
 # DC-6e (2026-12-02; answer "65,702 kg, guidance knows (Recommended)"): the entry's ballistic coefficient scales with
 # each run's entry mass, BETA_REF at BETA_REF_KG (DC-6's error-free 0 deg entry mass), flown and predicted alike.
 # None: Phase 16's 300 kg/m^2 for every mass (DC-6b to DC-6d).
@@ -102,10 +104,12 @@ def offset_to_latlon(lat_deg: float, lon_deg: float, east: float, north: float) 
     return lat_deg + math.degrees(north / m), lon_deg + math.degrees(east / (n * math.cos(math.radians(lat_deg))))
 
 
-def guided(exe: Path, tdb: float, state: dict, lat: float, lon: float, mass: float | None = None) -> dict:
+def guided(exe: Path, tdb: float, state: dict, lat: float, lon: float, mass: float | None = None, log: Path | None = None) -> dict:
+    """log: also write the flight's per-step log there (the preview; the flight is the same)."""
     b = None if mass is None else beta_for(mass)
     o = _run(exe, "guided-state", repr(float(tdb)), "--state", *(repr(float(x)) for x in state["r"] + state["v"]), "--target",
-             repr(lat), repr(lon), *(GUIDANCE_SENSITIVITY or GUIDANCE_SETTINGS), *(["--beta", repr(float(b))] if b else []))
+             repr(lat), repr(lon), *(GUIDANCE_SENSITIVITY or GUIDANCE_SETTINGS), *(["--beta", repr(float(b))] if b else []),
+             *(["--log", str(log)] if log else []))
     return o
 
 
@@ -118,6 +122,8 @@ def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_on
         args += ["--gate-velocity", *(repr(float(x)) for x in GATE_VELOCITY)]
     if GATE_TOL is not None:
         args += ["--gate-tol", *(repr(float(x)) for x in GATE_TOL)]
+    if BURN_TERMINAL_VERTICAL:
+        args += ["--burn-terminal-vertical"]
     if BURN_TGO_FLOOR_S > 0.0:
         args += ["--burn-tgo-floor", repr(float(BURN_TGO_FLOOR_S))]
     if SETTLE is not None:
@@ -126,6 +132,8 @@ def descent(exe: Path, tdb: float, final: dict, mass: float, lon: float, fall_on
             args += ["--settle-tol", *(repr(float(x)) for x in SETTLE_TOL)]
         if SETTLE_UPRIGHT_FIRST:
             args += ["--settle-upright-first"]
+        if SETTLE_TERMINAL_VERTICAL:
+            args += ["--settle-terminal-vertical"]
         if SETTLE_TGO_FLOOR_S > 0.0:
             args += ["--settle-tgo-floor", repr(float(SETTLE_TGO_FLOOR_S))]
     return _run(exe, *args, *(["--fall-only"] if fall_only else []))

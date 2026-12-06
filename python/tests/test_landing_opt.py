@@ -122,3 +122,40 @@ def test_planner_aerodynamics_match_the_6dof_reference():
         ref = fb[0] * u + fb[1] * y + fb[2] * z
         assert np.linalg.norm(acc * m - ref) <= 1e-9 * np.linalg.norm(ref)
         assert abs(alpha - al) < 1e-12
+
+
+def test_glide_fix_is_off_by_default_and_reaches_every_guided_flight(monkeypatch):
+    """DC-3 glide study: --glide-fix (G-A1, G-A2 candidates) appends its options to the stage-2 flights and is off by
+    default; the process-pool work item carries it (a spawned worker does not inherit main's global)."""
+    from pathlib import Path
+    assert L.EXTRA_GUIDED == ()
+    assert L.GLIDE_FIX == ("--glide6-body-force", "--control6-aero-ff")
+    vehicle = (0.0, [6.4e6, 0.0, 0.0, 0.0, 7.5e3, 0.0, 200e3], None)
+    c = next(x for x in L.CASES if x["case"] == "N2_t0.30_cut")
+    from vtvl import rb_guided_study as G
+    monkeypatch.setattr(L, "case_booster", lambda v, cc: None)        # the vehicle's own arguments are not under test
+    monkeypatch.setattr(L.rc, "cpp_args", lambda *a, **k: [])
+    monkeypatch.setattr(G, "body_act_args", lambda *a, **k: [])
+    args = L.stage2_args(Path("exe"), vehicle, c, Path("plan.csv"))
+    assert not any(a in args for a in L.GLIDE_FIX)
+    monkeypatch.setattr(L, "EXTRA_GUIDED", L.GLIDE_FIX)
+    args = L.stage2_args(Path("exe"), vehicle, c, Path("plan.csv"))
+    assert all(a in args for a in L.GLIDE_FIX)
+
+
+def test_the_site_and_the_flights_share_the_case_overrides(monkeypatch):
+    """DC-3 glide study: the site was computed without the case's overrides (160 m from the flown site for
+    N2_t0.30_cut, whose entry stop test is 0.02 s). The site call now gets exactly the flights' overrides."""
+    cut = next(x for x in L.CASES if x["case"] == "N2_t0.30_cut")
+    assert L.case_overrides(cut) == {("limits", "q_limit_pa"): 60e3, ("guidance", "dt_s"): 0.02}
+    plain = next(x for x in L.CASES if x["case"] == "N2_t0.30")
+    assert L.case_overrides(plain) == {("limits", "q_limit_pa"): 60e3}
+    seen = {}
+
+    def fake_site(exe, b, base, tol, t0, y0, config=None, overrides=None):
+        seen["overrides"] = overrides
+        return base, {}
+
+    monkeypatch.setattr(L.rc, "cpp_site", fake_site)
+    L.case_site(None, (0.0, None, None), cut, b=object())
+    assert seen["overrides"] == L.case_overrides(cut)

@@ -6,6 +6,55 @@ One tanker, DC-4b's rendezvous (J2, impulsive, point masses), transfer as mass a
 0.1 %/day on both vehicles, masses only. Settling thrust, fluid behaviour, docking and separation are not modelled.
 Every value is an UNRESOLVED placeholder. Linux GCC 13, 2026-12-02; the Windows run is not yet recorded.
 
+## 0d. Update 2026-12-05 (latest): the separation push forward (SEP-01-A2), and SEP-05
+
+- **The push.** The separation now pushes the tanker forward along +V-bar (0.20 m/s). The backward push of 0c sent it
+  into the TLI burn's path: 0.46 km at 225° during the burn, against a 1 km limit.
+- **SEP-05** (the distance during the TLI burn) is now part of every plan. It finds 41.5, 44.7 and 9.5 km.
+- **The TLI state** moves by 9.6, 10.4 and 2.2 km.
+- **Unchanged:** N = 1, the same day (01-24), +20 t at the entry.
+- The finite TLI design's site stage retries a stalled difference step (1e-4, then 1e-6 m/s).
+
+Details: `docs/reports/DC4_DRAG_AND_TLI_SEPARATION.md`.
+
+## 0c. Update 2026-12-05: docking momentum and separation (superseded by 0d for the push direction)
+
+The docking (momentum conserved, +0.0257 m/s to the spacecraft) and a 0.20 m/s separation push (the spacecraft's
+share 0.073 m/s; SEP-01-A1) are now in the spacecraft's state at TLI. It moves 20.5, 22.0 and 4.8 km at 0°, 330° and
+225°, so the return is designed again from it. N = 1 on the same day, the fill moves by −1.7 to −3.0 kg, and every
+hand-over reaches the entry with +20 t. The separation checks pass (114.8 m at 600 s; 41.5, 44.7 and 9.6 km at TLI).
+DC-6e was rerun in full: 581 of 600 captured (a calibration effect, not a margin). Details and the drag sensitivity:
+`docs/reports/DC4_REFUELLING_LEFTOVERS.md`.
+
+## 0b. Update 2026-12-04: the rendezvous in G3 (adopted)
+
+DC-4c's rendezvous is now flown in G3, the model of the spacecraft's coast (`docs/reports/DC4B_G3_RENDEZVOUS.md`).
+- **The gap is gone.** The tanker docks with the G3 spacecraft: 2 mm at each tower, against 36 to 109 m between
+  the J2 and G3 spacecraft before. This closes section 2, item 4.
+- **Nothing else changes:** still one tanker, the same day and fill, 2.32 t for the rendezvous.
+
+The hand-over to DC-6 is identical.
+
+## 0a. Update 2026-12-04 (later): the targeted raise (DC-4b TR-A1, adopted)
+
+DC-4c now also flies DC-4b's targeted raise (`docs/reports/DC4B_TARGETED_RAISE.md`):
+- the rendezvous costs the tanker 2.32 t instead of 3.01 t at each tower;
+- the tanker keeps 0.69 t more after the transfer;
+- the transfer ends 19.43, 20.91 and 4.70 h before TLI;
+- still one tanker, the same day and fill.
+
+The hand-over to DC-6 is identical.
+
+## 0. Update 2026-12-04: the final approach (DC-4b FA, adopted)
+
+DC-4c's driver now flies DC-4b's final approach: the closing stops 20 m behind, then a pulsed approach at
+0.05 m/s reaches contact unbraked (`docs/reports/DC4B_FINAL_APPROACH.md`). Rerun at the three towers:
+- still one tanker, the same launch day, the same 149.0 t fill;
+- contact and transfer 400 s later (the transfer now ends 19.44, 20.92 and 4.71 h before TLI);
+- 3.8 kg more of the tanker's propellant, and 0.2 kg less delivered.
+
+The hand-over to DC-6 is identical, so the numbers below and DC-6e stand.
+
 ## 1. Answer
 
 **One tanker (N = 1) fills the spacecraft to the +20 t target, and the transfer ends 19.6 h before the TLI.**

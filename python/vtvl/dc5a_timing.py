@@ -25,6 +25,7 @@ import json
 import math
 import os
 import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -115,9 +116,26 @@ def moon_at(exe: Path, tdb: float):
     return run(exe, "ephemeris", MOON_FILE, repr(tdb))["r"]
 
 
-def propagate_g3(exe: Path, r, v, epoch_tdb: float, times) -> list[dict]:
-    o = run(exe, "propagate", "--g3", MOON_FILE, SUN_FILE, f"g3:{epoch_tdb!r}", RTOL, ATOL, *map(repr, r), *map(repr, v),
-            "0", *map(repr, times))
+TIMES_ON_COMMAND_LINE = 500     # more output times than this go through --times-file
+
+
+def propagate_g3(exe: Path, r, v, epoch_tdb: float, times, drag=None) -> list[dict]:
+    """drag: (RHO_REF, H_REF, SCALE, BALLISTIC_COEFFICIENT) for docs/specs/DC4_DRAG_AND_TLI_SEPARATION.md DRAG-05 (a
+    sensitivity); None: no drag, as DC-5a."""
+    extra = [] if drag is None else ["--drag", *map(repr, map(float, drag))]
+    times = list(times)
+    if len(times) <= TIMES_ON_COMMAND_LINE:
+        o = run(exe, "propagate", "--g3", MOON_FILE, SUN_FILE, *extra, f"g3:{epoch_tdb!r}", RTOL, ATOL, *map(repr, r),
+                *map(repr, v), "0", *map(repr, times))
+    else:   # Windows limits a command line to 32767 characters: the same times (repr, exact) through a file
+        fd, path = tempfile.mkstemp(suffix=".txt", prefix="vtvl_times_")
+        try:
+            with os.fdopen(fd, "w") as fh:
+                fh.write("\n".join(map(repr, map(float, times))) + "\n")
+            o = run(exe, "propagate", "--g3", MOON_FILE, SUN_FILE, *extra, "--times-file", path, f"g3:{epoch_tdb!r}",
+                    RTOL, ATOL, *map(repr, r), *map(repr, v), "0")
+        finally:
+            os.remove(path)
     if not o["ok"]:
         raise RuntimeError("propagation failed")
     return o["samples"]

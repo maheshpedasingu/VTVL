@@ -130,4 +130,32 @@ TEST(PhaseRB_Booster6dof, GimbalTorqueHasTheAllocatedSign) {
     EXPECT_NEAR(d0[11], 0.0, 1e-15);
 }
 
+TEST(PhaseRB_Booster6dof, AeroFeedForwardCancelsTheModelledMomentAndIsOffByDefault) {
+    // DC-3 glide study (G-A2 candidate): with the attitude on its command and no rates, the PD loop asks for no torque,
+    // so the aerodynamic moment is left uncancelled; with aero_feedforward the fins (fast, unsaturated here) cancel it.
+    const auto b = booster();
+    const recovery6::Body body;
+    recovery6::Actuation act;
+    EXPECT_FALSE(act.aero_feedforward);
+    act.fin_tau = 1e-9;          // the actuator reaches its target in one period, so the target is what is checked
+    act.fin_rate_deg_s = 1e6;
+    const double m = b.dry + 30e3;
+    const double R = 6378137.0 + 20000.0;
+    const double wr = 7.292115e-5 * R;   // the air turns with the Earth: the air velocity is (-500, 0, 30)
+    const recovery6::X x{R, 0.0, 0.0, -500.0, wr, 30.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, m, 0.0};
+    const recovery6::Command c{{1.0, 0.0, 0.0}, 0.0, 0.0};
+    const Vec3 u_cmd{1.0, 0.0, 0.0};
+    recovery6::ControlStats st;
+    double ss = 0.0;
+    const auto off = recovery6::control_step(b, body, act, {}, c, u_cmd, x, {}, act.control_period, false, st, ss);
+    const auto d_off = recovery6::rhs_inputs(b, body, act, {}, c, off, x);
+    EXPECT_GT(std::abs(d_off[11]), 1e-4);   // the uncancelled aerodynamic moment turns the body
+    act.aero_feedforward = true;
+    const auto on = recovery6::control_step(b, body, act, {}, c, u_cmd, x, {}, act.control_period, false, st, ss);
+    const auto d_on = recovery6::rhs_inputs(b, body, act, {}, c, on, x);
+    EXPECT_LT(std::abs(d_on[11]), 1e-6 * std::abs(d_off[11]));
+    EXPECT_LT(std::abs(d_on[12]), 1e-12 + 1e-6 * std::abs(d_off[11]));
+    EXPECT_GT(std::abs(on.fin_z), 0.0);
+}
+
 }  // namespace

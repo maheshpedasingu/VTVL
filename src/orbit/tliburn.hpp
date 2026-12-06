@@ -18,6 +18,8 @@
 // (freereturn stage 3: the same residual units and tolerance). The ignition is re-centred at every evaluation.
 #pragma once
 
+#include <utility>
+#include <vector>
 #include <string>
 
 #include "orbit/dop853.hpp"
@@ -60,8 +62,12 @@ struct Flown {
 };
 // Fly the burn: `s_tli` is the coasting state at the impulsive TLI time (t = 0 of g); it is propagated back to
 // the ignition, then the burn is flown to cutoff.
+// trace (SEP-05, optional): also the states every trace_dt seconds of the burn and at its phase boundaries, as (time
+// from ignition, state); the burn is then integrated piecewise between those times (its end agrees with the
+// untraced flight to the integrator's tolerance, not bit for bit).
 [[nodiscard]] Flown fly(const GravityModel& g, const Engine& e, const State& s_tli, double m0, const core::Vec3& w,
-                        const IntegrationOptions& opt = {});
+                        const IntegrationOptions& opt = {}, std::vector<std::pair<double, State>>* trace = nullptr,
+                        double trace_dt = 1.0);
 
 struct Design {
     bool converged{false};
@@ -76,8 +82,10 @@ struct Design {
 };
 // spec: the impulsive design's spec (its tli_tdb_s is the impulsive TLI time; targets as there); s_tli the coasting
 // state at that time; dv_imp the impulsive design's dv; m0 the mass at ignition.
+// site_fd_steps: the difference steps [m/s] the second stage tries in turn (SEP-05 study; the default is the approved
+// sequence; tests pass a failing first step to exercise the retry on any compiler).
 [[nodiscard]] Design design(const freereturn::Spec& spec, const State& s_tli, double m0, const core::Vec3& dv_imp,
-                            const Engine& e = {});
+                            const Engine& e = {}, const std::vector<double>& site_fd_steps = {1e-5, 1e-4, 1e-6});
 
 // The analysis from a cutoff state: the spec's epoch moved to the cutoff (times relative to the cutoff).
 [[nodiscard]] freereturn::Analysis analyse_after(const freereturn::Spec& spec, const Flown& f);

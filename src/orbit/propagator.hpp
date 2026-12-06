@@ -10,7 +10,7 @@
 //                   r_M from the ANALYTIC Moon (moon.hpp) at TDB = epoch_tdb_s + t.
 //   G3 G1 + Moon + Sun, both from tabulated JPL ephemerides (ephemeris.hpp), same indirect
 //                   form for each body; GM of each from its ephemeris header.
-// integrated with DOP853 (dop853.hpp). Coast only: no thrust, no drag yet.
+// integrated with DOP853 (dop853.hpp). Coast only: no thrust; drag only as the DC-4 DRAG-01 sensitivity (off by default).
 #pragma once
 
 #include <string>
@@ -39,7 +39,17 @@ struct GravityModel {
     // the ephemeris headers (moon_gm is ignored for G3).
     const Ephemeris* moon_ephemeris{nullptr};
     const Ephemeris* sun_ephemeris{nullptr};
+    // DC-4 DRAG-01 (docs/specs/DC4_REFUELLING_LEFTOVERS.md; a SENSITIVITY, off when drag_bc is 0): an exponential
+    // thermosphere rho = drag_rho_ref exp(-(h - drag_h_ref) / drag_scale) (h above the equatorial radius), the air
+    // co-rotating with the Earth, acceleration -0.5 rho |v_air| v_air / drag_bc, drag_bc = m / (Cd A) [kg/m^2].
+    double drag_bc{0.0};
+    double drag_rho_ref{0.0};
+    double drag_h_ref{0.0};
+    double drag_scale{1.0};
 };
+
+// DRAG-01: the drag acceleration of a state (zero when drag_bc is 0).
+[[nodiscard]] core::Vec3 drag_acceleration(const GravityModel& g, const core::Vec3& r, const core::Vec3& v);
 
 // The Moon's state relative to the Earth that a model uses at propagation time t: the analytic
 // Moon for G0 to G2, the ephemeris for G3.

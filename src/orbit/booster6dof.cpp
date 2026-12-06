@@ -292,6 +292,11 @@ Inputs control_step(const recovery::Booster& b, const Body& body, const Actuatio
     const double qbar = 0.5 * atm.density_kg_m3 * env.density_scale * dot(wb, wb);
     double rem_y = tau_d.y;
     double rem_z = tau_d.z;
+    if (act.aero_feedforward) {   // G-A2 candidate: cancel the modelled aerodynamic moment
+        const AeroLoad al = aero_load(b, body, mp, wb, atm.density_kg_m3 * env.density_scale, atm.speed_of_sound_m_s);
+        rem_y -= al.moment_b.y;
+        rem_z -= al.moment_b.z;
+    }
     double gy = 0.0;
     double gz = 0.0;
     if (f > 0.0 && mp.x_cg > 0.0) {   // gimbal: tau_y = x_cg F d_z, tau_z = -x_cg F d_y

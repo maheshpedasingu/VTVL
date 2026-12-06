@@ -1,7 +1,10 @@
 # Programme DC: both stages recovered by one catch tower (specification)
 
 **Status: DIRECTION APPROVED (2026-11-29): DC-D2, DC-D3, DC-D4 (refuelling in orbit) and the order "tower first".
-Each step DC-1 to DC-7 still needs its own approved specification before it is built.** Source: the owner's request of 2026-11-29 ("Dual-stage tower catch and full
+Each step DC-1 to DC-7 still needs its own approved specification before it is built.
+Programme state 2026-12-05: DC-3 (the booster catch) CLOSED as infeasible under the current placeholders
+(`docs/reports/DC3_BOOSTER_CLOSURE.md`); DC-7 run 2026-12-05 with the spacecraft catch and the booster stated as blocked: captured at all three towers
+(`docs/reports/DC7_WHOLE_MISSION.md`).** Source: the owner's request of 2026-11-29 ("Dual-stage tower catch and full
 reusability"), recorded verbatim in DECISIONS.md. Hypothetical vehicles (E3): the booster is VTVL-B1 and
 the upper stage is the VTVL-S1 spacecraft; the real-vehicle names in the request are used only for the
 credited visual stand-in (E3-A1).

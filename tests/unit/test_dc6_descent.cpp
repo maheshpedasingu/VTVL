@@ -249,3 +249,48 @@ TEST(DC6Descent, UprightFirstIsOffByDefaultAndStillSettles) {
     ASSERT_TRUE(r.outcome == dc::Outcome::GateReached);
     EXPECT_TRUE(std::acos(std::min(1.0, r.axis_end.z)) / kDeg <= 1.0);
 }
+
+TEST(DC6Descent, TerminalVerticalLawsEndUprightAndAreOffByDefault) {
+    // DC6-06-A4 (the catch-rate study of 2026-12-05): the burn and settle laws in their terminal-acceleration form
+    // (a = 12 ZEM/tgo^2 - 6 ZEV/tgo - g) end with the thrust vertical. Off by default (DC-6c/6d unchanged); on, the
+    // settle ends inside its box, the vehicle within 0.5 deg of upright, and the burn hands over less tilted than the
+    // ZEM/ZEV burn does.
+    const auto y0 = handover(0.0);
+    const dc::Site s = site_under_fall(y0);
+    dc::Plan p;
+    EXPECT_TRUE(!p.burn_terminal_vertical && !p.settle.terminal_vertical);
+    p.settle.height = 30.0;
+    p.settle.max_tilt_deg = 2.0;
+    p.settle.tol_horizontal_position = 0.5;
+    p.settle.tol_vertical_position = 0.5;
+    p.settle.tol_horizontal_speed = 0.2;
+    p.settle.tol_vertical_speed = 0.3;
+    p.settle.tol_tilt_deg = 1.0;
+    p.settle.tgo_floor_s = 1.0;
+    const auto zz = dc::fly({}, s, {}, p, {}, 0.0, y0, false, true);
+    dc::Plan t = p;
+    t.burn_terminal_vertical = true;
+    t.settle.terminal_vertical = true;
+    const auto r = dc::fly({}, s, {}, t, {}, 0.0, y0, false, true);
+    ASSERT_TRUE(r.outcome == dc::Outcome::GateReached);
+    EXPECT_TRUE(std::acos(std::min(1.0, r.axis_end.z)) / kDeg <= 0.5);
+    EXPECT_TRUE(std::hypot(r.end.vel.x, r.end.vel.y) <= 0.2 && std::abs(r.end.vel.z) <= 0.3);
+    // the last settle segment: the thrust along the local vertical (the law's end condition: no horizontal acceleration;
+    // its magnitude is not g here, as the 1 s time-to-go floor and the end box leave a small vertical correction)
+    const dc::Segment* last = nullptr;
+    for (const auto& sg : r.segments)
+        if (sg.phase == dc::Phase::Settle) last = &sg;
+    ASSERT_TRUE(last != nullptr);
+    const Vec3 r_end{r.y_end[0], r.y_end[1], r.y_end[2]};
+    EXPECT_TRUE(std::acos(std::min(1.0, dot(last->b, normalized(r_end)))) / kDeg <= 0.5);
+    // the burn's hand-over: the body axis at the burn's end (first settle segment) nearer upright than ZEM/ZEV's
+    auto first_settle_tilt = [&](const dc::Result& x) {
+        for (const auto& sg : x.segments)
+            if (sg.phase == dc::Phase::Settle) {
+                const Vec3 rr{x.y_end[0], x.y_end[1], x.y_end[2]};
+                return std::acos(std::min(1.0, dot(sg.b, normalized(rr)))) / kDeg;
+            }
+        return 180.0;
+    };
+    EXPECT_TRUE(first_settle_tilt(r) < first_settle_tilt(zz));
+}

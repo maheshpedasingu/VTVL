@@ -136,6 +136,10 @@ struct Actuation {
     double rcs_torque_max{8.0e6};      // N m per axis (RB-D1)
     double wn{1.5};                    // rad/s, controller bandwidth
     double zeta{0.8};
+    // DC-3 glide study (G-A2 candidate, off by default): the pitch and yaw torque demand also cancels the modelled
+    // aerodynamic moment at the current state (tau_d -= M_aero), so the PD loop holds the commanded direction without
+    // the steady error M_aero / (I wn^2). The model is the vehicle's own (perfect knowledge, a placeholder).
+    bool aero_feedforward{false};
     void validate() const;
 };
 

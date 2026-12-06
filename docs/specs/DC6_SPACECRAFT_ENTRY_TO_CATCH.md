@@ -123,6 +123,19 @@ commands, and runs ended at rest on the gate but tilted 1.1° to 2°, outside th
 burn, a wider settle thrust limit (4°) and a tighter burn end speed (1 m/s) were tested and not adopted. DC6-06-A2 is
 otherwise kept as approved.
 
+**Amendment DC6-06-A4 (2026-12-05, the catch-rate study; answer "Adopt and rerun (Recommended)").** The landing burn
+and the settle fly their laws in the terminal-acceleration form, a = 12 ZEM/tgo² − 6 ZEV/tgo − g (ZEM and ZEV the
+kinematic misses), which ends with the total acceleration zero: the thrust vertical. The tilt cap, the time-to-go
+floor and the searches of DC6-06-A2/A3 are kept.
+- **The reason:** DC-6e caught 539 or 581 of 600 depending on the aim's calibration. Every run whose burn ended
+  descending slower than 1.5 m/s failed the settle (53 of 53); no run faster than 2.5 m/s did (0 of 871). The
+  ZEM/ZEV settle ends with its thrust at the 2° cap, outside the 1° end box.
+- **Tested in both campaigns:** 600 of 600 reach the gate (was 582 and 541) and 583 and 584 are caught. The median
+  descent propellant falls from 10.8 to 9.8 t, and the least left after a catch rises from 0.8 to 10.7 t.
+- The settle law alone was tested and not adopted: it saved the gate but needed 55 s settles, so the catches failed
+  (534 and 575).
+- `docs/reports/DC6_CATCH_RATE_STUDY.md`.
+
 **Amendment DC6-03-A2 (2026-12-03, the entry-miss study; answer "Adopt the correction fix only (Recommended)").** In
 DC-6e the first mid-course correction (6 h after the TLI) keeps DC-5c's target; the corrections after it aim at the
 tower as DC6-03-A1 (cross-track, entry angle, the nominal perilune). The reason: every DC-6e entry miss (35 of 600)

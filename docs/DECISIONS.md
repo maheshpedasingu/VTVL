@@ -1962,3 +1962,131 @@ the damper's rate (Recommended)").**
 - Result: DC-6e captures 542 of 544 gate states; end to end 539 of 600 (was 533). Two CAP-8 failures remain, with
   early swings below the rate sensor's 1σ. τ sweep (11 cases): 0/1/2/3/5 s → 3/9/9/6/3 captured. DC-1's
   spacecraft seeds and scenarios unchanged in outcome. All tests pass.
+
+**DC-4b FA: the final approach to docking (2026-12-04; answers "DC-4b final approach (Recommended)", then "20 m, 0.05
+m/s, 10 s pulses (Recommended)" and "Yes, adopt and recheck DC-4c (Recommended)").**
+- Spec `docs/specs/DC4B_FINAL_APPROACH.md` approved, built and adopted. The closing stops at a standoff 20 m
+  behind. A pulsed straight-line approach (a pulse every 10 s, each aiming at the next waypoint, Newton-corrected)
+  then reaches contact at 0.05 m/s, unbraked. All three values UNRESOLVED; DC4-04 unchanged.
+- Result: all 7 DC-4b days dock at 0.05 m/s, under 1 mm lateral, for +0.09 m/s, +3.8 to 4.0 kg and +400 s. DC-4c at
+  0°/330°/225°: N = 1, the same launch day and 149.0 t fill, the hand-over to DC-6 identical. DC-6e not rerun
+  (FA-05 c).
+- Code: `rendezvous::Plan::{standoff, approach_speed, pulse_s}`, `vtvl_orbit rendezvous --final-approach`,
+  `dc4b_rendezvous --final-approach`, `dc4c_campaign.FINAL_APPROACH`. Tests: 2 C++, 1 Python.
+
+**DC-4b TR: the targeted raise (2026-12-04; answers "Targeted raise (Recommended)", "Approve and adopt
+(Recommended)", then "Adopt the corrected Hohmann (Recommended)").**
+- TR-01 as first approved (the raise burn corrected to arrive on the hold point at the Hohmann time) was built and
+  gave mixed results: 0.36 to 0.56 t saved on four days, up to 2 t lost on three. Replaced by TR-A1.
+- Found: the 3 to 24 km shortfall comes from J2 shrinking the Hohmann transfer. Aiming at the arrival radius did not
+  help (tried, removed).
+- TR-A1 adopted: the wait and the raise size are solved together so the apogee is on the hold point (arrival time
+  free); circularise; the transfer to the hold point is kept as a clean-up (3 to 6 m/s).
+- Result: DC-4b 44 to 52 m/s (was 46 to 68), 88 to 852 kg saved per day. DC-4c: rendezvous 2.32 t (was 3.01 t),
+  N = 1, the same day, fill and hand-over; DC-6e not rerun.
+- Code: `rendezvous::Plan::targeted_raise`, `vtvl_orbit rendezvous --targeted-raise`, `dc4b_rendezvous
+  --targeted-raise`, `dc4c_campaign.TARGETED_RAISE`. Tests: 1 C++, 1 Python.
+
+**DC-4b G3R: the rendezvous flown in G3 (2026-12-04; answers "J2/G3 docking difference (Recommended)", then "Approve
+and adopt for DC-4c (Recommended)").**
+- Spec `docs/specs/DC4B_G3_RENDEZVOUS.md` approved, built and adopted. Both craft are propagated in G3 (Earth J2,
+  JPL Moon and Sun) when asked; J2 stays the default (DC4-04). The LVLH rotation and the circular speed take the
+  time; the driver propagates the spacecraft in G3.
+- Result: DC-4b's dv changes by −0.51 to +0.10 m/s, and every day docks. DC-4c: the rendezvous's spacecraft equals
+  the G3 coast's to 2 mm (J2 was 36 to 109 m on the chosen days); N = 1, the same day, fill and hand-over; DC-6e not
+  rerun. Docking momentum (about 0.025 m/s) is still not modelled.
+- Code: `vtvl_orbit rendezvous --g3 MOON SUN --epoch TDB_S`, `dc4b_rendezvous --g3`, `dc4c_campaign.G3_RENDEZVOUS`.
+  Tests: 2 Python (one `full`).
+
+**DC-3 closed (2026-12-05; answers "Verified close-out (Recommended)", "Exact entry cutoff + sideways aim
+(Recommended)", then "Close DC-3, go to close-out (Recommended)").**
+- Day 1: the entry's stop test every 0.02 s (instead of 0.1 s) cuts the glide's miss from 356 to 152 m (peak q 59.98
+  kPa, within H2). The landing burn planned with the 6-DoF aerodynamics gets no nearer than 141 m; no burn.
+  The miss is along the track (6 m across), so sideways aim cannot help.
+- DC-3 is closed as infeasible under the current placeholders (`docs/reports/DC3_BOOSTER_CLOSURE.md`). DC-7 runs
+  with the booster stated as blocked.
+- Not tried, recorded: the downrange site defined from the 6-DoF return (offered, not chosen); more glide
+  authority; DC1-D1's reconciliation.
+- Code: `landing_opt.STAGE2D` (case `N2_t0.30_cut`, `guidance_dt_s` 0.02 for that case only), `--stage2-case`. No
+  approved default changed.
+
+**DC-4 leftovers: docking momentum, separation, drag at 170 km (2026-12-05; answers "Separation after the transfer
+(Recommended)", "Docking momentum (Recommended)", "Drag at 170 km", then "Approve as proposed (Recommended)" and
+"Sensitivity only, as proposed (Recommended)", then "Push 0.20 m/s, keep checks (Recommended)").**
+- Spec `docs/specs/DC4_REFUELLING_LEFTOVERS.md` approved. MOM-01 and SEP-01 adopted for DC-4c (SEP-03).
+- SEP-01-A1: my spec's 0.10 m/s push could not meet its own 100 m-at-600 s check (57.4 m); the push is now 0.20 m/s,
+  the checks unchanged. Both pass at every tower (114.8 m at 600 s; 9.6 to 44.7 km at TLI).
+- DC-4c: the TLI state moves 4.8 to 22 km at the fixed epoch (mostly 0.4 to 2.9 s of timing; my expected "tens to
+  hundreds of metres" was wrong). N = 1, same day, +20 t at entry; fill −1.7 to −3.0 kg.
+- SEP-04 triggered: DC-6e rerun in full. 581 of 600 captured (was 539). A control run (same code, no separation)
+  gives 539 exactly. The gain comes from the descent's aim calibration moving 180 to 400 m, which cuts the settle's
+  2° tilt failures from 59 to 18: a sensitivity of the catch rate, recorded as open, not a margin.
+- Drag (sensitivity, not adopted): the short-wait tanker days change by −1.0 to +2.6 m/s; the 5.9 to 7.7-day waits
+  decay below 100 km and are infeasible. One ballistic coefficient for both craft (stated).
+- Code: `GravityModel::drag_*`, `drag_acceleration`, `vtvl_orbit rendezvous --drag`, `dc4b_rendezvous --drag`,
+  `dc4c_campaign.SEPARATION`, `momentum_and_separation`. Tests: 3 C++, 2 Python.
+
+**DC-7: the whole mission, linked (2026-12-05; answers "No-error runs, 3 towers (Recommended)", "Fly to separation,
+then mark BLOCKED (Recommended)", "Rebuild from DC-7's run (Recommended)", then "Approve as drafted (Recommended)").**
+- Spec `docs/specs/DC7_WHOLE_MISSION.md` approved and built. It states three issues: the chain links separately
+  verified models; DC-3's drawn booster attempt is a different design; there are no dispersions (DC-6e has them).
+- Result: the spacecraft is caught at 0°, 330° and 225°. All 30 joins pass at each tower, and each run equals DC-6e's
+  error-free row exactly. The booster's return is BLOCKED; the tower's booster catch is NOT ATTEMPTED.
+- J5's tolerance was set after a measurement. Re-flying the return with sampled output differs by up to 4.6 m at
+  entry, because the propagator restarts at sample times. So J5 checks the return's own one-call coasts, which match
+  exactly; the drawn samples are labelled as such.
+- The preview has a `--dc7` mode: every scene from DC-7's 0° run, with DC-3's attempt drawn as a labelled separate
+  start, its clock shifted +25.1 s. The refuelling and the descent are shown as events and facts. Without `--dc7` the
+  page is as before.
+- Changes to existing code (behaviour unchanged unless used):
+  - `guided-state --log` gains the inertial state and heat-flux columns, appended;
+  - `dc4c_campaign.campaign()`;
+  - `dc5c_campaign.one_run` records each correction's state and impulse;
+  - `dc6d_catch.catch(csv=)`, `dc6c_descent.guided(log=)`, `preview_earth_moon.ascent_tracks(veh=)`.
+- `preview_mission.py` (2026-12-02) was never wired in and does not run. It is superseded and left for the owner to
+  decide.
+
+**"Make it perfect" (2026-12-05): the order, then the catch-rate study; DC6-06-A4 and CAP-8-A1 (answers "Catch-rate
+sensitivity", "Preview: draw everything (Recommended)", "Booster return: reopen DC-3", "Smaller open items", then
+"Adopt and rerun (Recommended)" and "Add a floor: late ≤ 0.02 °/s passes (Recommended)").**
+- The owner lifted the four-day limit. Order: the catch rate, the smaller items, DC-3, then the preview.
+- **The cause of 539 against 581:** burns that ended near a hover (descending slower than 1.5 m/s: 53 of 53 failed;
+  faster than 2.5 m/s: 0 of 871) left the ZEM/ZEV settle unable to end within 1° of upright. Its thrust always ends
+  back at the 2° cap. The aim's calibration changed how many burns ended that way.
+- **DC6-06-A4:** the burn and settle laws in the terminal-acceleration form, a = 12 ZEM/tgo² − 6 ZEV/tgo − g, which
+  ends with the thrust vertical. Options `descent --burn-terminal-vertical --settle-terminal-vertical`, off by
+  default; DC-6e and DC-7 set them.
+  - The settle law alone was tested and not adopted: 600 at the gate, but 534 and 575 caught.
+- **CAP-8-A1:** CAP-8 also passes a late swing at most `swing_floor_deg_s` = 0.02 °/s (both vehicles; 0 = off).
+  - The 17 catches that still failed were the stillest: late swing 0.007 to 0.015 °/s, below half the sensor's 1σ.
+  - DC-1's own study gives identical results with the floor at 0 and at 0.02 °/s.
+- **Official:** DC-6e 600 of 600 (the control campaign, with the other calibration, also 600 of 600). DC-7 is
+  captured at all three towers, 30 of 30 joins, with 17.1, 13.5 and 17.8 t left.
+- **Tests:**
+  - C++ `DC6Descent.TerminalVerticalLawsEndUprightAndAreOffByDefault`;
+  - Python: the terminal laws' segments replayed by the independent reference, and the CAP-8 floor for both vehicles
+    (the trace recomputation agrees);
+  - the criteria test keeps the floor off when it trips CAP-8's ratio.
+- Report `docs/reports/DC6_CATCH_RATE_STUDY.md`.
+
+**DC-4: drag per craft, the coast in drag, SEP-05; SEP-01-A2 and the TLI design's retry (2026-12-05; answers "Approve
+as drafted (Recommended)", "Keep the drawn tower", then "Push forward + fix the solver (Recommended)").**
+- Spec `docs/specs/DC4_DRAG_AND_TLI_SEPARATION.md` approved and built.
+  - DRAG-04: `rendezvous --drag-target-mass`.
+  - DRAG-05: `propagate --drag`, `dc4c_campaign.DRAG`, `dc4_drag_sensitivity.py`.
+  - SEP-05: `tliburn --fly-trace`, `dc4c_campaign.separation_during_tli`.
+- **SEP-05 found the backward push unsafe:** the tanker drifted into the TLI burn's path, 0.46 km at 225° (limit
+  1 km).
+- **SEP-01-A2:** the tanker is pushed along +V-bar. Closest during the burn: 41.5, 44.7 and 9.5 km. Same day; the TLI
+  state moves 9.6, 10.4 and 2.2 km.
+- **The TLI design's retry:** the finite TLI design's site stage stalled from that state at 225°. It now retries the
+  stage with a 1e-4, then a 1e-6 m/s difference step; a first attempt that converges is unchanged.
+- **Rerun, official:** DC-4c (N = 1, 01-24, +20 t), DC-6e 600 of 600, and DC-7 captured at all three towers with
+  17.6, 13.6 and 18.4 t left.
+- **Drag (sensitivity, not adopted):** still docks (+0.74 m/s); the TLI is reached 111 to 164 s early and 4.0 to
+  4.7 km lower; with the forward push the craft are 1.5 to 1.8 km apart at the TLI at 0° and 330°.
+- **Tests:**
+  - C++ `DC4Drag.TargetHasItsOwnBallisticCoefficient`;
+  - Python: the per-craft SciPy replay, `propagate --drag` against SciPy, the burn trace, the solver's retry on the
+    225° case, and the momentum and separation test updated for the forward push.
+- The tower model stays the drawn one.

@@ -73,3 +73,35 @@ def test_finite_burn_against_the_independent_scipy_reflight():
     assert te == pytest.approx(f["entry"]["t_s"], abs=0.01)
     # Propellant at entry: above the reserve even after the full mid-course allowance (measured 5.36 t with the 200 m/s allowance of DC4-06-A1; 7.96 t with 50 m/s).
     assert b.propellant_budget(f["burn"]["m_end"])["above_reserve_after_allowance_kg"] > 0.0
+
+
+def test_site_stage_retries_a_stalled_difference_step():
+    """The finite TLI design's site stage retries with the next difference step when the first fails (2026-12-05, the
+    SEP-05 study). The case: the 225 deg plan's TLI state with the forward separation push and its fill-target mass.
+    - The retry is exercised on every compiler by a first step of 0, which always fails (its Jacobian is 0/0); the
+      stage then converges with 1e-4 m/s and says so.
+    - With the approved steps the case converges, by whichever step this compiler needs: on Linux (GCC) 1e-5 stalls at
+      |f| = 0.55 and 1e-4 converges; on Windows (MSVC) 1e-5 converges at once. Either way the residual is met.
+    - A nearby mass converges at the first try, unchanged."""
+    import json
+    import subprocess
+    from vtvl import dc6a_sweep as sw
+    exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
+    st = [2372631.536405948, 5356059.667792182, 2987520.8231458366, -7256.913391500101, 2584.394942827048, 1139.2083836477782]
+    when = dt.datetime.fromisoformat("2027-01-28T01:23:46.982825")
+
+    def finite(m0, steps=()):
+        p = subprocess.run([str(exe), "tliburn", *map(str, sw._date_args(when)), "--tli-state", *map(repr, st), "--mass", repr(m0),
+                            "--site", "28.5", "225.0", "3000.0", "--g3", str(t5.MOON_FILE), str(t5.SUN_FILE),
+                            *(["--fd-steps", *map(repr, steps)] if steps else [])],
+                           capture_output=True, text=True)
+        return json.loads(p.stdout)["finite"]
+
+    forced = finite(202852.93601082612, (0.0, 1e-4))
+    assert forced["converged"] and forced["message"].startswith("converged (difference step 0.0001")
+    assert max(abs(x) for x in forced["residual"]) < 1e-5
+    f = finite(202852.93601082612)
+    assert f["converged"] and f["message"] in ("converged", "converged (difference step 0.000100 m/s)")
+    assert max(abs(x) for x in f["residual"]) < 1e-5
+    g = finite(202850.0)
+    assert g["converged"] and g["message"] == "converged"

@@ -81,6 +81,40 @@ def test_settle_segment_replays_and_ends_upright_at_rest(tmp_path):
     assert y[6] == pytest.approx(ye[6], abs=0.01)
     # off by default: the official DC-6c/6d drivers do not settle
     assert d.SETTLE is None and d.SETTLE_TOL is None and d.SETTLE_TGO_FLOOR_S == 0.0 and d.BURN_TGO_FLOOR_S == 0.0
+    assert not d.SETTLE_TERMINAL_VERTICAL and not d.BURN_TERMINAL_VERTICAL
+
+
+def test_terminal_vertical_laws_replay_and_end_upright(tmp_path):
+    """DC6-06-A4 (DC-6e's laws since 2026-12-05): with `--burn-terminal-vertical --settle-terminal-vertical` the C++
+    descent ends at rest at the gate within 0.5 deg of upright; its segments re-flown by the independent Python reference
+    end at the same state; the settle's last command points along the local vertical within 0.5 deg (the law's end
+    condition: no horizontal acceleration left)."""
+    import numpy as np
+    import pytest
+    from test_dc6c import _cpp, _handover, _theta0
+    from vtvl import dc6c_descent as d
+    from vtvl import descent_ref as ref
+    exe = require_exe("vtvl_orbit", "VTVL_ORBIT_EXE")
+    assert e6.SETTLE_TERMINAL_VERTICAL and e6.BURN_TERMINAL_VERTICAL
+    th = _theta0(exe)
+    y0 = _handover(th)
+    f = _cpp(exe, y0, 28.5, 0.0, "--fall-only")
+    lat, lon = d.offset_to_latlon(28.5, 0.0, *f["flip_start"]["pos"][:2])
+    seg = tmp_path / "seg.csv"
+    o = _cpp(exe, y0, lat, lon, "--segments", str(seg), "--settle", *map(str, e6.SETTLE), "--settle-tol", *map(str, e6.SETTLE_TOL),
+             "--settle-tgo-floor", str(e6.SETTLE_TGO_FLOOR_S), "--burn-terminal-vertical", "--settle-terminal-vertical")
+    assert o["burn_terminal_vertical"] and o["settle_terminal_vertical"]
+    assert o["outcome"] == "gate_reached" and all(g["pass"] for g in o["gate"])
+    assert np.hypot(*o["end"]["vel"][:2]) <= 0.2 and abs(o["end"]["vel"][2]) <= 0.3
+    assert np.degrees(np.arccos(min(1.0, o["axis_end"][2]))) <= 0.5
+    segs = ref.read_segments(seg)
+    t, y = ref.replay(y0, segs)
+    ye = np.array(o["y_end"])
+    assert t == pytest.approx(o["end"]["t"], abs=1e-9)
+    assert np.linalg.norm(y[:3] - ye[:3]) < 0.05 and np.linalg.norm(y[3:6] - ye[3:6]) < 1e-3
+    up = ye[:3] / np.linalg.norm(ye[:3])
+    last = [s for s in segs if s["phase"] == "settle"][-1]
+    assert np.degrees(np.arccos(min(1.0, float(np.dot(np.asarray(last["b"]) / np.linalg.norm(last["b"]), up))))) <= 0.5
 
 
 def test_first_correction_keeps_dc5c_target():

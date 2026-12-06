@@ -22,6 +22,8 @@
 //               same way; the second impulse stops the relative motion at contact. As point masses, the braking impulse
 //               is applied at the moment of contact (an idealisation of DC4-04's two-impulse closing): the speed just
 //               before it is reported as approach_speed.
+//   6'. with Plan::standoff > 0 (FA, docs/specs/DC4B_FINAL_APPROACH.md): the closing ends at rest at the standoff, then
+//       the pulsed straight-line approach reaches contact at approach_speed, not braked.
 // Half-orbit legs cannot move the cross-track position (z(T) = -z0 whatever the impulse): their first impulse stops
 // the cross-track drift instead, which is why the hold removes the plane offset and the closing starts at a node.
 // Propellant: each burn m1 = m0 exp(-|dv| / (g0 isp)).
@@ -49,6 +51,18 @@ struct Plan {
     double min_wait_s{0.0};            // the wait is the first solution at or after this (selects the branch: one lap later)
     double tol_position{1e-3};         // m, the Newton targeting tolerance on the propagated relative position
     int max_newton{20};
+    // DC-4b final approach (docs/specs/DC4B_FINAL_APPROACH.md, FA-01/02; UNRESOLVED; standoff 0 = off, as DC-4b):
+    // the closing ends at rest at (0, -standoff, 0); then a pulsed straight-line approach along +V-bar at
+    // approach_speed, a pulse every pulse_s, each aiming at the next waypoint on the line; contact at speed.
+    double standoff{0.0};              // m
+    double approach_speed{0.05};       // m/s
+    double pulse_s{10.0};              // s
+    // DC-4b targeted raise (docs/specs/DC4B_TARGETED_RAISE.md, TR-A1; off by default): the phasing wait and the
+    // raise-1 magnitude solved together so the tanker's apsis after the raise is on the hold point (arrival time
+    // free); raise 2 the local circular speed; the transfer to the hold point kept as the clean-up.
+    bool targeted_raise{false};
+    double target_drag_bc{0.0};        // DRAG-04 (sensitivity): the target's own ballistic coefficient [kg/m^2] when
+                                       // the model has drag; 0: the model's (the tanker's) for both, as DRAG-01
     void validate() const;
 };
 
@@ -81,7 +95,13 @@ struct Result {
     core::Vec3 contact_position_lvlh;  // relative position at contact (target LVLH)
     core::Vec3 contact_velocity_lvlh;  // relative velocity after the last impulse (target LVLH, rotating)
     double contact_speed{0.0};         // after the last impulse (DC4-04's criterion, point masses)
-    double approach_speed{0.0};        // just before it: the two-impulse closing brakes AT contact (an idealisation)
+    double approach_speed{0.0};        // just before it: the two-impulse closing brakes AT contact (an idealisation);
+                                       // with the final approach, the speed at contact (not braked)
+    bool final_approach{false};        // FA: the pulsed approach was flown
+    double approach_s{0.0};            // its duration, the standoff to contact
+    double approach_dv{0.0};           // its pulses' dv
+    int approach_pulses{0};
+    double approach_max_lateral{0.0};  // the largest radial / cross-track offset at the pulses and between them
     double lateral_offset{0.0};
     double misalignment_deg{0.0};      // not modelled (attitude held)
     bool docking_ok{false};
@@ -90,6 +110,10 @@ struct Result {
     double mass_end{0.0};
     State tanker_end{}, target_end{};
     long newton_iterations{0};
+    bool targeted_raise{false};        // TR: flown
+    double raise_correction{0.0};      // |raise 1 - the Hohmann impulse at the solved wait| [m/s]
+    double raise_wait_change_s{0.0};   // the wait's change from the Hohmann solve [s]
+    int raise_iterations{0};
 };
 
 // LVLH frame of the target (x radial, y along-track completing the triad, z orbit normal): relative position and

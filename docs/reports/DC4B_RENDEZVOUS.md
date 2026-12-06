@@ -98,10 +98,14 @@ The spacecraft: the no-payload ascent launched at the DC-6a design for the 0° t
 
 ## 5. Open for the owner
 
-- **The final approach.** The two-impulse closing brakes at contact; the speed just before is 0.3 m/s. Options: keep
+- **The final approach (done 2026-12-04: `docs/reports/DC4B_FINAL_APPROACH.md`, a pulsed approach from a 20 m
+  standoff at 0.05 m/s, adopted for DC-4c).** The two-impulse closing brakes at contact; the speed just before is 0.3 m/s. Options: keep
   it (as DC4-04 is written), or add a final straight-line approach from a standoff at the docking speed.
-- **The transfer to the hold point** costs up to 34 m/s because of the raise's arrival offset (up to 24 km below); a
+- **The transfer to the hold point (done 2026-12-04: `docs/reports/DC4B_TARGETED_RAISE.md`, the targeted raise; the
+  rendezvous now 44 to 52 m/s, adopted for DC-4c)** costs up to 34 m/s because of the raise's arrival offset (up to 24 km below); a
   targeted raise (a Lambert or a corrected Hohmann to the hold point) would save most of it.
+- **The rendezvous's gravity (done 2026-12-04: `docs/reports/DC4B_G3_RENDEZVOUS.md`).** Flown in G3, the model of
+  the spacecraft's coast, as an option; adopted for DC-4c.
 - **Drag** at 170 km is not modelled (DC-4 as approved).
 - **Next: DC-4c,** the transfer (50 kg/s, 1 % loss) and the campaign (the spacecraft launched early enough to wait,
   the 7-day interval, boil-off), and the tanker count for +20 t at entry (DC4-06-A2).

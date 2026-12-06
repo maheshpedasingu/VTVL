@@ -54,10 +54,20 @@ core::Vec3 gravity_acceleration(const GravityModel& g, const core::Vec3& r, doub
     return a;
 }
 
+core::Vec3 drag_acceleration(const GravityModel& g, const core::Vec3& r, const core::Vec3& v) {
+    if (!(g.drag_bc > 0.0)) return {0.0, 0.0, 0.0};
+    const double h = norm(r) - earth::kRadius;
+    if (h < 100e3) throw std::runtime_error("the orbit decayed below 100 km (drag)");
+    const double rho = g.drag_rho_ref * std::exp(-(h - g.drag_h_ref) / g.drag_scale);
+    const core::Vec3 va = v - cross(core::Vec3{0.0, 0.0, earth::kRotationRate}, r);
+    return va * (-0.5 * rho * norm(va) / g.drag_bc);
+}
+
 PropagationResult propagate(const State& s0, double t0, double t1, const GravityModel& g,
                             const IntegrationOptions& opt) {
     const auto rhs = [&g](double t, const std::array<double, 6>& y) {
-        const core::Vec3 a = gravity_acceleration(g, {y[0], y[1], y[2]}, t);
+        core::Vec3 a = gravity_acceleration(g, {y[0], y[1], y[2]}, t);
+        if (g.drag_bc > 0.0) a += drag_acceleration(g, {y[0], y[1], y[2]}, {y[3], y[4], y[5]});
         return std::array<double, 6>{y[3], y[4], y[5], a.x, a.y, a.z};
     };
     const std::array<double, 6> y0{s0.r.x, s0.r.y, s0.r.z, s0.v.x, s0.v.y, s0.v.z};

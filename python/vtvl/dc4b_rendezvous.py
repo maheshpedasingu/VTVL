@@ -32,6 +32,10 @@ from vtvl import dc5a_timing as t5
 RTOL, ATOL = 1e-11, 1e-6
 TANKER_PAYLOAD = b4.TANKER_PAYLOAD_TANK
 NODE_TOL_DEG = 1e-7
+# DC-4 DRAG-01 (docs/specs/DC4_REFUELLING_LEFTOVERS.md; a SENSITIVITY, UNRESOLVED): an exponential thermosphere through
+# the US Standard Atmosphere 1976 densities at 150 km (2.076e-9 kg/m^3) and 200 km (2.541e-10 kg/m^3); Cd 2.2; area
+# 63.6 m^2 (the 9 m body's reference area).
+DRAG = (2.076e-9, 150e3, 50e3 / math.log(2.076e-9 / 2.541e-10), 2.2, 63.6)
 MIN_WAIT_RETRY_S = 3.5 * 86400.0   # half a lap of phasing at 170 km (about 7.3 days per lap)
 LABEL = ("ANALYSIS, HYPOTHETICAL VEHICLES (E3): DC-4b rendezvous; point masses, impulsive burns, J2, no drag, no navigation "
          "or execution errors; phasing at 170 km, half-orbit HCW steps, 1 km hold, contact braked at contact (idealised); "
@@ -60,22 +64,46 @@ def propagate_j2(exe: Path, r, v, dt_s: float):
     return s["r"], s["v"]
 
 
-def rendezvous(exe: Path, target, tanker, mass: float, min_wait: float = 0.0) -> dict:
+def rendezvous(exe: Path, target, tanker, mass: float, min_wait: float = 0.0, final_approach=None,
+               targeted_raise: bool = False, g3_epoch_tdb: float | None = None, drag=None, target_mass: float | None = None) -> dict:
+    """final_approach: (standoff m, speed m/s, pulse s) for docs/specs/DC4B_FINAL_APPROACH.md; None: DC-4b as built.
+    targeted_raise: docs/specs/DC4B_TARGETED_RAISE.md (off: DC-4b as built).
+    g3_epoch_tdb: docs/specs/DC4B_G3_RENDEZVOUS.md, both craft in G3 with t = 0 at this TDB epoch; None: J2."""
+    fa = [] if final_approach is None else ["--final-approach", *map(repr, map(float, final_approach))]
+    fa += ["--targeted-raise"] if targeted_raise else []
+    if g3_epoch_tdb is not None:
+        fa += ["--g3", str(t5.MOON_FILE), str(t5.SUN_FILE), "--epoch", repr(float(g3_epoch_tdb))]
+    if drag is not None:
+        fa += ["--drag", *map(repr, map(float, drag))]
+        if target_mass is not None:   # DRAG-04: the target's own ballistic coefficient
+            fa += ["--drag-target-mass", repr(float(target_mass))]
     return t5.run(exe, "rendezvous", "--target", *map(repr, target[0] + target[1]), "--tanker", *map(repr, tanker[0] + tanker[1]),
-                  "--mass", repr(float(mass)), "--min-wait", repr(float(min_wait)))
+                  "--mass", repr(float(mass)), "--min-wait", repr(float(min_wait)), *fa)
 
 
 
 
-def tanker_day(rv_exe: Path, sc_ins: dict, sc_launch: dt.datetime, tk_ins: dict, day: dt.date) -> dict:
+def tanker_day(rv_exe: Path, sc_ins: dict, sc_launch: dt.datetime, tk_ins: dict, day: dt.date, final_approach=None,
+               targeted_raise: bool = False, g3: bool = False, drag=None, per_craft: bool = False) -> dict:
+    """g3: docs/specs/DC4B_G3_RENDEZVOUS.md G3R-02, the spacecraft propagated to the tanker's insertion and the
+    rendezvous flown in G3 (the model of the spacecraft's coast); False: J2, as DC-4b."""
     sc_epoch = sc_launch + dt.timedelta(seconds=sc_ins["t_cut"])
     r_sc0, v_sc0 = inertial(sc_ins, sc_launch)
 
     def at(launch: dt.datetime):
         e = launch + dt.timedelta(seconds=tk_ins["t_cut"])
-        tgt = propagate_j2(rv_exe, r_sc0, v_sc0, (e - sc_epoch).total_seconds())
+        if g3:
+            # DRAG-05 (per_craft, with drag): the spacecraft's own coast to the tanker's insertion in drag
+            sd = None if not (drag is not None and per_craft) else (*drag[:3], sc_ins["mass_kg"] / (drag[3] * drag[4]))
+            s = t5.propagate_g3(rv_exe, r_sc0, v_sc0, t5.tdb_s(sc_epoch), [(e - sc_epoch).total_seconds()], sd)[-1]
+            tgt = (s["r"], s["v"])
+        else:
+            tgt = propagate_j2(rv_exe, r_sc0, v_sc0, (e - sc_epoch).total_seconds())
         tk = inertial(tk_ins, launch)
         return tgt, tk
+
+    def epoch_of(launch: dt.datetime):
+        return t5.tdb_s(launch + dt.timedelta(seconds=tk_ins["t_cut"])) if g3 else None
 
     # 1. the node match at insertion (first guess from the Earth's rotation, then Newton on the node error)
     n_lf, _ = t5.node_inc_deg(tk_ins["r"], tk_ins["v"])
@@ -98,7 +126,8 @@ def tanker_day(rv_exe: Path, sc_ins: dict, sc_launch: dt.datetime, tk_ins: dict,
     def solve(min_wait: float):
         def node_diff(launch: dt.datetime):
             tgt, tk = at(launch)
-            o = rendezvous(rv_exe, tgt, tk, tk_ins["mass_kg"], min_wait)
+            o = rendezvous(rv_exe, tgt, tk, tk_ins["mass_kg"], min_wait, final_approach, targeted_raise, epoch_of(launch), drag,
+                           sc_ins["mass_kg"] if (drag is not None and per_craft) else None)
             return o["arrival_node_difference_deg"], o
         la = launch
         fa, _ = node_diff(la)
@@ -136,6 +165,11 @@ def main(argv=None) -> int:
     ap.add_argument("--sweep", type=Path, required=True, help="DC-6a sweep (the spacecraft's launch at the 0 deg tower)")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--days", type=int, default=7)
+    ap.add_argument("--final-approach", nargs=3, type=float, default=None, metavar=("STANDOFF_M", "SPEED_MPS", "PULSE_S"),
+                    help="docs/specs/DC4B_FINAL_APPROACH.md (FA-01/02); off by default")
+    ap.add_argument("--targeted-raise", action="store_true", help="docs/specs/DC4B_TARGETED_RAISE.md; off by default")
+    ap.add_argument("--g3", action="store_true", help="docs/specs/DC4B_G3_RENDEZVOUS.md; off by default (J2)")
+    ap.add_argument("--drag", action="store_true", help="docs/specs/DC4_REFUELLING_LEFTOVERS.md DRAG (a SENSITIVITY)")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     sweep = json.loads(a.sweep.read_text())
@@ -143,7 +177,9 @@ def main(argv=None) -> int:
     sc_launch = dt.datetime.fromisoformat(row["chosen"]["launch_utc"])
     sc_ins = insertion(a.exe, 0.0)
     tk_ins = insertion(a.exe, TANKER_PAYLOAD)
-    days = [tanker_day(a.exe, sc_ins, sc_launch, tk_ins, sc_launch.date() + dt.timedelta(days=d)) for d in range(1, a.days + 1)]
+    days = [tanker_day(a.exe, sc_ins, sc_launch, tk_ins, sc_launch.date() + dt.timedelta(days=d), a.final_approach,
+                       a.targeted_raise, a.g3, DRAG if a.drag else None)
+            for d in range(1, a.days + 1)]
     out = {"label": LABEL, "spacecraft_launch_utc": sc_launch.isoformat(), "spacecraft_insertion": sc_ins, "tanker_insertion": tk_ins,
            "days": days}
     (a.out / "dc4b_rendezvous.json").write_text(json.dumps(out, indent=1))

@@ -1,4 +1,5 @@
 // tliburn.cpp - see tliburn.hpp (DC-5b).
+#include <string>
 #include "orbit/tliburn.hpp"
 
 #include <algorithm>
@@ -95,7 +96,7 @@ double mass(const Engine& e, const Profile& p, double t) {
 double achieved_dv(const Engine& e, const Profile& p, double t) { return e.ve() * std::log(p.m0 / mass(e, p, t)); }
 
 Flown fly(const GravityModel& g, const Engine& e, const State& s_tli, double m0, const core::Vec3& w,
-          const IntegrationOptions& opt) {
+          const IntegrationOptions& opt, std::vector<std::pair<double, State>>* trace, double trace_dt) {
     Flown out;
     try {
         const double dv = core::norm(w);
@@ -119,7 +120,14 @@ Flown fly(const GravityModel& g, const Engine& e, const State& s_tli, double m0,
             return std::array<double, 6>{y[3], y[4], y[5], a.x, a.y, a.z};
         };
         std::array<double, 6> y{out.start.r.x, out.start.r.y, out.start.r.z, out.start.v.x, out.start.v.y, out.start.v.z};
-        const double cuts[3] = {ti + p.t1, ti + p.t2, ti + p.t_burn};
+        std::vector<double> cuts{ti + p.t1, ti + p.t2, ti + p.t_burn};
+        if (trace != nullptr) {   // SEP-05: also stop every trace_dt for the samples
+            if (!(trace_dt > 0.0)) throw std::invalid_argument("tliburn::fly: trace_dt must be > 0");
+            for (double s = ti + trace_dt; s < ti + p.t_burn; s += trace_dt) cuts.push_back(s);
+            std::sort(cuts.begin(), cuts.end());
+            trace->clear();
+            trace->emplace_back(0.0, out.start);
+        }
         double t = ti;
         for (double tc : cuts) {
             if (tc <= t) continue;
@@ -128,6 +136,7 @@ Flown fly(const GravityModel& g, const Engine& e, const State& s_tli, double m0,
             y = r.y;
             t = tc;
             out.steps += r.steps;
+            if (trace != nullptr) trace->emplace_back(t - ti, State{{y[0], y[1], y[2]}, {y[3], y[4], y[5]}});
         }
         out.end = {{y[0], y[1], y[2]}, {y[3], y[4], y[5]}};
         out.ok = true;
@@ -144,7 +153,8 @@ freereturn::Analysis analyse_after(const freereturn::Spec& spec, const Flown& f)
     return freereturn::analyse(f.end, s);
 }
 
-Design design(const freereturn::Spec& spec, const State& s_tli, double m0, const core::Vec3& dv_imp, const Engine& e) {
+Design design(const freereturn::Spec& spec, const State& s_tli, double m0, const core::Vec3& dv_imp, const Engine& e,
+              const std::vector<double>& site_fd_steps) {
     Design out;
     out.dv_impulsive = core::norm(dv_imp);
     const GravityModel g = gravity_of(spec, spec.tli_tdb_s);
@@ -245,10 +255,27 @@ Design design(const freereturn::Spec& spec, const State& s_tli, double m0, const
         if (out.burn.ok) out.analysis = analyse_after(spec, out.burn);
         return out;
     }
-    const int s1 = newton(1, w, f, spec.site_given ? 1e-5 : 1e-7, 1e-5);   // freereturn stage 3 or 4 settings
+    // freereturn stage 3 or 4 settings. SEP-05 study (2026-12-05): when the line search stalls with the 1e-5 m/s
+    // difference step (its Jacobian then points nowhere useful: seen once in 600 plans, at 225 deg), the stage is
+    // retried from the same start with 1e-4 m/s, then 1e-6 m/s. A first attempt that converges is unchanged.
+    const core::Vec3 w0 = w;
+    const std::array<double, 3> f0 = f;
+    int s1 = -1;
+    double fd_used = 0.0;
+    if (site_fd_steps.empty()) throw std::invalid_argument("tliburn::design: no difference steps");
+    for (const double fd : site_fd_steps) {
+        w = w0;
+        f = f0;
+        s1 = newton(1, w, f, spec.site_given ? 1e-5 : 1e-7, fd);
+        if (s1 >= 0) {
+            fd_used = fd;
+            break;
+        }
+    }
     out.converged = s1 >= 0;
     out.iterations = out.converged ? s0 + s1 : -1;
-    out.message = out.converged ? "converged" : "finite-burn entry-angle targeting did not converge";
+    out.message = out.converged ? (fd_used == site_fd_steps.front() ? "converged" : "converged (difference step " + std::to_string(fd_used) + " m/s)")
+                                : "finite-burn entry-angle targeting did not converge";
     out.w = w;
     out.finite_loss = core::norm(w) - out.dv_impulsive;
     if (residual(1, w, f, &out.burn)) {

@@ -31,6 +31,14 @@ spacecraft catch is DC-6.
 | DC1-12 | **Verification:** contact force and friction against closed forms (static load, spring-damper response, stick-slip threshold); arm actuator against the Phase 6 law; energy accounting of the arrest (kinetic + potential = stroke work + damping + friction); an independent Python reference of the contact and arm models; determinism; every scenario's outcome tested. | Approved |
 | DC1-13 | **Visual:** the preview's tower gets the two arms driven by the simulated angles in a separate capture scene (illustrative shapes; the stand-in model where loaded). | Approved |
 
+**Amendment CAP-8-A1 (2026-12-05, the catch-rate study; answer "Add a floor: late ≤ 0.02 °/s passes
+(Recommended)").** CAP-8's "the swing decays" also passes when the late swing (the peak tilt rate in the last 10 s of
+the hold) is at most `swing_floor_deg_s` = 0.02 °/s (UNRESOLVED; both vehicles). The ratio test (late ≤ 0.5 × early)
+is kept.
+- **The reason:** with DC6-06-A4 the stillest catches failed CAP-8 only: early 0.013 to 0.026 °/s, late 0.007 to
+  0.015 °/s, both below half the rate sensor's 1σ (0.05 °/s). There is nothing left to halve.
+- 0 turns the floor off: DC-1 as built.
+
 ## 3. Not claimed
 
 A captured outcome in DC-1 starts from a prescribed approach state; it does not show that any booster or

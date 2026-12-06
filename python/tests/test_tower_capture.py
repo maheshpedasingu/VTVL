@@ -5,6 +5,7 @@ aborted, tower_strike; DC1-D3 (the booster's thrusters damp its hanging swing).
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import pytest
@@ -165,7 +166,7 @@ def test_every_measured_criterion_trips_when_its_limit_is_below_the_measurement(
              2: {"cap3_vh": 0.5 * r0["lateral_speed_at_contact_m_s"]},
              3: {"cap4_tilt_deg": 0.5 * r0["tilt_at_contact_deg"]},
              6: {"rest_speed": 0.5 * r0["rest_max_speed_m_s"]},
-             7: {"swing_decay_max": 0.5 * r0["swing_ratio"]}}
+             7: {"swing_decay_max": 0.5 * r0["swing_ratio"], "swing_floor_deg_s": 0.0}}   # CAP-8-A1's floor off
     for i, crit in cases.items():
         r = T.run_capture(exe, tw, v, cs, g, 75.0, criteria=crit)
         assert r["outcome"] == "capture_failed" and not r["cap"][i] and r["cap"].count(False) == 1, (i, r["reasons"])
@@ -225,3 +226,23 @@ def test_dc1_d3_as_amended_captures_every_sensing_seed(exe, tw, setups, name):
     for seed in range(1, 11):
         r = T.run_capture(exe, tw, v, cs, g, 75.0, sensing={"seed": seed})
         assert r["outcome"] == "captured", (seed, r["reasons"])
+
+
+@pytest.mark.parametrize("name", ["booster", "spacecraft"])
+def test_cap8_floor_passes_a_negligible_late_swing_only(exe, tw, setups, name, tmp_path):
+    """CAP-8-A1 (2026-12-05): CAP-8 passes when the late swing is at most half the early one OR at most the floor
+    (0.02 deg/s in both files). With the ratio test made to fail, a floor below the late swing still fails CAP-8 and a
+    floor above it passes; the independent recomputation from the trace agrees each time."""
+    v, cs = setups[name]
+    assert cs.criteria["swing_floor_deg_s"] == 0.02
+    g = T.gate_state(tw, v, cs)
+    r0 = T.run_capture(exe, tw, v, cs, g, 75.0)
+    late = r0["swing_late_deg_s"]
+    assert late > 0.0
+    strict = {"swing_decay_max": 0.5 * r0["swing_ratio"]}
+    for floor, passes in ((0.0, False), (0.5 * late, False), (2.0 * late, True)):
+        csv = tmp_path / f"t{floor}.csv"
+        crit = {**strict, "swing_floor_deg_s": floor}
+        r = T.run_capture(exe, tw, v, cs, g, 75.0, criteria=crit, csv=csv)
+        assert r["cap"][7] is passes, (floor, r["reasons"])
+        assert T.cap_from_trace(csv, r, dataclasses.replace(cs, criteria={**cs.criteria, **crit}), tw) == r["cap"]

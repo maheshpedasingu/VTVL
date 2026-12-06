@@ -109,6 +109,9 @@ int usage() {
                  "                     [--beta KG_M2]   (the vehicle's ballistic coefficient, flown and predicted; DC-6e)\n"
                  "  vtvl_orbit rendezvous --target x y z vx vy vz --tanker x y z vx vy vz --mass KG\n"
                  "                     [--phasing-alt M] [--rtol X] [--min-wait S] [--pointmass]   DC-4b rendezvous\n"
+                 "                     [--final-approach STANDOFF_M SPEED_MPS PULSE_S] [--targeted-raise]   DC-4b FA, TR (off by default)\n"
+                 "                     [--g3 MOON SUN --epoch TDB_S]   DC-4b G3R: both craft in G3 (default J2)\n"
+                 "                     [--drag RHO_REF H_REF SCALE CD AREA]   DC-4 DRAG: exponential thermosphere (a SENSITIVITY)\n"
                  "  vtvl_orbit refuel --receiver DRY RESERVE PROPELLANT --tli S --target KG [--capacity KG]\n"
                  "                     [--tanker T_INSERT DRY RESERVE PROPELLANT T_CONTACT [--burn T DV ...]] ...\n"
                  "                     [--rate KG_S] [--loss X] [--boiloff PER_DAY] [--isp S]   DC-4c propellant ledger\n"
@@ -601,6 +604,7 @@ int run_recover(const std::vector<std::string>& a) {
     bool guided6 = false;
     vtvl::orbit::recovery6::Glide glide6;
     std::string guided6_csv;
+    std::string glide6_log;
     std::string landing_plan_file;     // DC-3a stage 2 (S2-01)
     double plan_wp = 0.5, plan_zeta = 0.8;   // S2-02 (UNRESOLVED)
     bool plan_ideal = false;
@@ -674,6 +678,14 @@ int run_recover(const std::vector<std::string>& a) {
                                                                   : throw std::invalid_argument("--replay6-mode: ideal|free|controlled");
             } else if (x == "--guided6") {   // Phase RB-c: the guided 6-DoF return (closed loop, glide)
                 guided6 = true;
+            } else if (x == "--control6-aero-ff") {   // DC-3 glide study (G-A2 candidate): cancel the modelled aero moment
+                act6.aero_feedforward = true;
+            } else if (x == "--glide6-body-force") {   // DC-3 glide study (G-A1 candidate): the predictor uses the 6-DoF force law
+                glide6.body_force_predictor = true;
+            } else if (x == "--glide6-log") {   // DC-3 glide study (diagnostic): one CSV row per glide update
+                if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --glide6-log");
+                glide6_log = a[++k];
+                glide6.log = true;
             } else if (x == "--guided6-csv") {
                 if (k + 1 >= a.size()) throw std::invalid_argument("missing value after --guided6-csv");
                 guided6_csv = a[++k];
@@ -865,9 +877,9 @@ int run_recover(const std::vector<std::string>& a) {
             std::printf(" \"flown\": {\"peak_q\": %.17g, \"q_limit\": %.17g, \"peak_heat\": %.17g, \"heat_limit\": %.17g},\n",
                         gr.peak_q, lim.q_limit, gr.peak_heat, lim.heat_limit);
             std::printf(" \"glide\": {\"enabled\": %s, \"start\": %.17g, \"landing_ignition\": %.17g, \"max_alpha_cmd_deg\": %.17g, "
-                        "\"alpha_cap_min_deg\": %.17g, \"miss_at_ignition_m\": %.17g, \"impact_distance_m\": %.17g, \"planner_calls\": %ld},\n",
+                        "\"alpha_cap_min_deg\": %.17g, \"miss_at_ignition_m\": %.17g, \"impact_distance_m\": %.17g, \"planner_calls\": %ld, \"body_force_predictor\": %s},\n",
                         glide6.enabled ? "true" : "false", gr.glide_start, gr.landing_ignition, gr.max_alpha_cmd_deg, gr.alpha_cap_min_deg,
-                        gr.miss_at_ignition_m, gr.impact_distance_m, gr.planner_calls);
+                        gr.miss_at_ignition_m, gr.impact_distance_m, gr.planner_calls, glide6.body_force_predictor ? "true" : "false");
             std::printf(" \"gate\": [");
             for (std::size_t i = 0; i < gr.gate.size(); ++i) {
                 const auto& gc = gr.gate[i];
@@ -894,6 +906,17 @@ int run_recover(const std::vector<std::string>& a) {
             }
             std::printf(" \"labels\": {\"model\": \"RB-c: 6-DoF booster, placeholder aerodynamics, actuators and glide values (UNRESOLVED)\", "
                         "\"capture\": \"reaching the approach gate is NOT tower capture\"}}}\n");
+            if (!glide6_log.empty()) {
+                std::ofstream f(glide6_log);
+                f << "t,h_m,v_air_mps,qbar_pa,cap_deg,alpha_flown_deg,ad_deg,ac_deg,miss_e_m,miss_n_m,miss_e_new_m,miss_n_new_m\n";
+                char line[512];
+                for (const auto& u : gr.glide_log) {
+                    std::snprintf(line, sizeof line, "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g\n", u.t, u.h,
+                                  u.v_air, u.qbar, u.cap_deg, u.alpha_flown_deg, u.ad_deg, u.ac_deg, u.miss_e, u.miss_n, u.miss_e_new,
+                                  u.miss_n_new);
+                    f << line;
+                }
+            }
             if (!guided6_csv.empty()) {
                 std::ofstream f(guided6_csv);
                 f << "t,x,y,z,vx,vy,vz,qw,qx,qy,qz,wx,wy,wz,m,dv\n";
@@ -1125,12 +1148,40 @@ int main(int argc, char** argv) {
                     break;
                 }
             }
+            // DRAG-05 (sensitivity): "--drag RHO_REF H_REF SCALE BALLISTIC_COEFFICIENT" anywhere after the mode
+            std::array<double, 4> pdrag{0.0, 0.0, 0.0, 0.0};
+            for (std::size_t k = 2; k < pa.size(); ++k) {
+                if (std::string(pa[k]) == "--drag") {
+                    if (k + 4 >= pa.size()) throw std::invalid_argument("--drag needs RHO_REF H_REF SCALE BALLISTIC_COEFFICIENT");
+                    for (std::size_t i = 0; i < 4; ++i) pdrag[i] = num(pa[k + 1 + i]);
+                    if (!(pdrag[0] > 0.0 && pdrag[2] > 0.0 && pdrag[3] > 0.0)) {
+                        throw std::invalid_argument("propagate: --drag needs RHO_REF > 0, SCALE > 0, BALLISTIC_COEFFICIENT > 0");
+                    }
+                    pa.erase(pa.begin() + static_cast<long>(k), pa.begin() + static_cast<long>(k) + 5);
+                    break;
+                }
+            }
+            // "--times-file FILE" anywhere after the mode: the output times, one per line, instead of on the command line
+            // (Windows limits a command line to 32767 characters; DC-4c's SEP-05 check asks for about 7000 times).
+            std::string times_file;
+            for (std::size_t k = 2; k < pa.size(); ++k) {
+                if (std::string(pa[k]) == "--times-file") {
+                    if (k + 1 >= pa.size()) throw std::invalid_argument("--times-file needs FILE");
+                    times_file = pa[k + 1];
+                    pa.erase(pa.begin() + static_cast<long>(k), pa.begin() + static_cast<long>(k) + 2);
+                    break;
+                }
+            }
             argc = static_cast<int>(pa.size());
             argv = pa.data();
-            if (argc < 13) {
+            if (argc < (times_file.empty() ? 13 : 12)) {
                 return usage();
             }
             vtvl::orbit::GravityModel g;
+            g.drag_rho_ref = pdrag[0];
+            g.drag_h_ref = pdrag[1];
+            g.drag_scale = pdrag[2];
+            g.drag_bc = pdrag[3];
             const std::string model = argv[2];
             if (model == "pointmass") {
                 g.kind = vtvl::orbit::Gravity::PointMass;
@@ -1156,6 +1207,19 @@ int main(int argc, char** argv) {
             std::vector<double> times;
             for (int k = 12; k < argc; ++k) {
                 times.push_back(num(argv[k]));
+            }
+            if (!times_file.empty()) {
+                if (argc > 12) throw std::invalid_argument("propagate: give the times either on the command line or in --times-file");
+                std::ifstream tf(times_file);
+                if (!tf) throw std::invalid_argument("propagate: cannot read " + times_file);
+                std::string line;
+                while (std::getline(tf, line)) {
+                    const auto a = line.find_first_not_of(" \t\r");
+                    if (a == std::string::npos) continue;
+                    const auto b = line.find_last_not_of(" \t\r");
+                    times.push_back(num(line.substr(a, b - a + 1).c_str()));
+                }
+                if (times.empty()) throw std::invalid_argument("propagate: no times in " + times_file);
             }
             const auto res = vtvl::orbit::propagate_to(s0, t0, times, g, opt);
             std::printf("{\"samples\": [");
@@ -1374,6 +1438,10 @@ int main(int argc, char** argv) {
             namespace rv = vtvl::orbit::rendezvous;
             rv::Plan plan;
             bool pointmass = false;
+            std::optional<vtvl::orbit::Ephemeris> rm, rs;
+            double epoch = std::numeric_limits<double>::quiet_NaN();
+            std::array<double, 5> drag{0.0, 0.0, 0.0, 0.0, 0.0};
+            double drag_target_mass = std::numeric_limits<double>::quiet_NaN();   // DRAG-04
             vtvl::orbit::IntegrationOptions io;
             io.rtol = 1e-11;
             io.atol = 1e-6;
@@ -1390,6 +1458,25 @@ int main(int argc, char** argv) {
                     io.rtol = num(raw[++k].c_str());
                 } else if (raw[k] == "--min-wait" && k + 1 < raw.size()) {
                     plan.min_wait_s = num(raw[++k].c_str());
+                } else if (raw[k] == "--final-approach" && k + 3 < raw.size()) {   // DC-4b FA: STANDOFF_M SPEED_MPS PULSE_S
+                    plan.standoff = num(raw[k + 1].c_str());
+                    plan.approach_speed = num(raw[k + 2].c_str());
+                    plan.pulse_s = num(raw[k + 3].c_str());
+                    k += 3;
+                } else if (raw[k] == "--targeted-raise") {   // DC-4b TR (docs/specs/DC4B_TARGETED_RAISE.md)
+                    plan.targeted_raise = true;
+                } else if (raw[k] == "--g3" && k + 2 < raw.size()) {   // DC-4b G3R-01: both craft in G3
+                    rm = vtvl::orbit::Ephemeris::load(raw[k + 1]);
+                    rs = vtvl::orbit::Ephemeris::load(raw[k + 2]);
+                    k += 2;
+                } else if (raw[k] == "--epoch" && k + 1 < raw.size()) {   // TDB s since J2000 at t = 0 (tanker insertion)
+                    epoch = num(raw[++k].c_str());
+                } else if (raw[k] == "--drag-target-mass" && k + 1 < raw.size()) {   // DRAG-04: the target's own mass (kg)
+                    drag_target_mass = num(raw[++k].c_str());
+                } else if (raw[k] == "--drag" && k + 5 < raw.size()) {   // DC-4 DRAG-02: RHO_REF H_REF SCALE CD AREA
+                    for (int i = 0; i < 5; ++i) drag[static_cast<std::size_t>(i)] = num(raw[k + 1 + static_cast<std::size_t>(i)].c_str());
+                    k += 5;
+
                 } else if (raw[k] == "--pointmass") {
                     pointmass = true;   // the closed-form checks (Hohmann, phasing) need it
                 } else {
@@ -1403,6 +1490,31 @@ int main(int argc, char** argv) {
             const vtvl::orbit::State s_tk{{tk[0], tk[1], tk[2]}, {tk[3], tk[4], tk[5]}};
             vtvl::orbit::GravityModel g;
             g.kind = pointmass ? vtvl::orbit::Gravity::PointMass : vtvl::orbit::Gravity::J2;
+            if (rm) {
+                if (pointmass) throw std::invalid_argument("rendezvous: give --g3 or --pointmass, not both");
+                if (!std::isfinite(epoch)) throw std::invalid_argument("rendezvous: --g3 needs --epoch TDB_S");
+                g.kind = vtvl::orbit::Gravity::EarthMoonSun;
+                g.epoch_tdb_s = epoch;
+                g.moon_ephemeris = &*rm;
+                g.sun_ephemeris = &*rs;
+            } else if (std::isfinite(epoch)) {
+                throw std::invalid_argument("rendezvous: --epoch is for --g3");
+            }
+            if (drag[3] != 0.0 || drag[0] != 0.0) {   // DRAG-01: one ballistic coefficient for both, from the tanker's mass
+                if (!(drag[0] > 0.0 && drag[2] > 0.0 && drag[3] > 0.0 && drag[4] > 0.0)) {
+                    throw std::invalid_argument("rendezvous: --drag needs RHO_REF > 0, H_REF, SCALE > 0, CD > 0, AREA > 0");
+                }
+                g.drag_rho_ref = drag[0];
+                g.drag_h_ref = drag[1];
+                g.drag_scale = drag[2];
+                g.drag_bc = mass / (drag[3] * drag[4]);
+                if (std::isfinite(drag_target_mass)) {   // DRAG-04: the target's own coefficient; the tanker keeps mass's
+                    if (!(drag_target_mass > 0.0)) throw std::invalid_argument("rendezvous: --drag-target-mass must be > 0");
+                    plan.target_drag_bc = drag_target_mass / (drag[3] * drag[4]);
+                }
+            } else if (std::isfinite(drag_target_mass)) {
+                throw std::invalid_argument("rendezvous: --drag-target-mass is for --drag");
+            }
             const auto r = rv::fly(s_tg, s_tk, mass, plan, rv::Docking{}, g, io);
             const auto v3 = [](const vtvl::core::Vec3& a) {
                 char b[128];
@@ -1414,12 +1526,19 @@ int main(int argc, char** argv) {
                         "\"arrival_inclination_difference_deg\": %.17g, \"hold_error_lvlh\": %s, \"contact_position_lvlh\": %s, \"contact_velocity_lvlh\": %s, "
                         "\"contact_speed\": %.17g, \"approach_speed\": %.17g, \"lateral_offset\": %.17g, \"misalignment_deg\": %.17g, "
                         "\"docking_ok\": %s, \"dv_total\": %.17g, \"propellant\": %.17g, \"mass_end\": %.17g, \"newton_iterations\": %ld, "
-                        "\"phasing_altitude\": %.17g, \"hold_distance\": %.17g, \"burns\": [",
+                        "\"phasing_altitude\": %.17g, \"hold_distance\": %.17g, \"final_approach\": %s, \"standoff\": %.17g, "
+                        "\"approach_s\": %.17g, \"approach_dv\": %.17g, \"approach_pulses\": %d, \"approach_max_lateral\": %.17g, "
+                        "\"targeted_raise\": %s, \"raise_correction\": %.17g, \"raise_wait_change_s\": %.17g, \"raise_iterations\": %d, "
+                        "\"gravity\": \"%s\", \"drag_bc\": %.17g, \"drag_bc_target\": %.17g, \"burns\": [",
                         r.ok ? "true" : "false", r.reason.c_str(), r.wait_s, r.t_hold, r.hold_s, r.t_contact, v3(r.arrival_lvlh).c_str(), r.arrival_node_difference_deg,
                         r.arrival_inclination_difference_deg,
                         v3(r.hold_error_lvlh).c_str(), v3(r.contact_position_lvlh).c_str(), v3(r.contact_velocity_lvlh).c_str(),
                         r.contact_speed, r.approach_speed, r.lateral_offset, r.misalignment_deg, r.docking_ok ? "true" : "false",
-                        r.dv_total, r.propellant, r.mass_end, r.newton_iterations, plan.phasing_altitude, plan.hold_distance);
+                        r.dv_total, r.propellant, r.mass_end, r.newton_iterations, plan.phasing_altitude, plan.hold_distance,
+                        r.final_approach ? "true" : "false", plan.standoff, r.approach_s, r.approach_dv, r.approach_pulses,
+                        r.approach_max_lateral, r.targeted_raise ? "true" : "false", r.raise_correction, r.raise_wait_change_s,
+                        r.raise_iterations, rm ? "G3" : (pointmass ? "point mass" : "J2"), g.drag_bc,
+                        plan.target_drag_bc > 0.0 ? plan.target_drag_bc : g.drag_bc);
             for (std::size_t k = 0; k < r.burns.size(); ++k) {
                 const auto& b = r.burns[k];
                 std::printf("%s{\"name\": \"%s\", \"t\": %.17g, \"dv\": %s, \"mass_before\": %.17g, \"mass_after\": %.17g}", k ? ", " : "",
@@ -1442,6 +1561,8 @@ int main(int argc, char** argv) {
             double settle_h = 0.0, settle_tilt = 5.0, settle_up = 0.0;   // the hand-over study after DC-6e: off by default
             double burn_floor = 0.0;                                    // the burn law's least time to go (0: off)
             bool settle_upfirst = false;                                // turn upright at minimum throttle first
+            bool settle_terminal = false;                               // the settle law ends with the thrust vertical
+            bool burn_terminal = false;                                 // the burn law ends with the thrust vertical
             std::array<double, 5> settle_tol{1.0, 1.0, 0.5, 1.0, 5.0};
             for (std::size_t k = 0; k < raw.size(); ++k) {
                 if (raw[k] == "--state" && k + 6 < raw.size()) {
@@ -1473,6 +1594,10 @@ int main(int argc, char** argv) {
                     k += 2;
                 } else if (raw[k] == "--settle-upright-first") {
                     settle_upfirst = true;
+                } else if (raw[k] == "--settle-terminal-vertical") {   // the catch-rate study (2026-12-05)
+                    settle_terminal = true;
+                } else if (raw[k] == "--burn-terminal-vertical") {     // the catch-rate study (2026-12-05)
+                    burn_terminal = true;
                 } else if (raw[k] == "--burn-tgo-floor" && k + 1 < raw.size()) {
                     burn_floor = num(raw[++k].c_str());
                 } else if (raw[k] == "--settle-tgo-floor" && k + 1 < raw.size()) {
@@ -1520,7 +1645,9 @@ int main(int argc, char** argv) {
             plan.settle.tol_tilt_deg = settle_tol[4];
             plan.settle.tgo_floor_s = settle_up;
             plan.burn_tgo_floor_s = burn_floor;
+            plan.burn_terminal_vertical = burn_terminal;
             plan.settle.upright_first = settle_upfirst;
+            plan.settle.terminal_vertical = settle_terminal;
             const dc::Options opt;
             const auto r = dc::fly(veh, site, tol, plan, opt, theta0, y0, fall_only, !seg_file.empty());
             const auto pt = [](const char* name, const dc::Point& q) {
@@ -1538,8 +1665,10 @@ int main(int argc, char** argv) {
             std::printf(", ");
             pt("burn_end", r.burn_end);
             std::printf(", \"settle_height\": %.17g, \"settle_max_tilt_deg\": %.17g, \"settle_tgo\": %.17g, \"settle_propellant\": %.17g, "
-                        "\"settle_feasible\": %d, \"settle_tgo_floor_s\": %.17g, \"burn_tgo_floor_s\": %.17g, \"settle_upright_first\": %s", settle_h, settle_tilt, r.settle_tgo, r.settle_propellant,
-                        r.settle_feasible, settle_up, burn_floor, settle_upfirst ? "true" : "false");
+                        "\"settle_feasible\": %d, \"settle_tgo_floor_s\": %.17g, \"burn_tgo_floor_s\": %.17g, \"settle_upright_first\": %s, "
+                        "\"settle_terminal_vertical\": %s, \"burn_terminal_vertical\": %s", settle_h, settle_tilt, r.settle_tgo,
+                        r.settle_propellant, r.settle_feasible, settle_up, burn_floor, settle_upfirst ? "true" : "false",
+                        settle_terminal ? "true" : "false", burn_terminal ? "true" : "false");
             std::printf(", \"fall_time\": %.17g, \"flip_time\": %.17g, \"max_turn_deg_per_step\": %.17g, \"flip_propellant\": %.17g, "
                         "\"burn_tgo\": %.17g, \"burn_propellant\": %.17g, \"burn_ideal_dv\": %.17g, \"tgo_feasible\": %d, "
                         "\"mass_start\": %.17g, \"mass_end\": %.17g, \"propellant_left\": %.17g, \"dry\": %.17g, \"steps\": %ld, \"gate\": [",
@@ -1635,11 +1764,18 @@ int main(int argc, char** argv) {
             std::printf("}}}\n");
             if (!log_file.empty()) {
                 std::ofstream f(log_file);
-                f << "t,bank_deg,g,altitude_m,speed_mps\n";
+                // DC7-05: the inertial state and the heat flux appended (as `guided --log`), for the preview; the first
+                // five columns unchanged
+                f << "t,bank_deg,g,altitude_m,speed_mps,x_m,y_m,z_m,vx_mps,vy_mps,vz_mps,heat_flux_w_m2\n";
                 f.precision(10);
-                for (const auto& row : r.log)
+                for (const auto& row : r.log) {
                     f << row.t << ',' << row.bank * 180.0 / std::numbers::pi << ',' << row.g << ',' << row.altitude << ','
-                      << row.speed << '\n';
+                      << row.speed;
+                    char tail[256];
+                    std::snprintf(tail, sizeof tail, ",%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", row.r.x, row.r.y, row.r.z, row.v.x,
+                                  row.v.y, row.v.z, row.heat_flux);
+                    f << tail;
+                }
             }
             return 0;
         }
@@ -1852,6 +1988,8 @@ int main(int argc, char** argv) {
             std::string moon_file, sun_file, csv;
             double m0 = -1.0;
             bool fly_given = false, site_given = false;
+            std::string fly_trace;   // SEP-05
+            std::vector<double> fd_steps{1e-5, 1e-4, 1e-6};
             vtvl::core::Vec3 fly_w{}, site_v{};
             vtvl::orbit::tliburn::Engine eng;
             for (std::size_t k = 0; k < raw.size(); ++k) {
@@ -1874,6 +2012,12 @@ int main(int argc, char** argv) {
                     site_given = true;
                     site_v = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str())};
                     k += 3;
+                } else if (raw[k] == "--fd-steps" && k + 1 < raw.size()) {   // test hook: the site stage's difference steps
+                    fd_steps.clear();
+                    while (k + 1 < raw.size() && raw[k + 1].rfind("--", 0) != 0) fd_steps.push_back(num(raw[++k].c_str()));
+                    if (fd_steps.empty()) throw std::invalid_argument("--fd-steps needs at least one step");
+                } else if (raw[k] == "--fly-trace" && k + 1 < raw.size()) {   // SEP-05: the flown burn's states, CSV
+                    fly_trace = raw[++k];
                 } else if (raw[k] == "--fly" && k + 3 < raw.size()) {   // DC-5c: fly this burn vector, no design
                     fly_w = {num(raw[k + 1].c_str()), num(raw[k + 2].c_str()), num(raw[k + 3].c_str())};
                     fly_given = true;
@@ -1915,7 +2059,19 @@ int main(int argc, char** argv) {
                 gm.epoch_tdb_s = spec.tli_tdb_s;
                 gm.moon_ephemeris = spec.moon_ephemeris;
                 gm.sun_ephemeris = spec.sun_ephemeris;
-                const tb::Flown f = tb::fly(gm, eng, spec.tli_state, m0, fly_w);
+                std::vector<std::pair<double, State>> trace;
+                const tb::Flown f = tb::fly(gm, eng, spec.tli_state, m0, fly_w, {}, fly_trace.empty() ? nullptr : &trace, 1.0);
+                if (!fly_trace.empty()) {   // SEP-05: time from ignition, ECI position and velocity, mass
+                    std::ofstream ft(fly_trace);
+                    if (!ft) throw std::runtime_error("cannot write " + fly_trace);
+                    ft << "t_s,x_m,y_m,z_m,vx_mps,vy_mps,vz_mps,mass_kg\n";
+                    char line[512];
+                    for (const auto& [tt, s] : trace) {
+                        std::snprintf(line, sizeof line, "%.9f,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", tt, s.r.x, s.r.y, s.r.z,
+                                      s.v.x, s.v.y, s.v.z, tb::mass(eng, f.profile, tt));
+                        ft << line;
+                    }
+                }
                 std::printf("{\"fly\": {\"ok\": %s, \"error\": \"%s\", \"tli_tdb_s\": %.17g, \"t_ignition\": %.17g, "
                             "\"t_cutoff\": %.17g, \"t_burn\": %.17g, \"m_end\": %.17g, \"propellant\": %.17g, \"end\": {",
                             f.ok ? "true" : "false", f.error.c_str(), spec.tli_tdb_s, f.t_ignition, f.t_cutoff,
@@ -1930,7 +2086,7 @@ int main(int argc, char** argv) {
                         "\"dv_mag\": %.17g}",
                         me ? "G3" : "G2", imp.converged ? "true" : "false", imp.message.c_str(), imp.dv.x, imp.dv.y, imp.dv.z,
                         vtvl::core::norm(imp.dv));
-            const tb::Design d = tb::design(spec, spec.tli_state, m0, imp.dv, eng);
+            const tb::Design d = tb::design(spec, spec.tli_state, m0, imp.dv, eng, fd_steps);
             const auto& p = d.burn.profile;
             const auto& a = d.analysis;
             std::printf(", \"finite\": {\"converged\": %s, \"message\": \"%s\", \"iterations\": %d, "

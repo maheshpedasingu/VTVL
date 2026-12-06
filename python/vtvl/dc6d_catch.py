@@ -59,8 +59,9 @@ def capture_state(tw, v, cs, pos, vel, axis):
     return s
 
 
-def catch(exe: Path, row: dict) -> dict:
-    """The capture of one DC-6c row at the gate (adds `capture` and `catch_failed` to the row)."""
+def catch(exe: Path, row: dict, csv: Path | None = None) -> dict:
+    """The capture of one DC-6c row at the gate (adds `capture` and `catch_failed` to the row). csv: also write the
+    capture's trace there (DC-7's join check and preview; the capture is the same)."""
     tw = T.tower_from_file()
     v0 = T.interface_from_file(T.SPACECRAFT_FILE)
     cs = T.capture_from_file(T.SPACECRAFT_FILE)
@@ -74,7 +75,7 @@ def catch(exe: Path, row: dict) -> dict:
     s0 = capture_state(tw, v, cs, row["end"]["pos"], row["end"]["vel"], row["axis_end"])
     seed = 20261129 if row["run"] <= 0 else row["run"]
     r = T.run_capture(exe, tw, v, cs, s0, CAPTURE_DURATION_S, sensing={"seed": seed},
-                      approach={**CAPTURE_APPROACH, "isp": ISP_SL, "propellant": max(0.0, m - row["dry"])})
+                      approach={**CAPTURE_APPROACH, "isp": ISP_SL, "propellant": max(0.0, m - row["dry"])}, csv=csv)
     keep = ("outcome", "cap", "reasons", "first_contact_s", "cutoff_s", "abort_s", "first_strike_s", "lateral_error_at_contact_m",
             "vertical_speed_at_contact_m_s", "lateral_speed_at_contact_m_s", "tilt_at_contact_deg", "max_arm_load_n",
             "hover_margin", "propellant_used_kg", "flameout_s", "mass_end_kg")

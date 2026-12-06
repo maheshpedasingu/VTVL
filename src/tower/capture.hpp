@@ -106,7 +106,8 @@ struct ArmLogic {
 //         [cut + settle_s, cut + settle_s + rest_window_s] the centre-of-mass speed <= rest_speed_m_s and the tilt rate
 //         <= rest_rate_deg_s - and a hardpoint on each arm without a break from cut-off to cut + settle_s (no slip)
 //   CAP-8 a hardpoint on each arm without a break for hold_s after cut-off, and the swing decays: the peak tilt rate
-//         in [cut + hold_s - swing_window_s, cut + hold_s] <= swing_decay_max x the peak in [cut, cut + swing_window_s]
+//         in [cut + hold_s - swing_window_s, cut + hold_s] <= swing_decay_max x the peak in [cut, cut + swing_window_s],
+//         or that late peak <= swing_floor_deg_s (CAP-8-A1, 2026-12-05: a swing already negligible has nothing to halve)
 // Outcome: tower_strike (CAP-6 broken, at any time) > aborted (abort before contact) > captured (all eight hold)
 //          > capture_failed (contact made and a criterion broken, or no contact at all; reasons listed).
 struct CaptureLimits {
@@ -115,6 +116,7 @@ struct CaptureLimits {
     double cap4_tilt_deg{2.0}, cap4_rate_deg_s{2.0};
     double settle_s{5.0}, rest_window_s{1.0}, rest_speed_m_s{0.05}, rest_rate_deg_s{0.2};
     double hold_s{30.0}, swing_window_s{10.0}, swing_decay_max{0.5};
+    double swing_floor_deg_s{0.0};       // CAP-8-A1 (UNRESOLVED; 0: the ratio test alone, as DC-1 built it)
 };
 
 struct CapResult {

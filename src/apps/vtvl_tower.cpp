@@ -117,7 +117,8 @@ bool set_capture(Capture& c, const std::string& g, const std::string& k, double 
             {"cap1_lateral", &l.cap1_lateral_m}, {"cap2_vz", &l.cap2_vz_m_s},           {"cap3_vh", &l.cap3_vh_m_s},
             {"cap4_tilt_deg", &l.cap4_tilt_deg}, {"cap4_rate_deg_s", &l.cap4_rate_deg_s}, {"settle", &l.settle_s},
             {"rest_window", &l.rest_window_s},   {"rest_speed", &l.rest_speed_m_s},     {"rest_rate_deg_s", &l.rest_rate_deg_s},
-            {"hold", &l.hold_s},                 {"swing_window", &l.swing_window_s},   {"swing_decay_max", &l.swing_decay_max}};
+            {"hold", &l.hold_s},                 {"swing_window", &l.swing_window_s},   {"swing_decay_max", &l.swing_decay_max},
+            {"swing_floor_deg_s", &l.swing_floor_deg_s}};
         const auto it = m.find(k);
         if (it == m.end()) throw std::invalid_argument("unknown criteria value: " + k);
         *it->second = v;
